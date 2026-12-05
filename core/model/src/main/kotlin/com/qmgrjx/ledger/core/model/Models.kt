@@ -1,0 +1,148 @@
+package com.qmgrjx.ledger.core.model
+
+import kotlinx.serialization.Serializable
+
+data class Ledger(
+    val id: Long = 0L,
+    val name: String,
+    val icon: String = "book",
+    val defaultCurrency: String = "CNY",
+    val isIsolatedAssets: Boolean = false,
+    val isArchived: Boolean = false,
+    val sortOrder: Int = 0,
+)
+
+data class Account(
+    val id: Long = 0L,
+    val name: String,
+    val type: AccountType,
+    val currencyCode: String = "CNY",
+    val balance: Money = Money.ZERO,
+    val creditLimit: Money = Money.ZERO,
+    val billingDay: Int? = null,
+    val repaymentDay: Int? = null,
+    val scopeLedgerId: Long? = null,
+    val includeInNetWorth: Boolean = true,
+    val icon: String = "wallet",
+    val colorArgb: Long = 0xFF0E7C66L,
+    val isArchived: Boolean = false,
+    val sortOrder: Int = 0,
+)
+
+data class Category(
+    val id: Long = 0L,
+    val parentId: Long? = null,
+    val name: String,
+    val flowType: FlowType,
+    val icon: String,
+    val colorArgb: Long,
+    val sortOrder: Int = 0,
+    val isArchived: Boolean = false,
+)
+
+data class Tag(
+    val id: Long = 0L,
+    val name: String,
+    val colorArgb: Long = 0xFF4F6D7AL,
+)
+
+data class Transaction(
+    val id: Long = 0L,
+    val ledgerId: Long,
+    val type: TransactionType,
+    val accountId: Long,
+    val targetAccountId: Long? = null,
+    val categoryId: Long? = null,
+    val originalAmount: Money,
+    val originalCurrency: String,
+    val exchangeRate: String = "1.0000",
+    val accountAmount: Money,
+    val targetAmount: Money? = null,
+    val feeAmount: Money = Money.ZERO,
+    val occurredAtEpochMs: Long,
+    val linkedTransactionId: Long? = null,
+    val reimbursementStatus: ReimbursementStatus = ReimbursementStatus.NONE,
+    val merchant: String = "",
+    val member: String = "",
+    val project: String = "",
+    val note: String = "",
+    val receiptUri: String? = null,
+    val source: TransactionSource = TransactionSource.MANUAL,
+    val dedupHash: String? = null,
+)
+
+data class TransactionDetail(
+    val transaction: Transaction,
+    val ledger: Ledger?,
+    val account: Account?,
+    val targetAccount: Account?,
+    val category: Category?,
+    val parentCategory: Category?,
+    val tags: List<Tag> = emptyList(),
+)
+
+data class FxRate(
+    val baseCurrency: String,
+    val quoteCurrency: String,
+    val rateDecimal: String,
+    val updatedAtMs: Long,
+)
+
+data class UserPreferences(
+    val activeLedgerId: Long = 1L,
+    val baseCurrency: String = "CNY",
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val dynamicColor: Boolean = true,
+    val themePalette: ThemePalette = ThemePalette.EMERALD,
+    val hideAmounts: Boolean = false,
+)
+
+data class PeriodSummary(
+    val currencyCode: String,
+    val totalIncome: Money,
+    val totalExpense: Money,
+    val netFlow: Money = totalIncome - totalExpense,
+)
+
+data class CategoryStat(
+    val categoryId: Long,
+    val categoryName: String,
+    val categoryIcon: String,
+    val colorArgb: Long,
+    val amount: Money,
+    val ratio: Float,
+    val count: Int,
+)
+
+data class DailyStat(
+    val dayOfMonth: Int,
+    val expense: Money,
+    val income: Money,
+)
+
+data class AssetOverview(
+    val baseCurrency: String,
+    val totalAssets: Money,
+    val totalLiabilities: Money,
+    val netWorth: Money = totalAssets - totalLiabilities,
+    val groupedAccounts: Map<String, List<Account>>,
+)
+
+/**
+ * Unified draft contract for Phase 3/4 pluggable auto-capture sources
+ * (AccessibilityService, Bill CSV/XLSX Import, AI Voice/OCR, Shizuku/Root).
+ */
+@Serializable
+data class TransactionDraft(
+    val typeName: String,
+    val amountScaled: Long,
+    val currencyCode: String = "CNY",
+    val occurredAtEpochMs: Long,
+    val merchant: String = "",
+    val note: String = "",
+    val suggestedAccountHint: String = "",
+    val suggestedCategoryHint: String = "",
+    val sourceName: String = TransactionSource.MANUAL.name,
+    val dedupHash: String? = null,
+    val confidence: Float = 1.0f,
+)

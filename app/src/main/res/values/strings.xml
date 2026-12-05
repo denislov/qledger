@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">清账</string>
+    <string name="accessibility_service_label">清账自动记账识别</string>
+    <string name="widget_label">清账本月收支</string>
+    <string name="qs_tile_label">清账记一笔</string>
+    <string name="shortcut_quick_add">记一笔</string>
+    <string name="shortcut_ai_capture">AI 记账</string>
+    <string name="shortcut_investments">投资持仓</string>
+</resources>

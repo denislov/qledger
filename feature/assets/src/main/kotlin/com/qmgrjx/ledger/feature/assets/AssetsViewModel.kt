@@ -1,0 +1,272 @@
+package com.qmgrjx.ledger.feature.assets
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.qmgrjx.ledger.core.datastore.UserPreferencesRepository
+import com.qmgrjx.ledger.core.domain.AnalyticsCalculator
+import com.qmgrjx.ledger.core.domain.FxConverter
+import com.qmgrjx.ledger.core.domain.LedgerEngine
+import com.qmgrjx.ledger.core.domain.Phase2FinanceEngine
+import com.qmgrjx.ledger.core.model.Account
+import com.qmgrjx.ledger.core.model.AccountType
+import com.qmgrjx.ledger.core.model.AssetOverview
+import com.qmgrjx.ledger.core.model.CreditCardBillSummary
+import com.qmgrjx.ledger.core.model.DebtDirection
+import com.qmgrjx.ledger.core.model.DebtRecord
+import com.qmgrjx.ledger.core.model.FxRate
+import com.qmgrjx.ledger.core.model.InstallmentPlan
+import com.qmgrjx.ledger.core.model.Ledger
+import com.qmgrjx.ledger.core.model.Money
+import com.qmgrjx.ledger.core.model.PortfolioOverview
+import com.qmgrjx.ledger.core.model.TransactionDetail
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+import javax.inject.Inject
+
+data class AssetsUiState(
+    val overview: AssetOverview = AssetOverview("CNY", Money.ZERO, Money.ZERO, Money.ZERO, emptyMap()),
+    val portfolioOverview: PortfolioOverview = PortfolioOverview("CNY", Money.ZERO, Money.ZERO, Money.ZERO, Money.ZERO, 0f, emptyList()),
+    val creditCardBills: Map<Long, CreditCardBillSummary> = emptyMap(),
+    val pendingReimbursements: List<TransactionDetail> = emptyList(),
+    val debts: List<DebtRecord> = emptyList(),
+    val installmentPlans: List<InstallmentPlan> = emptyList(),
+    val isolatedLedgers: List<Ledger> = emptyList(),
+    val selectedIsolatedLedgerId: Long? = null,
+    val cashAccounts: List<Account> = emptyList(),
+    val creditAccounts: List<Account> = emptyList(),
+    val fxRates: List<FxRate> = emptyList(),
+    val hideAmounts: Boolean = false,
+    val activeLedgerId: Long = 1L,
+) {
+    fun convertToBase(account: Account): Money =
+        FxConverter.convert(account.balance, account.currencyCode, overview.baseCurrency, fxRates)
+}
+
+@HiltViewModel
+class AssetsViewModel @Inject constructor(
+    private val engine: LedgerEngine,
+    private val phase2Engine: Phase2FinanceEngine,
+    private val prefsRepo: UserPreferencesRepository,
+) : ViewModel() {
+
+    private val selectedIsolatedLedgerId = MutableStateFlow<Long?>(null)
+
+    private val phase2Flow = combine(
+        phase2Engine.observeHoldings(),
+        phase2Engine.observeCreditCardBills(),
+        phase2Engine.observePendingReimbursements(),
+        phase2Engine.observeDebts(),
+        phase2Engine.observeInstallmentPlans(),
+    ) { holdings, bills, reimbursements, debts, plans ->
+        Phase2Bundle(holdings, bills, reimbursements, debts, plans)
+    }
+
+    val uiState: StateFlow<AssetsUiState> = combine(
+        engine.observeAccounts(),
+        engine.observeLedgers(),
+        engine.observeFxRates(),
+        prefsRepo.preferences,
+        combine(selectedIsolatedLedgerId, phase2Flow) { iso, p2 -> iso to p2 },
+    ) { accounts, ledgers, fxRates, prefs, (isolatedId, p2) ->
+        val isolatedLedgers = ledgers.filter { it.isIsolatedAssets }
+        val validIsolatedId = isolatedId?.takeIf { id -> isolatedLedgers.any { it.id == id } }
+        val overview = AnalyticsCalculator.computeAssetOverview(
+            accounts = accounts,
+            baseCurrency = prefs.baseCurrency,
+            fxRates = fxRates,
+            includeIsolatedLedgerId = validIsolatedId,
+            holdings = p2.holdings,
+        )
+        val portfolio = AnalyticsCalculator.computePortfolioOverview(
+            holdings = p2.holdings,
+            baseCurrency = prefs.baseCurrency,
+            fxRates = fxRates,
+        )
+        AssetsUiState(
+            overview = overview,
+            portfolioOverview = portfolio,
+            creditCardBills = p2.bills.associateBy { it.account.id },
+            pendingReimbursements = p2.reimbursements,
+            debts = p2.debts,
+            installmentPlans = p2.plans,
+            isolatedLedgers = isolatedLedgers,
+            selectedIsolatedLedgerId = validIsolatedId,
+            cashAccounts = accounts.filter {
+                !it.isArchived && it.scopeLedgerId == null &&
+                    it.type in setOf(AccountType.BANK, AccountType.E_WALLET, AccountType.CASH)
+            },
+            creditAccounts = accounts.filter {
+                !it.isArchived && it.scopeLedgerId == null && it.type == AccountType.CREDIT_CARD
+            },
+            fxRates = fxRates,
+            hideAmounts = prefs.hideAmounts,
+            activeLedgerId = prefs.activeLedgerId,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = AssetsUiState(),
+    )
+
+    fun selectScope(isolatedLedgerId: Long?) {
+        selectedIsolatedLedgerId.value = isolatedLedgerId
+    }
+
+    fun toggleHideAmounts() {
+        viewModelScope.launch { prefsRepo.toggleHideAmounts() }
+    }
+
+    fun saveAccount(
+        id: Long,
+        name: String,
+        type: AccountType,
+        currencyCode: String,
+        initialBalance: Money,
+        creditLimit: Money,
+        billingDay: Int?,
+        repaymentDay: Int?,
+        scopeLedgerId: Long?,
+        includeInNetWorth: Boolean,
+    ) {
+        val icon = when (type) {
+            AccountType.CASH -> "cash"
+            AccountType.BANK -> "bank"
+            AccountType.E_WALLET -> "pay_wallet"
+            AccountType.CREDIT_CARD -> "credit_card"
+            AccountType.INVESTMENT -> "trending_up"
+            AccountType.RECEIVABLE -> "savings"
+            AccountType.PAYABLE -> "payments"
+            AccountType.FIXED_ASSET -> "home"
+        }
+        val color = when (type) {
+            AccountType.CASH -> 0xFF0E7C66L
+            AccountType.BANK -> 0xFF1565C0L
+            AccountType.E_WALLET -> 0xFF07C160L
+            AccountType.CREDIT_CARD -> 0xFF6B4EFFL
+            AccountType.INVESTMENT -> 0xFFEF6C00L
+            AccountType.RECEIVABLE -> 0xFF00838FL
+            AccountType.PAYABLE -> 0xFFC62828L
+            AccountType.FIXED_ASSET -> 0xFF546E7AL
+        }
+        viewModelScope.launch {
+            engine.saveAccount(
+                Account(
+                    id = id,
+                    name = name.trim(),
+                    type = type,
+                    currencyCode = currencyCode.uppercase(),
+                    balance = initialBalance,
+                    creditLimit = creditLimit,
+                    billingDay = billingDay,
+                    repaymentDay = repaymentDay,
+                    scopeLedgerId = scopeLedgerId,
+                    includeInNetWorth = includeInNetWorth,
+                    icon = icon,
+                    colorArgb = color,
+                ),
+            )
+            phase2Engine.captureTodayNetWorthSnapshot()
+        }
+    }
+
+    fun calibrateBalance(accountId: Long, targetBalance: Money) {
+        val ledgerId = uiState.value.selectedIsolatedLedgerId ?: uiState.value.activeLedgerId
+        viewModelScope.launch {
+            engine.calibrateAccountBalance(accountId, ledgerId, targetBalance)
+            phase2Engine.captureTodayNetWorthSnapshot()
+        }
+    }
+
+    fun archiveAccount(accountId: Long) {
+        viewModelScope.launch {
+            engine.archiveAccount(accountId)
+            phase2Engine.captureTodayNetWorthSnapshot()
+        }
+    }
+
+    fun repayCreditCard(fromAccountId: Long, cardAccountId: Long, amount: Money) {
+        viewModelScope.launch {
+            phase2Engine.repayCreditCard(
+                fromAccountId = fromAccountId,
+                creditCardAccountId = cardAccountId,
+                amount = amount,
+                ledgerId = uiState.value.activeLedgerId,
+            )
+        }
+    }
+
+    fun settleReimbursement(expenseId: Long, receiveAccountId: Long, amount: Money) {
+        viewModelScope.launch {
+            phase2Engine.settleReimbursements(
+                expenseIds = listOf(expenseId),
+                receiveAccountId = receiveAccountId,
+                receivedAmount = amount,
+                ledgerId = uiState.value.activeLedgerId,
+            )
+        }
+    }
+
+    fun createDebt(direction: DebtDirection, counterparty: String, accountId: Long, principal: Money, note: String) {
+        viewModelScope.launch {
+            phase2Engine.createDebt(
+                direction = direction,
+                counterparty = counterparty,
+                accountId = accountId,
+                ledgerId = uiState.value.activeLedgerId,
+                principal = principal,
+                dueEpochDay = null,
+                note = note,
+            )
+        }
+    }
+
+    fun recordDebtRepayment(debtId: Long, amount: Money, accountId: Long) {
+        viewModelScope.launch {
+            phase2Engine.recordDebtRepayment(debtId, amount, accountId)
+        }
+    }
+
+    fun createInstallmentPlan(
+        title: String,
+        accountId: Long,
+        totalPrincipal: Money,
+        feePerPeriod: Money,
+        totalPeriods: Int,
+    ) {
+        val today = LocalDate.now()
+        viewModelScope.launch {
+            phase2Engine.createInstallmentPlan(
+                InstallmentPlan(
+                    ledgerId = uiState.value.activeLedgerId,
+                    accountId = accountId,
+                    title = title.trim(),
+                    currencyCode = "CNY",
+                    totalPrincipal = totalPrincipal,
+                    feePerPeriod = feePerPeriod,
+                    totalPeriods = totalPeriods.coerceIn(1, 60),
+                    completedPeriods = 0,
+                    startEpochDay = today.toEpochDay(),
+                    nextDueEpochDay = today.toEpochDay(),
+                ),
+            )
+        }
+    }
+
+    fun postNextInstallment(planId: Long) {
+        viewModelScope.launch { phase2Engine.postNextInstallmentPeriod(planId) }
+    }
+
+    private data class Phase2Bundle(
+        val holdings: List<com.qmgrjx.ledger.core.model.Holding>,
+        val bills: List<CreditCardBillSummary>,
+        val reimbursements: List<TransactionDetail>,
+        val debts: List<DebtRecord>,
+        val plans: List<InstallmentPlan>,
+    )
+}

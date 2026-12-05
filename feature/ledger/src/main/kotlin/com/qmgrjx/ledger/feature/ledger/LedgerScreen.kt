@@ -1,0 +1,642 @@
+package com.qmgrjx.ledger.feature.ledger
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.qmgrjx.ledger.core.model.Money
+import com.qmgrjx.ledger.core.model.TransactionDetail
+import com.qmgrjx.ledger.core.model.TransactionType
+import com.qmgrjx.ledger.core.ui.components.IconRegistry
+import com.qmgrjx.ledger.core.ui.theme.LocalFinanceColors
+import java.time.Instant
+import java.time.YearMonth
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import java.util.Locale
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LedgerScreen(
+    onEditTransaction: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+    viewModel: LedgerViewModel = hiltViewModel(),
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var showLedgerMenu by remember { mutableStateOf(false) }
+    var showSearchBar by remember { mutableStateOf(false) }
+
+    Column(modifier = modifier.fillMaxSize()) {
+        TopAppBar(
+            title = {
+                Box {
+                    Surface(
+                        onClick = { showLedgerMenu = true },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = state.activeLedger?.name ?: "日常账本",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            if (state.activeLedger?.isIsolatedAssets == true) {
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "独立",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(MaterialTheme.colorScheme.primaryContainer)
+                                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ExpandMore,
+                                contentDescription = "切换账本",
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = showLedgerMenu,
+                        onDismissRequest = { showLedgerMenu = false },
+                    ) {
+                        state.allLedgers.forEach { ledger ->
+                            DropdownMenuItem(
+                                text = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(ledger.name)
+                                        if (ledger.isIsolatedAssets) {
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = "独立核算",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                    }
+                                },
+                                onClick = {
+                                    viewModel.selectLedger(ledger.id)
+                                    showLedgerMenu = false
+                                },
+                            )
+                        }
+                    }
+                }
+            },
+            actions = {
+                IconButton(onClick = {
+                    showSearchBar = !showSearchBar
+                    if (!showSearchBar) viewModel.updateSearchQuery("")
+                }) {
+                    Icon(
+                        imageVector = if (showSearchBar) Icons.Rounded.Close else Icons.Rounded.Search,
+                        contentDescription = "搜索",
+                    )
+                }
+                IconButton(onClick = viewModel::toggleCalendarView) {
+                    Icon(
+                        imageVector = if (state.isCalendarView) Icons.AutoMirrored.Rounded.FormatListBulleted else Icons.Rounded.CalendarMonth,
+                        contentDescription = "切换日历视图",
+                    )
+                }
+                IconButton(onClick = viewModel::toggleHideAmounts) {
+                    Icon(
+                        imageVector = if (state.hideAmounts) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                        contentDescription = "隐藏金额",
+                    )
+                }
+            },
+        )
+
+        if (showSearchBar) {
+            OutlinedTextField(
+                value = state.searchQuery,
+                onValueChange = viewModel::updateSearchQuery,
+                placeholder = { Text("搜索分类、商家、备注、标签或成员...") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item(key = "hero_summary") {
+                MonthSummaryCard(
+                    yearMonth = state.yearMonth,
+                    summary = state.summary,
+                    hideAmounts = state.hideAmounts,
+                    onPreviousMonth = viewModel::previousMonth,
+                    onNextMonth = viewModel::nextMonth,
+                )
+            }
+
+            if (state.isCalendarView) {
+                item(key = "calendar_grid") {
+                    MonthCalendarCard(
+                        yearMonth = state.yearMonth,
+                        dayGroups = state.dayGroups,
+                        selectedDay = state.selectedCalendarDay,
+                        hideAmounts = state.hideAmounts,
+                        onSelectDay = viewModel::selectCalendarDay,
+                    )
+                }
+            }
+
+            if (state.dayGroups.isEmpty()) {
+                item(key = "empty") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 48.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "本月还没有记账记录",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "点击右下角 + 按钮，3 秒记一笔",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.outline,
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(
+                    items = state.dayGroups,
+                    key = { it.date.toEpochDay() },
+                ) { group ->
+                    DayTransactionCard(
+                        group = group,
+                        currencyCode = state.summary.currencyCode,
+                        hideAmounts = state.hideAmounts,
+                        onClickItem = onEditTransaction,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonthSummaryCard(
+    yearMonth: YearMonth,
+    summary: com.qmgrjx.ledger.core.model.PeriodSummary,
+    hideAmounts: Boolean,
+    onPreviousMonth: () -> Unit,
+    onNextMonth: () -> Unit,
+) {
+    val financeColors = LocalFinanceColors.current
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+        ),
+    ) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onPreviousMonth, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "上月")
+                    }
+                    Text(
+                        text = "${yearMonth.year}年${yearMonth.monthValue}月",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    IconButton(onClick = onNextMonth, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "下月")
+                    }
+                }
+                Text(
+                    text = "本月结余",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = summary.netFlow.format(summary.currencyCode, showSign = true, hideAmount = hideAmounts),
+                style = MaterialTheme.typography.displaySmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+
+            Spacer(Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Surface(
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.85f),
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            text = "本月支出",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = summary.totalExpense.format(summary.currencyCode, hideAmount = hideAmounts),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = financeColors.expense,
+                        )
+                    }
+                }
+
+                Surface(
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.85f),
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            text = "本月收入",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = summary.totalIncome.format(summary.currencyCode, hideAmount = hideAmounts),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = financeColors.income,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonthCalendarCard(
+    yearMonth: YearMonth,
+    dayGroups: List<DayTransactionGroup>,
+    selectedDay: Int?,
+    hideAmounts: Boolean,
+    onSelectDay: (Int) -> Unit,
+) {
+    val byDay = remember(dayGroups) { dayGroups.associateBy { it.date.dayOfMonth } }
+    val firstDayOfWeek = yearMonth.atDay(1).dayOfWeek.value % 7 // Sun = 0
+    val daysInMonth = yearMonth.lengthOfMonth()
+    val financeColors = LocalFinanceColors.current
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(modifier = Modifier.fillMaxWidth()) {
+                listOf("日", "一", "二", "三", "四", "五", "六").forEach { d ->
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = d,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+
+            val totalCells = firstDayOfWeek + daysInMonth
+            val rows = (totalCells + 6) / 7
+            for (r in 0 until rows) {
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    for (c in 0 until 7) {
+                        val cellIndex = r * 7 + c
+                        val day = cellIndex - firstDayOfWeek + 1
+                        if (day in 1..daysInMonth) {
+                            val group = byDay[day]
+                            val isSelected = selectedDay == day
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .aspectRatio(0.95f)
+                                    .padding(2.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                                        else Color.Transparent,
+                                    )
+                                    .border(
+                                        width = if (isSelected) 1.dp else 0.dp,
+                                        color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                        shape = RoundedCornerShape(10.dp),
+                                    )
+                                    .clickable { onSelectDay(day) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = day.toString(),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (group != null) FontWeight.Bold else FontWeight.Normal,
+                                    )
+                                    if (group != null && group.expenseTotal.isPositive) {
+                                        Text(
+                                            text = if (hideAmounts) "**" else "-${group.expenseTotal.formatPlain(0)}",
+                                            fontSize = 9.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Clip,
+                                            color = financeColors.expense,
+                                        )
+                                    }
+                                    if (group != null && group.incomeTotal.isPositive) {
+                                        Text(
+                                            text = if (hideAmounts) "**" else "+${group.incomeTotal.formatPlain(0)}",
+                                            fontSize = 9.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Clip,
+                                            color = financeColors.income,
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DayTransactionCard(
+    group: DayTransactionGroup,
+    currencyCode: String,
+    hideAmounts: Boolean,
+    onClickItem: (Long) -> Unit,
+) {
+    val weekLabel = group.date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.CHINA)
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Column(modifier = Modifier.padding(vertical = 8.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "${group.date.monthValue}月${group.date.dayOfMonth}日 $weekLabel",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (group.expenseTotal.isPositive) {
+                        Text(
+                            text = "支 ${group.expenseTotal.format(currencyCode, hideAmount = hideAmounts)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (group.incomeTotal.isPositive) {
+                        Text(
+                            text = "收 ${group.incomeTotal.format(currencyCode, hideAmount = hideAmounts)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+            )
+
+            group.items.forEachIndexed { index, detail ->
+                TransactionRow(
+                    detail = detail,
+                    hideAmounts = hideAmounts,
+                    onClick = { onClickItem(detail.transaction.id) },
+                )
+                if (index < group.items.lastIndex) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 66.dp, end = 16.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TransactionRow(
+    detail: TransactionDetail,
+    hideAmounts: Boolean,
+    onClick: () -> Unit,
+) {
+    val tx = detail.transaction
+    val financeColors = LocalFinanceColors.current
+    val timeText = remember(tx.occurredAtEpochMs) {
+        Instant.ofEpochMilli(tx.occurredAtEpochMs)
+            .atZone(ZoneId.systemDefault())
+            .format(DateTimeFormatter.ofPattern("HH:mm"))
+    }
+
+    val iconColor = when (tx.type) {
+        TransactionType.TRANSFER, TransactionType.REPAYMENT -> financeColors.transfer
+        TransactionType.BALANCE_ADJUSTMENT -> MaterialTheme.colorScheme.secondary
+        else -> detail.category?.let { Color(it.colorArgb) } ?: MaterialTheme.colorScheme.primary
+    }
+    val iconKey = when (tx.type) {
+        TransactionType.TRANSFER, TransactionType.REPAYMENT -> "transfer"
+        else -> detail.category?.icon
+    }
+    val title = when (tx.type) {
+        TransactionType.TRANSFER -> "${detail.account?.name ?: "账户"} → ${detail.targetAccount?.name ?: "账户"}"
+        TransactionType.BALANCE_ADJUSTMENT -> "余额校准 · ${detail.account?.name.orEmpty()}"
+        else -> {
+            val parent = detail.parentCategory?.name
+            val cat = detail.category?.name ?: tx.type.displayNameZh
+            if (parent != null) "$parent · $cat" else cat
+        }
+    }
+
+    val subtitleParts = buildList {
+        add(timeText)
+        if (tx.type != TransactionType.TRANSFER) {
+            detail.account?.name?.let(::add)
+        }
+        if (tx.merchant.isNotBlank()) add(tx.merchant)
+        if (tx.note.isNotBlank()) add(tx.note)
+        if (tx.member.isNotBlank()) add("@${tx.member}")
+        if (detail.tags.isNotEmpty()) add(detail.tags.joinToString(" ") { "#${it.name}" })
+    }
+
+    val amountColor = when (tx.type) {
+        TransactionType.EXPENSE -> financeColors.expense
+        TransactionType.INCOME -> financeColors.income
+        TransactionType.TRANSFER, TransactionType.REPAYMENT -> financeColors.transfer
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    val accountCurrency = detail.account?.currencyCode ?: tx.originalCurrency
+    val signedAmount = when (tx.type) {
+        TransactionType.EXPENSE -> -tx.accountAmount
+        TransactionType.INCOME -> tx.accountAmount
+        else -> tx.accountAmount
+    }
+    val amountText = signedAmount.format(
+        currencyCode = accountCurrency,
+        showSign = tx.type == TransactionType.INCOME || tx.type == TransactionType.BALANCE_ADJUSTMENT,
+        hideAmount = hideAmounts,
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(iconColor.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = IconRegistry.resolve(iconKey),
+                contentDescription = null,
+                tint = iconColor,
+                modifier = Modifier.size(21.dp),
+            )
+        }
+
+        Spacer(Modifier.width(12.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitleParts.isNotEmpty()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = subtitleParts.joinToString(" · "),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        Spacer(Modifier.width(10.dp))
+
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                text = amountText,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = amountColor,
+            )
+            if (!tx.originalCurrency.equals(accountCurrency, ignoreCase = true)) {
+                Text(
+                    text = "原币 ${tx.originalAmount.format(tx.originalCurrency, hideAmount = hideAmounts)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}

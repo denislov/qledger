@@ -1,0 +1,70 @@
+package com.qmgrjx.ledger.core.model
+
+enum class AccountType(
+    val displayNameZh: String,
+    val groupNameZh: String,
+    val isLiability: Boolean,
+) {
+    CASH("现金", "流动资金", false),
+    BANK("储蓄卡", "流动资金", false),
+    E_WALLET("电子钱包", "流动资金", false),
+    CREDIT_CARD("信用卡", "信用账户", true),
+    INVESTMENT("投资账户", "投资理财", false),
+    RECEIVABLE("应收债权", "债权债务", false),
+    PAYABLE("应付债务", "债权债务", true),
+    FIXED_ASSET("固定资产", "其他资产", false),
+}
+
+enum class TransactionType(val displayNameZh: String) {
+    EXPENSE("支出"),
+    INCOME("收入"),
+    TRANSFER("转账"),
+    REPAYMENT("信用卡还款"),
+    REIMBURSE_EXPENSE("垫付报销"),
+    REIMBURSE_SETTLE("报销到账"),
+    REFUND("退款"),
+    LOAN_OUT("借出"),
+    LOAN_IN("借入"),
+    INSTALLMENT_BUY("分期消费"),
+    INSTALLMENT_PAY("分期还款"),
+    INVESTMENT_BUY("投资买入"),
+    INVESTMENT_SELL("投资卖出"),
+    INVESTMENT_DIVIDEND("投资分红"),
+    BALANCE_ADJUSTMENT("余额校准"),
+}
+
+enum class FlowType(val displayNameZh: String) {
+    EXPENSE("支出"),
+    INCOME("收入"),
+}
+
+enum class ReimbursementStatus {
+    NONE,
+    PENDING,
+    PARTIAL,
+    SETTLED,
+}
+
+enum class TransactionSource {
+    MANUAL,
+    ACCESSIBILITY,
+    BILL_IMPORT,
+    AI_VOICE,
+    AI_OCR,
+    RECURRING,
+    SHIZUKU_ROOT,
+}
+
+enum class ThemeMode(val displayNameZh: String) {
+    SYSTEM("跟随系统"),
+    LIGHT("浅色模式"),
+    DARK("深色模式"),
+    OLED_DARK("纯黑 OLED"),
+}
+
+enum class ThemePalette(val displayNameZh: String) {
+    EMERALD("青松财经"),
+    SAPPHIRE("深海靛蓝"),
+    AMBER("暖金琥珀"),
+    ROSE("绯红珊瑚"),
+}

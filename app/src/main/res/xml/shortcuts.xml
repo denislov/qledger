@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="quick_add"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_input_add"
+        android:shortcutShortLabel="@string/shortcut_quick_add">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.qmgrjx.ledger"
+            android:targetClass="com.qmgrjx.ledger.MainActivity">
+            <extra android:name="open_route" android:value="editor" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="ai_capture"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_btn_speak_now"
+        android:shortcutShortLabel="@string/shortcut_ai_capture">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.qmgrjx.ledger"
+            android:targetClass="com.qmgrjx.ledger.MainActivity">
+            <extra android:name="open_route" android:value="automation" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="investments"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_menu_sort_by_size"
+        android:shortcutShortLabel="@string/shortcut_investments">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.qmgrjx.ledger"
+            android:targetClass="com.qmgrjx.ledger.MainActivity">
+            <extra android:name="open_route" android:value="investment" />
+        </intent>
+    </shortcut>
+</shortcuts>

@@ -1,0 +1,127 @@
+name: Release Android APK
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Release tag (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Test, Sign & Publish Release APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Resolve release metadata
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag_name }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Run all unit test suites (Release Gate)
+        run: |
+          ./gradlew \
+            :core:model:test \
+            :core:security:testDebugUnitTest \
+            :core:network:testDebugUnitTest \
+            :core:domain:testDebugUnitTest \
+            :core:capture:testDebugUnitTest \
+            :core:capture-privileged:testDebugUnitTest \
+            :core:ui:testDebugUnitTest \
+            --no-daemon
+
+      - name: Decode Release Keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "ERROR: KEYSTORE_BASE64 secret is missing." >&2
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/qledger-release.jks"
+
+      - name: Build Signed Release APK
+        env:
+          KEYSTORE_FILE: ${{ runner.temp }}/qledger-release.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          ./gradlew :app:assembleRelease \
+            -PversionName="${{ steps.meta.outputs.version }}" \
+            -PversionCode="${{ github.run_number }}" \
+            --no-daemon
+
+      - name: Package Release Artifacts & SHA-256
+        run: |
+          mkdir -p release-artifacts
+          APK_NAME="QLedger-${{ steps.meta.outputs.tag }}-release.apk"
+          cp app/build/outputs/apk/release/app-release.apk "release-artifacts/${APK_NAME}"
+          cd release-artifacts
+          sha256sum "${APK_NAME}" > "${APK_NAME}.sha256"
+          ls -lh
+          cat "${APK_NAME}.sha256"
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/qledger-release.jks"
+
+      - name: Upload Release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: QLedger-${{ steps.meta.outputs.tag }}-release
+          path: release-artifacts/*
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: 清账 QLedger ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          body: |
+            ## 清账（QLedger）${{ steps.meta.outputs.tag }} 正式版
+
+            面向个人自用与开源社区的 Android 12+（`minSdk 31`）全功能原生个人财务管理应用。
+
+            ### 核心亮点
+            - **精准账务引擎**：整数定点数 (`10^-4`) 运算、多账本（含独立核算资产隔离）、多账户多币种异币种入账、自定义四则运算计算器键盘、收支日历与 Room FTS4 跨月全文检索。
+            - **专业财务与投资追踪**：信用卡账单周期与一键还款、报销/退款/借贷/分期全流程、分级预算（支持月度结余滚存）、WorkManager 周期自动入账、A 股 / 场内 ETF / 场外基金 / 加密货币实时行情与净资产历史折线图。
+            - **自动化采集与 AI BYOK**：无障碍支付识别、**Shizuku / Root 高权限未脱敏通知采集**（覆盖微信/支付宝/主流银行动账）、微信/支付宝 CSV & 原生 XLSX 导入导出、AI 一句话/语音/小票 OCR（OpenAI 兼容协议）。
+            - **端到端加密与系统集成**：WebDAV `GZIP + PBKDF2 + AES-256-GCM` 端到端加密同步、生物识别 / PIN 应用锁、Material You 动态取色与纯黑 OLED 主题、Jetpack Glance 桌面小组件、通知栏快捷磁贴与桌面长按快捷方式。
+
+            ### 安装校验
+            下载下方 `QLedger-${{ steps.meta.outputs.tag }}-release.apk` 直接安装（要求 Android 12 及以上），可通过同目录 `.sha256` 文件核验完整性。
+          files: |
+            release-artifacts/QLedger-${{ steps.meta.outputs.tag }}-release.apk
+            release-artifacts/QLedger-${{ steps.meta.outputs.tag }}-release.apk.sha256

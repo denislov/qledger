@@ -1,0 +1,165 @@
+package com.qmgrjx.ledger.core.database.mapper
+
+import com.qmgrjx.ledger.core.database.entity.AccountEntity
+import com.qmgrjx.ledger.core.database.entity.CategoryEntity
+import com.qmgrjx.ledger.core.database.entity.FxRateEntity
+import com.qmgrjx.ledger.core.database.entity.LedgerEntity
+import com.qmgrjx.ledger.core.database.entity.TagEntity
+import com.qmgrjx.ledger.core.database.entity.TransactionEntity
+import com.qmgrjx.ledger.core.model.Account
+import com.qmgrjx.ledger.core.model.AccountType
+import com.qmgrjx.ledger.core.model.Category
+import com.qmgrjx.ledger.core.model.FlowType
+import com.qmgrjx.ledger.core.model.FxRate
+import com.qmgrjx.ledger.core.model.Ledger
+import com.qmgrjx.ledger.core.model.Money
+import com.qmgrjx.ledger.core.model.ReimbursementStatus
+import com.qmgrjx.ledger.core.model.Tag
+import com.qmgrjx.ledger.core.model.Transaction
+import com.qmgrjx.ledger.core.model.TransactionSource
+import com.qmgrjx.ledger.core.model.TransactionType
+
+fun LedgerEntity.toDomain() = Ledger(
+    id = id,
+    name = name,
+    icon = icon,
+    defaultCurrency = defaultCurrency,
+    isIsolatedAssets = isIsolatedAssets,
+    isArchived = isArchived,
+    sortOrder = sortOrder,
+)
+
+fun Ledger.toEntity() = LedgerEntity(
+    id = id,
+    name = name,
+    icon = icon,
+    defaultCurrency = defaultCurrency,
+    isIsolatedAssets = isIsolatedAssets,
+    isArchived = isArchived,
+    sortOrder = sortOrder,
+)
+
+fun AccountEntity.toDomain() = Account(
+    id = id,
+    name = name,
+    type = runCatching { AccountType.valueOf(type) }.getOrDefault(AccountType.CASH),
+    currencyCode = currencyCode,
+    balance = Money(balanceScaled),
+    creditLimit = Money(creditLimitScaled),
+    billingDay = billingDay,
+    repaymentDay = repaymentDay,
+    scopeLedgerId = scopeLedgerId,
+    includeInNetWorth = includeInNetWorth,
+    icon = icon,
+    colorArgb = colorArgb,
+    isArchived = isArchived,
+    sortOrder = sortOrder,
+)
+
+fun Account.toEntity() = AccountEntity(
+    id = id,
+    name = name,
+    type = type.name,
+    currencyCode = currencyCode,
+    balanceScaled = balance.scaled,
+    creditLimitScaled = creditLimit.scaled,
+    billingDay = billingDay,
+    repaymentDay = repaymentDay,
+    scopeLedgerId = scopeLedgerId,
+    includeInNetWorth = includeInNetWorth,
+    icon = icon,
+    colorArgb = colorArgb,
+    isArchived = isArchived,
+    sortOrder = sortOrder,
+)
+
+fun CategoryEntity.toDomain() = Category(
+    id = id,
+    parentId = parentId,
+    name = name,
+    flowType = runCatching { FlowType.valueOf(flowType) }.getOrDefault(FlowType.EXPENSE),
+    icon = icon,
+    colorArgb = colorArgb,
+    sortOrder = sortOrder,
+    isArchived = isArchived,
+)
+
+fun Category.toEntity() = CategoryEntity(
+    id = id,
+    parentId = parentId,
+    name = name,
+    flowType = flowType.name,
+    icon = icon,
+    colorArgb = colorArgb,
+    sortOrder = sortOrder,
+    isArchived = isArchived,
+)
+
+fun TagEntity.toDomain() = Tag(id = id, name = name, colorArgb = colorArgb)
+
+fun Tag.toEntity() = TagEntity(id = id, name = name, colorArgb = colorArgb)
+
+fun TransactionEntity.toDomain() = Transaction(
+    id = id,
+    ledgerId = ledgerId,
+    type = runCatching { TransactionType.valueOf(type) }.getOrDefault(TransactionType.EXPENSE),
+    accountId = accountId,
+    targetAccountId = targetAccountId,
+    categoryId = categoryId,
+    originalAmount = Money(originalAmountScaled),
+    originalCurrency = originalCurrency,
+    exchangeRate = exchangeRate,
+    accountAmount = Money(accountAmountScaled),
+    targetAmount = targetAmountScaled?.let(::Money),
+    feeAmount = Money(feeAmountScaled),
+    occurredAtEpochMs = occurredAtEpochMs,
+    linkedTransactionId = linkedTransactionId,
+    reimbursementStatus = runCatching { ReimbursementStatus.valueOf(reimbursementStatus) }
+        .getOrDefault(ReimbursementStatus.NONE),
+    merchant = merchant,
+    member = member,
+    project = project,
+    note = note,
+    receiptUri = receiptUri,
+    source = runCatching { TransactionSource.valueOf(source) }.getOrDefault(TransactionSource.MANUAL),
+    dedupHash = dedupHash,
+)
+
+fun Transaction.toEntity() = TransactionEntity(
+    id = id,
+    ledgerId = ledgerId,
+    type = type.name,
+    accountId = accountId,
+    targetAccountId = targetAccountId,
+    categoryId = categoryId,
+    originalAmountScaled = originalAmount.scaled,
+    originalCurrency = originalCurrency,
+    exchangeRate = exchangeRate,
+    accountAmountScaled = accountAmount.scaled,
+    targetAmountScaled = targetAmount?.scaled,
+    feeAmountScaled = feeAmount.scaled,
+    occurredAtEpochMs = occurredAtEpochMs,
+    linkedTransactionId = linkedTransactionId,
+    reimbursementStatus = reimbursementStatus.name,
+    merchant = merchant,
+    member = member,
+    project = project,
+    note = note,
+    receiptUri = receiptUri,
+    source = source.name,
+    dedupHash = dedupHash,
+)
+
+fun FxRateEntity.toDomain() = FxRate(
+    baseCurrency = baseCurrency,
+    quoteCurrency = quoteCurrency,
+    rateDecimal = rateDecimal,
+    updatedAtMs = updatedAtMs,
+)
+
+fun FxRate.toEntity() = FxRateEntity(
+    baseCurrency = baseCurrency,
+    quoteCurrency = quoteCurrency,
+    rateDecimal = rateDecimal,
+    updatedAtMs = updatedAtMs,
+)
