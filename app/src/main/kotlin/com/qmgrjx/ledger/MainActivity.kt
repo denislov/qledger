@@ -67,6 +67,8 @@ import com.qmgrjx.ledger.feature.investment.InvestmentScreen
 import com.qmgrjx.ledger.feature.ledger.LedgerScreen
 import com.qmgrjx.ledger.feature.ledger.TransactionEditorScreen
 import com.qmgrjx.ledger.feature.settings.SettingsScreen
+import com.qmgrjx.ledger.feature.settings.SettingsSubPage
+import com.qmgrjx.ledger.feature.settings.SettingsSubPageScreen
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.MutableStateFlow
 import javax.inject.Inject
@@ -85,6 +87,7 @@ private enum class TopDestination(
 private const val ROUTE_EDITOR = "editor?txId={txId}"
 private const val ROUTE_INVESTMENT = "investment"
 private const val ROUTE_AUTOMATION = "automation?tab={tab}"
+private const val ROUTE_SETTINGS_SUB = "settings_sub/{page}"
 
 @AndroidEntryPoint
 class MainActivity : FragmentActivity() {
@@ -275,7 +278,7 @@ private fun QLedgerRoot(
             }
         },
         floatingActionButton = {
-            if (showBottomChrome && currentRoute != TopDestination.SETTINGS.route) {
+            if (showBottomChrome && currentRoute != TopDestination.SETTINGS.route && currentRoute != TopDestination.LEDGER.route) {
                 FloatingActionButton(
                     onClick = { navController.navigate("editor?txId=-1") },
                 ) {
@@ -293,6 +296,9 @@ private fun QLedgerRoot(
                 LedgerScreen(
                     onEditTransaction = { txId ->
                         navController.navigate("editor?txId=$txId")
+                    },
+                    onAddTransaction = {
+                        navController.navigate("editor?txId=-1")
                     },
                 )
             }
@@ -312,6 +318,18 @@ private fun QLedgerRoot(
             composable(TopDestination.SETTINGS.route) {
                 SettingsScreen(
                     onOpenAutomation = { tab -> navController.navigate("automation?tab=$tab") },
+                    onOpenSubPage = { page -> navController.navigate("settings_sub/${page.name}") },
+                )
+            }
+            composable(
+                route = ROUTE_SETTINGS_SUB,
+                arguments = listOf(navArgument("page") { type = NavType.StringType }),
+            ) { entry ->
+                val raw = entry.arguments?.getString("page").orEmpty()
+                val page = runCatching { SettingsSubPage.valueOf(raw) }.getOrDefault(SettingsSubPage.LEDGERS)
+                SettingsSubPageScreen(
+                    page = page,
+                    onBack = { navController.popBackStack() },
                 )
             }
             composable(

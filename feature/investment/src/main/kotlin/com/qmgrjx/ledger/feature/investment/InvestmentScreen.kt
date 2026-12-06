@@ -2,10 +2,11 @@ package com.qmgrjx.ledger.feature.investment
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,10 +35,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -116,23 +119,20 @@ fun InvestmentScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FilterChip(
-                    selected = state.selectedMarket == null,
-                    onClick = { viewModel.selectMarket(null) },
-                    label = { Text("全部市场") },
-                )
-                MarketType.entries.forEach { m ->
-                    FilterChip(
-                        selected = state.selectedMarket == m,
-                        onClick = { viewModel.selectMarket(m) },
-                        label = { Text(m.displayNameZh) },
+            val marketTabs = listOf<Pair<MarketType?, String>>(
+                null to "全部",
+                MarketType.CN_STOCK to "A 股",
+                MarketType.CN_ETF to "ETF",
+                MarketType.CN_FUND to "基金",
+                MarketType.CRYPTO to "加密",
+            )
+            val selectedTabIdx = marketTabs.indexOfFirst { it.first == state.selectedMarket }.coerceAtLeast(0)
+            PrimaryTabRow(selectedTabIndex = selectedTabIdx) {
+                marketTabs.forEachIndexed { idx, (market, label) ->
+                    Tab(
+                        selected = selectedTabIdx == idx,
+                        onClick = { viewModel.selectMarket(market) },
+                        text = { Text(label, maxLines = 1) },
                     )
                 }
             }
@@ -356,6 +356,7 @@ private fun HoldingCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BuyHoldingDialog(
     cashAccounts: List<Account>,
@@ -384,9 +385,9 @@ private fun BuyHoldingDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     MarketType.entries.forEach { m ->
                         FilterChip(
@@ -427,9 +428,9 @@ private fun BuyHoldingDialog(
                     )
                 }
                 Text("同步扣减资金账户（可选）", style = MaterialTheme.typography.labelMedium)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     FilterChip(
                         selected = deductAccountId == null,
@@ -458,6 +459,7 @@ private fun BuyHoldingDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HoldingActionDialog(
     holding: Holding,
@@ -523,9 +525,9 @@ private fun HoldingActionDialog(
 
                 if (mode != "price") {
                     Text("回款/入账账户（可选）", style = MaterialTheme.typography.labelMedium)
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         FilterChip(selected = targetAccountId == null, onClick = { targetAccountId = null }, label = { Text("不联动账户") })
                         cashAccounts.forEach { acc ->

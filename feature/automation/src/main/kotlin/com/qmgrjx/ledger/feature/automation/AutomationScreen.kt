@@ -6,9 +6,10 @@ import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,7 +21,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -49,10 +49,15 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -84,7 +89,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AutomationScreen(
     onBack: () -> Unit,
@@ -211,33 +216,20 @@ fun AutomationScreen(
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FilterChip(
-                    selected = activeTab == 0,
-                    onClick = { activeTab = 0 },
-                    label = { Text("AI 与草稿 (${state.pendingDrafts.size})") },
-                )
-                FilterChip(
-                    selected = activeTab == 1,
-                    onClick = { activeTab = 1 },
-                    label = { Text("账单导入导出") },
-                )
-                FilterChip(
-                    selected = activeTab == 2,
-                    onClick = { activeTab = 2 },
-                    label = { Text("无障碍与规则") },
-                )
-                FilterChip(
-                    selected = activeTab == 3,
-                    onClick = { activeTab = 3 },
-                    label = { Text("WebDAV 加密同步") },
-                )
+            val tabTitles = listOf(
+                if (state.pendingDrafts.isNotEmpty()) "草稿(${state.pendingDrafts.size})" else "AI草稿",
+                "导入导出",
+                "自动规则",
+                "云同步",
+            )
+            PrimaryTabRow(selectedTabIndex = activeTab) {
+                tabTitles.forEachIndexed { idx, label ->
+                    Tab(
+                        selected = activeTab == idx,
+                        onClick = { activeTab = idx },
+                        text = { Text(label, maxLines = 1) },
+                    )
+                }
             }
 
             LazyColumn(
@@ -578,16 +570,18 @@ fun AutomationScreen(
                                         style = MaterialTheme.typography.labelMedium,
                                         color = if (env.isReady) LocalFinanceColors.current.income else MaterialTheme.colorScheme.primary,
                                     )
-                                    Row(
-                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        PrivilegedMode.entries.forEach { mode ->
-                                            FilterChip(
+                                    val shortModes = listOf(
+                                        PrivilegedMode.AUTO to "自动优选",
+                                        PrivilegedMode.SHIZUKU to "Shizuku",
+                                        PrivilegedMode.ROOT to "Root",
+                                    )
+                                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                        shortModes.forEachIndexed { idx, (mode, label) ->
+                                            SegmentedButton(
                                                 selected = state.privilegedMode == mode,
                                                 onClick = { viewModel.setPrivilegedMode(mode) },
-                                                label = { Text(mode.displayNameZh) },
-                                            )
+                                                shape = SegmentedButtonDefaults.itemShape(idx, shortModes.size),
+                                            ) { Text(label, maxLines = 1) }
                                         }
                                     }
                                     Row(
@@ -682,9 +676,9 @@ fun AutomationScreen(
             title = { Text("配置 AI BYOK（OpenAI 兼容协议）") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         FilterChip(selected = false, onClick = { baseUrl = "https://api.deepseek.com/v1"; model = "deepseek-chat" }, label = { Text("DeepSeek") })
                         FilterChip(selected = false, onClick = { baseUrl = "https://dashscope.aliyuncs.com/compatible-mode/v1"; model = "qwen-plus" }, label = { Text("通义千问") })
@@ -719,18 +713,18 @@ fun AutomationScreen(
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("规则名称（如：咖啡规则）") }, singleLine = true)
                     OutlinedTextField(value = regex, onValueChange = { regex = it }, label = { Text("商家/备注正则（如：瑞幸|星巴克|Manner）") }, singleLine = true)
                     Text("匹配后归类到：", style = MaterialTheme.typography.labelMedium)
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         state.categories.filter { it.parentId == null && it.flowType == FlowType.EXPENSE }.forEach { cat ->
                             FilterChip(selected = categoryId == cat.id, onClick = { categoryId = cat.id }, label = { Text(cat.name) })
                         }
                     }
                     Text("绑定账户（可选）：", style = MaterialTheme.typography.labelMedium)
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         FilterChip(selected = accountId == null, onClick = { accountId = null }, label = { Text("不指定") })
                         state.accounts.filter { it.scopeLedgerId == null }.forEach { acc ->

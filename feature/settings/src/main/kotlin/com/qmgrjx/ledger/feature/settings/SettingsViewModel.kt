@@ -17,6 +17,7 @@ import com.qmgrjx.ledger.core.model.ThemeMode
 import com.qmgrjx.ledger.core.model.ThemePalette
 import com.qmgrjx.ledger.core.model.TransactionType
 import com.qmgrjx.ledger.core.model.UserPreferences
+import com.qmgrjx.ledger.core.model.WebDavConfig
 import com.qmgrjx.ledger.core.security.CryptoBox
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,17 +26,22 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import javax.inject.Inject
 
 data class SettingsUiState(
     val preferences: UserPreferences = UserPreferences(),
     val securitySettings: SecuritySettings = SecuritySettings(),
+    val webDavConfig: WebDavConfig = WebDavConfig(),
     val ledgers: List<Ledger> = emptyList(),
     val accounts: List<Account> = emptyList(),
     val categories: List<Category> = emptyList(),
     val fxRates: List<FxRate> = emptyList(),
     val recurringRules: List<RecurringRule> = emptyList(),
+    val totalTransactionCount: Int = 0,
+    val bookkeepingDays: Int = 1,
     val isRefreshingFx: Boolean = false,
     val statusMessage: String? = null,
 )
@@ -53,28 +59,44 @@ class SettingsViewModel @Inject constructor(
     private val baseDataFlow = combine(
         prefsRepo.preferences,
         prefsRepo.securitySettings,
+        prefsRepo.webDavConfig,
         engine.observeLedgers(),
         engine.observeAccounts(),
+    ) { prefs, sec, dav, ledgers, accounts ->
+        BaseData(prefs, sec, dav, ledgers, accounts)
+    }
+
+    private val detailDataFlow = combine(
         engine.observeCategories(),
-    ) { prefs, sec, ledgers, accounts, categories ->
-        BaseData(prefs, sec, ledgers, accounts, categories)
+        engine.observeFxRates(),
+        phase2Engine.observeRecurringRules(),
+        phase2Engine.observeAllTransactionsWithDetails(),
+    ) { categories, fxRates, rules, allTx ->
+        val distinctDays = allTx.map { detail ->
+            Instant.ofEpochMilli(detail.transaction.occurredAtEpochMs)
+                .atZone(ZoneId.systemDefault())
+                .toLocalDate()
+        }.distinct().size.coerceAtLeast(1)
+        DetailData(categories, fxRates, rules, allTx.size, distinctDays)
     }
 
     val uiState: StateFlow<SettingsUiState> = combine(
         baseDataFlow,
-        engine.observeFxRates(),
-        phase2Engine.observeRecurringRules(),
+        detailDataFlow,
         isRefreshingFx,
         statusMessage,
-    ) { base, fxRates, rules, refreshing, msg ->
+    ) { base, detail, refreshing, msg ->
         SettingsUiState(
             preferences = base.prefs,
             securitySettings = base.security,
+            webDavConfig = base.webDav,
             ledgers = base.ledgers,
             accounts = base.accounts,
-            categories = base.categories,
-            fxRates = fxRates,
-            recurringRules = rules,
+            categories = detail.categories,
+            fxRates = detail.fxRates,
+            recurringRules = detail.rules,
+            totalTransactionCount = detail.txCount,
+            bookkeepingDays = detail.bookkeepingDays,
             isRefreshingFx = refreshing,
             statusMessage = msg,
         )
@@ -107,7 +129,7 @@ class SettingsViewModel @Inject constructor(
     fun setAppLockEnabled(enabled: Boolean) {
         viewModelScope.launch {
             prefsRepo.setAppLockEnabled(enabled)
-            statusMessage.value = if (enabled) "已开启应用锁（重新打开或切回前台时验证）" else "已关闭应用锁"
+            statusMessage.value = if (enabled) "已开启应用锁（重新打开时验证）" else "已关闭应用锁"
         }
     }
 
@@ -144,6 +166,7 @@ class SettingsViewModel @Inject constructor(
                 ),
             )
             prefsRepo.setActiveLedgerId(id)
+            statusMessage.value = "已创建并切换到「${name.trim()}」"
         }
     }
 
@@ -152,6 +175,7 @@ class SettingsViewModel @Inject constructor(
         if (parsed <= java.math.BigDecimal.ZERO) return
         viewModelScope.launch {
             engine.upsertFxRate(baseCurrency, quoteCurrency, parsed.stripTrailingZeros().toPlainString())
+            statusMessage.value = "已更新 1 $baseCurrency → $quoteCurrency 汇率"
         }
     }
 
@@ -215,8 +239,16 @@ class SettingsViewModel @Inject constructor(
     private data class BaseData(
         val prefs: UserPreferences,
         val security: SecuritySettings,
+        val webDav: WebDavConfig,
         val ledgers: List<Ledger>,
         val accounts: List<Account>,
+    )
+
+    private data class DetailData(
         val categories: List<Category>,
+        val fxRates: List<FxRate>,
+        val rules: List<RecurringRule>,
+        val txCount: Int,
+        val bookkeepingDays: Int,
     )
 }

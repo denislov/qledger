@@ -7,7 +7,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -393,11 +392,10 @@ fun TransactionEditorScreen(
                 }
 
                 if (childCats.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         childCats.forEach { sub ->
                             FilterChip(
@@ -410,18 +408,16 @@ fun TransactionEditorScreen(
                 }
             }
 
-            // Date + Note + Photo + Details Toggle
+            // Date + Note + Photo + Details Toggle (FlowRow - zero horizontal overflow)
             val dateFormatted = remember(state.occurredAtEpochMs) {
                 Instant.ofEpochMilli(state.occurredAtEpochMs)
                     .atZone(ZoneId.systemDefault())
-                    .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+                    .format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
             }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 FilterChip(
                     selected = false,
@@ -642,17 +638,17 @@ fun TransactionEditorScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AccountChipRow(
     accounts: List<com.qmgrjx.ledger.core.model.Account>,
     selectedId: Long?,
     onSelect: (Long) -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         accounts.forEach { acc ->
             FilterChip(
@@ -665,7 +661,7 @@ private fun AccountChipRow(
                         modifier = Modifier.size(16.dp),
                     )
                 },
-                label = { Text("${acc.name} (${acc.currencyCode})") },
+                label = { Text(acc.name) },
             )
         }
     }
