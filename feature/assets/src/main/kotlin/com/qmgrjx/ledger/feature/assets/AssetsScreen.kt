@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -86,6 +87,7 @@ import com.qmgrjx.ledger.core.ui.theme.LocalFinanceColors
 @Composable
 fun AssetsScreen(
     onOpenInvestments: () -> Unit = {},
+    onOpenAccount: (Long) -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: AssetsViewModel = hiltViewModel(),
 ) {
@@ -355,7 +357,8 @@ fun AssetsScreen(
                                         convertedBalance = state.convertToBase(acc),
                                         creditBill = state.creditCardBills[acc.id],
                                         hideAmounts = state.hideAmounts,
-                                        onClick = { actionSheetAccount = acc },
+                                        onClick = { onOpenAccount(acc.id) },
+                                        onMore = { actionSheetAccount = acc },
                                     )
                                     if (idx < accounts.lastIndex) {
                                         HorizontalDivider(
@@ -805,6 +808,7 @@ private fun AccountRowCompact(
     creditBill: CreditCardBillSummary?,
     hideAmounts: Boolean,
     onClick: () -> Unit,
+    onMore: () -> Unit,
 ) {
     val accent = Color(account.colorArgb)
     val financeColors = LocalFinanceColors.current
@@ -860,6 +864,17 @@ private fun AccountRowCompact(
                 fontWeight = FontWeight.SemiBold,
                 color = if (account.balance.isNegative) financeColors.expense else financeColors.income,
             )
+            IconButton(
+                onClick = onMore,
+                modifier = Modifier.size(28.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = "账户操作",
+                    tint = MaterialTheme.colorScheme.outline,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
 
         if (account.type == AccountType.CREDIT_CARD && account.creditLimit.isPositive) {

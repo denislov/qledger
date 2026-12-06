@@ -61,6 +61,7 @@ import com.qmgrjx.ledger.core.security.BiometricAuthHelper
 import com.qmgrjx.ledger.core.security.CryptoBox
 import com.qmgrjx.ledger.core.ui.theme.QLedgerTheme
 import com.qmgrjx.ledger.feature.analytics.AnalyticsScreen
+import com.qmgrjx.ledger.feature.assets.AccountDetailScreen
 import com.qmgrjx.ledger.feature.assets.AssetsScreen
 import com.qmgrjx.ledger.feature.automation.AutomationScreen
 import com.qmgrjx.ledger.feature.investment.InvestmentScreen
@@ -88,6 +89,7 @@ private const val ROUTE_EDITOR = "editor?txId={txId}"
 private const val ROUTE_INVESTMENT = "investment"
 private const val ROUTE_AUTOMATION = "automation?tab={tab}"
 private const val ROUTE_SETTINGS_SUB = "settings_sub/{page}"
+private const val ROUTE_ACCOUNT_DETAIL = "account/{accountId}"
 
 @AndroidEntryPoint
 class MainActivity : FragmentActivity() {
@@ -278,7 +280,7 @@ private fun QLedgerRoot(
             }
         },
         floatingActionButton = {
-            if (showBottomChrome && currentRoute != TopDestination.SETTINGS.route && currentRoute != TopDestination.LEDGER.route) {
+            if (showBottomChrome && currentRoute == TopDestination.ASSETS.route) {
                 FloatingActionButton(
                     onClick = { navController.navigate("editor?txId=-1") },
                 ) {
@@ -305,6 +307,21 @@ private fun QLedgerRoot(
             composable(TopDestination.ASSETS.route) {
                 AssetsScreen(
                     onOpenInvestments = { navController.navigate(ROUTE_INVESTMENT) },
+                    onOpenAccount = { accountId -> navController.navigate("account/$accountId") },
+                )
+            }
+            composable(
+                route = ROUTE_ACCOUNT_DETAIL,
+                arguments = listOf(
+                    navArgument("accountId") {
+                        type = NavType.LongType
+                        defaultValue = 0L
+                    },
+                ),
+            ) {
+                AccountDetailScreen(
+                    onBack = { navController.popBackStack() },
+                    onEditTransaction = { txId -> navController.navigate("editor?txId=$txId") },
                 )
             }
             composable(ROUTE_INVESTMENT) {
