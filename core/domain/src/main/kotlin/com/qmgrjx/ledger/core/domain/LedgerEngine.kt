@@ -3,6 +3,7 @@ package com.qmgrjx.ledger.core.domain
 import androidx.room.withTransaction
 import com.qmgrjx.ledger.core.database.DatabaseSeeder
 import com.qmgrjx.ledger.core.database.QLedgerDatabase
+import com.qmgrjx.ledger.core.database.dao.TransactionDao
 import com.qmgrjx.ledger.core.database.entity.FxRateEntity
 import com.qmgrjx.ledger.core.database.entity.TagEntity
 import com.qmgrjx.ledger.core.database.entity.TransactionTagCrossRef
@@ -170,6 +171,13 @@ class LedgerEngine @Inject constructor(
 
     /**
      * Inserts a new transaction OR updates an existing one atomically with exact balance linkage.
+     *
+     * New rows carrying a `dedupHash` go through `insertIgnoringDuplicates`, so the unique index
+     * decides whether this is a fresh record. Concurrent writers (accessibility capture, manual
+     * entry, bill import) can therefore no longer both pass a "does it exist?" check and store
+     * the same payment twice.
+     *
+     * @return the stored row id, or -1 when the row was rejected as an auto-capture duplicate.
      */
     suspend fun saveTransaction(
         transaction: Transaction,
@@ -177,6 +185,16 @@ class LedgerEngine @Inject constructor(
     ): Long = db.withTransaction {
         val txDao = db.transactionDao()
         val accountDao = db.accountDao()
+
+        if (transaction.id <= 0L && transaction.dedupHash != null) {
+            val insertedId = txDao.insertIgnoringDuplicates(transaction.toEntity())
+            if (insertedId <= 0L) return@withTransaction DUPLICATE_TRANSACTION_ID
+
+            BalanceDeltaCalculator.computeDeltas(transaction)
+                .forEach { accountDao.adjustBalance(it.accountId, it.delta.scaled) }
+            attachTags(txDao, insertedId, tagNames)
+            return@withTransaction insertedId
+        }
 
         val savedId = if (transaction.id > 0L) {
             val existing = txDao.getById(transaction.id)?.toDomain()
@@ -195,19 +213,25 @@ class LedgerEngine @Inject constructor(
         BalanceDeltaCalculator.computeDeltas(transaction)
             .forEach { accountDao.adjustBalance(it.accountId, it.delta.scaled) }
 
-        // Sync tags
-        txDao.clearTags(savedId)
-        val normalizedNames = tagNames.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-        if (normalizedNames.isNotEmpty()) {
-            val tagDao = db.tagDao()
-            val refs = normalizedNames.map { name ->
-                val existingTag = tagDao.findByName(name)
-                val tagId = existingTag?.id ?: tagDao.insert(TagEntity(name = name, colorArgb = 0xFF4F6D7AL))
-                TransactionTagCrossRef(transactionId = savedId, tagId = tagId)
-            }
-            txDao.insertTagCrossRefs(refs)
-        }
+        attachTags(txDao, savedId, tagNames)
         savedId
+    }
+
+    private suspend fun attachTags(
+        txDao: TransactionDao,
+        transactionId: Long,
+        tagNames: List<String>,
+    ) {
+        txDao.clearTags(transactionId)
+        val normalizedNames = tagNames.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (normalizedNames.isEmpty()) return
+        val tagDao = db.tagDao()
+        val refs = normalizedNames.map { name ->
+            val existingTag = tagDao.findByName(name)
+            val tagId = existingTag?.id ?: tagDao.insert(TagEntity(name = name, colorArgb = 0xFF4F6D7AL))
+            TransactionTagCrossRef(transactionId = transactionId, tagId = tagId)
+        }
+        txDao.insertTagCrossRefs(refs)
     }
 
     /**
@@ -295,5 +319,10 @@ class LedgerEngine @Inject constructor(
                 updatedAtMs = System.currentTimeMillis(),
             ),
         )
+    }
+
+    companion object {
+        /** Returned by [saveTransaction] when the unique dedup index rejected the row. */
+        const val DUPLICATE_TRANSACTION_ID: Long = -1L
     }
 }

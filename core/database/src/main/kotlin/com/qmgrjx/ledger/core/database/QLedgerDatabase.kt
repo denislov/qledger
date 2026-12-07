@@ -61,7 +61,7 @@ import javax.inject.Singleton
         PendingDraftEntity::class,
         TransactionFtsEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class QLedgerDatabase : RoomDatabase() {
@@ -81,6 +81,56 @@ abstract class QLedgerDatabase : RoomDatabase() {
     abstract fun pendingDraftDao(): PendingDraftDao
 
     companion object {
+        /**
+         * Enforces auto-capture idempotency at the storage layer.
+         *
+         * Deduplication used to be "SELECT then INSERT", which lets two concurrent writers
+         * (accessibility service + manual entry + bill import) both pass the check and store
+         * the same payment twice. A unique index turns that race into a constraint violation
+         * the writer can observe, so it becomes atomic regardless of ordering.
+         *
+         * Existing duplicates are collapsed first (lowest id wins) because SQLite refuses to
+         * create a unique index over conflicting values. Rows with a NULL hash are unaffected:
+         * NULLs are distinct in SQLite unique indexes, so manual entries never collide.
+         */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    DELETE FROM `transactions`
+                    WHERE `dedupHash` IS NOT NULL
+                      AND `id` NOT IN (
+                          SELECT MIN(`id`) FROM `transactions`
+                          WHERE `dedupHash` IS NOT NULL
+                          GROUP BY `dedupHash`
+                      )
+                    """.trimIndent(),
+                )
+                db.execSQL("DROP INDEX IF EXISTS `index_transactions_dedupHash`")
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_transactions_dedupHash` " +
+                        "ON `transactions` (`dedupHash`)",
+                )
+
+                db.execSQL(
+                    """
+                    DELETE FROM `pending_drafts`
+                    WHERE `dedupHash` IS NOT NULL
+                      AND `id` NOT IN (
+                          SELECT MIN(`id`) FROM `pending_drafts`
+                          WHERE `dedupHash` IS NOT NULL
+                          GROUP BY `dedupHash`
+                      )
+                    """.trimIndent(),
+                )
+                db.execSQL("DROP INDEX IF EXISTS `index_pending_drafts_dedupHash`")
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_pending_drafts_dedupHash` " +
+                        "ON `pending_drafts` (`dedupHash`)",
+                )
+            }
+        }
+
         val MIGRATION_4_5 = object : Migration(4, 5) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 // The home screen and analytics page both page by "this ledger, this date range,

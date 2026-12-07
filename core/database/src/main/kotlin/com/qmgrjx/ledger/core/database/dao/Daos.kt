@@ -246,11 +246,27 @@ interface TransactionDao {
         """
         SELECT COUNT(*) FROM transactions
         WHERE type = :type
+          AND accountId = :accountId
           AND originalAmountScaled = :amountScaled
           AND occurredAtEpochMs BETWEEN :minMs AND :maxMs
         """,
     )
-    suspend fun countFuzzyDuplicate(type: String, amountScaled: Long, minMs: Long, maxMs: Long): Int
+    suspend fun countFuzzyDuplicate(
+        type: String,
+        accountId: Long,
+        amountScaled: Long,
+        minMs: Long,
+        maxMs: Long,
+    ): Int
+
+    /**
+     * Atomic auto-capture insert.
+     *
+     * Returns -1 when the unique `dedupHash` index rejected the row, which lets callers tell
+     * "already captured" apart from "newly stored" without a check-then-write race.
+     */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnoringDuplicates(entity: TransactionEntity): Long
 
     @Query("SELECT * FROM transactions ORDER BY occurredAtEpochMs DESC, id DESC")
     suspend fun getAllOnce(): List<TransactionEntity>

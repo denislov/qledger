@@ -69,6 +69,7 @@ class CapturePipeline @Inject constructor(
         raw: TransactionDraft,
         packageName: String = "",
         forceAutoCommit: Boolean = false,
+        skipSnapshot: Boolean = false,
     ): CaptureResult {
         val amount = Money(raw.amountScaled)
         if (!amount.isPositive) return CaptureResult.INVALID
@@ -85,12 +86,7 @@ class CapturePipeline @Inject constructor(
             merchant = raw.merchant,
         )
 
-        // 1. Exact & fuzzy deduplication (3-minute window)
-        if (isDuplicate(txType.name, amount.scaled, raw.occurredAtEpochMs, dedupHash)) {
-            return CaptureResult.SKIPPED_DUPLICATE
-        }
-
-        // 2. Enrich via custom regex rules + built-in Chinese semantic matcher
+        // 1. Enrich via custom regex rules + built-in Chinese semantic matcher
         val prefs = prefsRepo.preferences.first()
         val accounts = db.accountDao().observeActive().first().map { it.toDomain() }
         val categories = db.categoryDao().observeActive().first().map { it.toDomain() }
@@ -106,10 +102,17 @@ class CapturePipeline @Inject constructor(
             rules = rules,
         )
 
+        // 2. Fuzzy deduplication (same type, amount and account, within 3 minutes).
+        //    Runs after enrichment because the account is what makes the check meaningful.
+        //    Exact-hash duplicates are rejected later by the unique index, atomically.
+        if (isFuzzyDuplicate(txType.name, enriched.accountId, amount.scaled, raw.occurredAtEpochMs)) {
+            return CaptureResult.SKIPPED_DUPLICATE
+        }
+
         val silentAuto = forceAutoCommit || (prefsRepo.autoCaptureSilent.first() && raw.confidence >= 0.85f)
 
         return if (silentAuto && enriched.accountId != null) {
-            commitResolved(
+            val storedId = commitResolved(
                 type = txType,
                 amount = amount,
                 currencyCode = raw.currencyCode,
@@ -121,10 +124,15 @@ class CapturePipeline @Inject constructor(
                 ledgerId = enriched.ledgerId,
                 source = source,
                 dedupHash = dedupHash,
+                skipSnapshot = skipSnapshot,
             )
-            CaptureResult.COMMITTED_AUTO
+            if (storedId == LedgerEngine.DUPLICATE_TRANSACTION_ID) {
+                CaptureResult.SKIPPED_DUPLICATE
+            } else {
+                CaptureResult.COMMITTED_AUTO
+            }
         } else {
-            db.pendingDraftDao().insert(
+            val draftId = db.pendingDraftDao().insert(
                 PendingDraftEntity(
                     type = txType.name,
                     amountScaled = amount.scaled,
@@ -143,7 +151,7 @@ class CapturePipeline @Inject constructor(
                     createdAtMs = System.currentTimeMillis(),
                 ),
             )
-            CaptureResult.SAVED_AS_DRAFT
+            if (draftId <= 0L) CaptureResult.SKIPPED_DUPLICATE else CaptureResult.SAVED_AS_DRAFT
         }
     }
 
@@ -151,6 +159,7 @@ class CapturePipeline @Inject constructor(
         draftId: Long,
         overrideAccountId: Long? = null,
         overrideCategoryId: Long? = null,
+        skipSnapshot: Boolean = false,
     ): Boolean {
         val draft = db.pendingDraftDao().getById(draftId)?.toDomain() ?: return false
         val accounts = db.accountDao().observeActive().first().map { it.toDomain() }
@@ -168,17 +177,23 @@ class CapturePipeline @Inject constructor(
             ledgerId = draft.suggestedLedgerId,
             source = draft.source,
             dedupHash = draft.dedupHash,
+            skipSnapshot = skipSnapshot,
         )
         db.pendingDraftDao().deleteById(draftId)
         return true
     }
 
+    /**
+     * Confirms every pending draft and recomputes net worth exactly once, instead of once per
+     * draft. Confirming 800 imported rows used to run 800 full account/holding/FX recomputes.
+     */
     suspend fun confirmAllDrafts(): Int {
         val all = db.pendingDraftDao().observeAll().first()
         var count = 0
         for (entity in all) {
-            if (confirmDraft(entity.id)) count++
+            if (confirmDraft(entity.id, skipSnapshot = true)) count++
         }
+        if (count > 0) phase2Engine.captureTodayNetWorthSnapshot()
         return count
     }
 
@@ -190,17 +205,26 @@ class CapturePipeline @Inject constructor(
         db.pendingDraftDao().clearAll()
     }
 
-    private suspend fun isDuplicate(
+    /**
+     * Pre-flight duplicate check.
+     *
+     * Exact-hash duplicates no longer need a lookup: the unique `dedupHash` index rejects them
+     * atomically on insert. What remains here is the *fuzzy* safety net for captures that arrive
+     * without a stable hash (same amount, same direction, same account, within a few minutes).
+     * Including the account stops two unrelated payments of equal value from different wallets
+     * from silently swallowing each other.
+     */
+    private suspend fun isFuzzyDuplicate(
         typeName: String,
+        accountId: Long?,
         amountScaled: Long,
         occurredAtMs: Long,
-        dedupHash: String,
     ): Boolean {
-        if (db.transactionDao().countByDedupHash(dedupHash) > 0) return true
-        if (db.pendingDraftDao().countByDedupHash(dedupHash) > 0) return true
+        if (accountId == null) return false
         val windowMs = 3 * 60 * 1000L
         return db.transactionDao().countFuzzyDuplicate(
             type = typeName,
+            accountId = accountId,
             amountScaled = amountScaled,
             minMs = occurredAtMs - windowMs,
             maxMs = occurredAtMs + windowMs,
@@ -219,13 +243,14 @@ class CapturePipeline @Inject constructor(
         ledgerId: Long,
         source: TransactionSource,
         dedupHash: String?,
-    ) {
-        val account = db.accountDao().getById(accountId)?.toDomain() ?: return
+        skipSnapshot: Boolean = false,
+    ): Long {
+        val account = db.accountDao().getById(accountId)?.toDomain() ?: return -1L
         val fxRates = db.fxRateDao().observeAll().first().map { it.toDomain() }
         val rate = FxConverter.resolveRate(currencyCode, account.currencyCode, fxRates)
         val accountAmount = FxConverter.convert(amount, currencyCode, account.currencyCode, fxRates)
 
-        ledgerEngine.saveTransaction(
+        val storedId = ledgerEngine.saveTransaction(
             Transaction(
                 ledgerId = ledgerId,
                 type = type,
@@ -242,7 +267,12 @@ class CapturePipeline @Inject constructor(
                 dedupHash = dedupHash,
             ),
         )
-        phase2Engine.captureTodayNetWorthSnapshot()
+        // Batch paths (bill import, "confirm all drafts") capture one snapshot at the end
+        // instead of recomputing net worth for every single row.
+        if (!skipSnapshot && storedId != LedgerEngine.DUPLICATE_TRANSACTION_ID) {
+            phase2Engine.captureTodayNetWorthSnapshot()
+        }
+        return storedId
     }
 
     private data class ResolvedMapping(

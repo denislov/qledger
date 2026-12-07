@@ -5,6 +5,7 @@ import com.qmgrjx.ledger.core.capture.CapturePipeline
 import com.qmgrjx.ledger.core.capture.CaptureResult
 import com.qmgrjx.ledger.core.database.QLedgerDatabase
 import com.qmgrjx.ledger.core.database.mapper.toDomain
+import com.qmgrjx.ledger.core.domain.Phase2FinanceEngine
 import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.TransactionDraft
 import com.qmgrjx.ledger.core.model.TransactionSource
@@ -331,6 +332,7 @@ private data class ExportTransactionRow(
 class BillImportExportService @Inject constructor(
     private val db: QLedgerDatabase,
     private val capturePipeline: CapturePipeline,
+    private val phase2Engine: Phase2FinanceEngine,
     private val json: Json,
 ) {
     suspend fun previewFile(bytes: ByteArray, fileName: String): BillImportPreview = withContext(Dispatchers.IO) {
@@ -343,17 +345,25 @@ class BillImportExportService @Inject constructor(
         BillImportParser.parseTableRows(rows)
     }
 
+    /**
+     * Commits parsed bill rows.
+     *
+     * Net worth is recomputed once at the end rather than per row: importing ~800 statements
+     * previously triggered ~800 full account + holding + FX recomputes and ~800 writes to the
+     * same snapshot row.
+     */
     suspend fun commitDrafts(drafts: List<TransactionDraft>): BillImportCommitSummary {
         var imported = 0
         var duplicates = 0
         var failed = 0
         for (draft in drafts) {
-            when (capturePipeline.submitDraft(draft, forceAutoCommit = true)) {
+            when (capturePipeline.submitDraft(draft, forceAutoCommit = true, skipSnapshot = true)) {
                 CaptureResult.COMMITTED_AUTO, CaptureResult.SAVED_AS_DRAFT -> imported++
                 CaptureResult.SKIPPED_DUPLICATE -> duplicates++
                 CaptureResult.INVALID -> failed++
             }
         }
+        if (imported > 0) phase2Engine.captureTodayNetWorthSnapshot()
         return BillImportCommitSummary(imported, duplicates, failed)
     }
 

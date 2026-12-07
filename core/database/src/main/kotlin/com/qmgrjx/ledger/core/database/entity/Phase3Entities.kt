@@ -23,7 +23,7 @@ data class AutoCaptureRuleEntity(
 
 @Entity(
     tableName = "pending_drafts",
-    indices = [Index("dedupHash"), Index("createdAtMs")],
+    indices = [Index(value = ["dedupHash"], unique = true), Index("createdAtMs")],
 )
 data class PendingDraftEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,

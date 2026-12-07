@@ -50,7 +50,8 @@ interface PendingDraftDao {
     @Query("SELECT COUNT(*) FROM pending_drafts WHERE dedupHash = :hash")
     suspend fun countByDedupHash(hash: String): Int
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    /** Returns -1 when the unique dedup index rejected the draft as a duplicate. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(entity: PendingDraftEntity): Long
 
     @Query("DELETE FROM pending_drafts WHERE id = :id")
