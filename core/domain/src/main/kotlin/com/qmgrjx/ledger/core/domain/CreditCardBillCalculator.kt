@@ -13,6 +13,10 @@ import java.time.temporal.ChronoUnit
 
 /**
  * Pure credit card statement cycle calculator.
+ *
+ * "What counts as card spend / card credit" is delegated to [TransactionClassifier] so the
+ * statement, the analytics page and the budgets can never disagree about whether a record
+ * drew down the limit.
  */
 object CreditCardBillCalculator {
 
@@ -54,37 +58,27 @@ object CreditCardBillCalculator {
             if (!involvesAccount) continue
             val txDate = Instant.ofEpochMilli(tx.occurredAtEpochMs).atZone(zoneId).toLocalDate()
 
-            when {
-                tx.accountId == account.id && tx.type in setOf(
-                    TransactionType.EXPENSE,
-                    TransactionType.REIMBURSE_EXPENSE,
-                    TransactionType.INSTALLMENT_BUY,
-                    TransactionType.INSTALLMENT_PAY,
-                ) -> {
-                    val amt = tx.accountAmount + tx.feeAmount
-                    if (!txDate.isBefore(cycleStartDate) && !txDate.isAfter(cycleEndDate)) {
-                        billedSpend += amt
-                    } else if (txDate.isAfter(cycleEndDate)) {
-                        unbilledSpend += amt
-                    }
+            // Purchases made on THIS card.
+            if (tx.accountId == account.id && TransactionClassifier.countsInCardSpend(tx.type)) {
+                val amt = tx.accountAmount + tx.feeAmount
+                if (!txDate.isBefore(cycleStartDate) && !txDate.isAfter(cycleEndDate)) {
+                    billedSpend += amt
+                } else if (txDate.isAfter(cycleEndDate)) {
+                    unbilledSpend += amt
                 }
+            }
 
-                tx.targetAccountId == account.id && tx.type in setOf(
-                    TransactionType.REPAYMENT,
-                    TransactionType.TRANSFER,
-                ) -> {
-                    if (!txDate.isBefore(cycleStartDate)) {
-                        paymentsAfterCycleStart += (tx.targetAmount ?: tx.accountAmount)
-                    }
-                }
-
-                tx.accountId == account.id && tx.type in setOf(
-                    TransactionType.REFUND,
-                    TransactionType.INCOME,
-                ) -> {
-                    if (!txDate.isBefore(cycleStartDate)) {
-                        paymentsAfterCycleStart += tx.accountAmount
-                    }
+            // Money arriving back on the card that pays the statement down.
+            // Split by direction: an inbound transfer/repayment credits the target side,
+            // while a refund or incoming record sits directly on the card account.
+            val isCardCredit = TransactionClassifier.countsInCardCredit(tx.type) &&
+                (tx.targetAccountId == account.id ||
+                    (tx.accountId == account.id && tx.type != TransactionType.TRANSFER))
+            if (isCardCredit && !txDate.isBefore(cycleStartDate)) {
+                paymentsAfterCycleStart += if (tx.targetAccountId == account.id) {
+                    tx.targetAmount ?: tx.accountAmount
+                } else {
+                    tx.accountAmount
                 }
             }
         }

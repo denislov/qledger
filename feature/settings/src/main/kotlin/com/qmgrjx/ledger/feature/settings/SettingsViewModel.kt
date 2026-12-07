@@ -26,9 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneId
 import javax.inject.Inject
 
 data class SettingsUiState(
@@ -70,14 +68,9 @@ class SettingsViewModel @Inject constructor(
         engine.observeCategories(),
         engine.observeFxRates(),
         phase2Engine.observeRecurringRules(),
-        phase2Engine.observeAllTransactionsWithDetails(),
-    ) { categories, fxRates, rules, allTx ->
-        val distinctDays = allTx.map { detail ->
-            Instant.ofEpochMilli(detail.transaction.occurredAtEpochMs)
-                .atZone(ZoneId.systemDefault())
-                .toLocalDate()
-        }.distinct().size.coerceAtLeast(1)
-        DetailData(categories, fxRates, rules, allTx.size, distinctDays)
+        engine.observeLifetimeStats(),
+    ) { categories, fxRates, rules, stats ->
+        DetailData(categories, fxRates, rules, stats.transactionCount, stats.activeDays.coerceAtLeast(1))
     }
 
     val uiState: StateFlow<SettingsUiState> = combine(

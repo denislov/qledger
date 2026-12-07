@@ -51,8 +51,7 @@ value class Money(val scaled: Long) : Comparable<Money> {
         if (hideAmount) return if (showSymbol) "${CurrencyCatalog.symbolOf(currencyCode)}****" else "****"
         val currency = CurrencyCatalog.find(currencyCode)
         val digits = currency.displayDecimals
-        val pattern = if (digits == 0) "#,##0" else "#,##0.${"0".repeat(digits)}"
-        val formatter = DecimalFormat(pattern, DecimalFormatSymbols(Locale.US))
+        val formatter = formatters(digits)
         val bd = toBigDecimal().abs().setScale(digits, RoundingMode.HALF_UP)
         val signPrefix = when {
             scaled < 0L -> "-"
@@ -60,7 +59,8 @@ value class Money(val scaled: Long) : Comparable<Money> {
             else -> ""
         }
         val symbolPrefix = if (showSymbol) currency.symbol else ""
-        return "$signPrefix$symbolPrefix${formatter.format(bd)}"
+        val formatted = synchronized(formatter) { formatter.format(bd) }
+        return "$signPrefix$symbolPrefix$formatted"
     }
 
     fun formatPlain(decimals: Int = 2): String {
@@ -76,6 +76,22 @@ value class Money(val scaled: Long) : Comparable<Money> {
         const val SCALE: Int = 4
         const val FACTOR: Long = 10_000L
         val ZERO: Money = Money(0L)
+
+        /**
+         * `DecimalFormat` construction parses a pattern and builds symbol tables, which is far
+         * too expensive to repeat for every row of every frame. Cache one instance per decimal
+         * count; the instances are mutable so callers must synchronize.
+         */
+        private val formatterCache = arrayOfNulls<DecimalFormat>(4)
+
+        private fun formatters(digits: Int): DecimalFormat {
+            val index = digits.coerceIn(0, 3)
+            formatterCache[index]?.let { return it }
+            val pattern = if (index == 0) "#,##0" else "#,##0.${"0".repeat(index)}"
+            val created = DecimalFormat(pattern, DecimalFormatSymbols(Locale.US))
+            formatterCache[index] = created
+            return created
+        }
 
         fun fromBigDecimal(value: BigDecimal): Money {
             val rescaled = value.setScale(SCALE, RoundingMode.HALF_UP)

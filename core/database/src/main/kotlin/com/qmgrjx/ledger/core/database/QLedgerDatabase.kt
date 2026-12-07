@@ -61,7 +61,7 @@ import javax.inject.Singleton
         PendingDraftEntity::class,
         TransactionFtsEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class QLedgerDatabase : RoomDatabase() {
@@ -81,6 +81,23 @@ abstract class QLedgerDatabase : RoomDatabase() {
     abstract fun pendingDraftDao(): PendingDraftDao
 
     companion object {
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // The home screen and analytics page both page by "this ledger, this date range,
+                // newest first". Two single-column indexes force SQLite to choose between the
+                // equality filter and the range filter; the composite index serves both plus the
+                // ORDER BY in one seek.
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_transactions_ledgerId_occurredAtEpochMs` " +
+                        "ON `transactions` (`ledgerId`, `occurredAtEpochMs`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_transactions_accountId_occurredAtEpochMs` " +
+                        "ON `transactions` (`accountId`, `occurredAtEpochMs`)",
+                )
+            }
+        }
+
         val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(

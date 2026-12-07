@@ -35,10 +35,18 @@ object BalanceDeltaCalculator {
         TransactionType.REFUND,
         TransactionType.REIMBURSE_SETTLE,
         TransactionType.INVESTMENT_DIVIDEND,
+        TransactionType.LOAN_COLLECT,
         -> listOf(
             AccountDelta(
                 accountId = transaction.accountId,
                 delta = transaction.accountAmount - transaction.feeAmount,
+            ),
+        )
+
+        TransactionType.LOAN_REPAY -> listOf(
+            AccountDelta(
+                accountId = transaction.accountId,
+                delta = -(transaction.accountAmount + transaction.feeAmount),
             ),
         )
 

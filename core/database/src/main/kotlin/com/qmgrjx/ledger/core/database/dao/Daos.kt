@@ -17,6 +17,11 @@ import com.qmgrjx.ledger.core.database.entity.TransactionTagCrossRef
 import com.qmgrjx.ledger.core.database.entity.TransactionWithTags
 import kotlinx.coroutines.flow.Flow
 
+data class TransactionLifetimeStats(
+    val transactionCount: Int,
+    val activeDays: Int,
+)
+
 @Dao
 interface LedgerDao {
     @Query("SELECT * FROM ledgers WHERE isArchived = 0 ORDER BY sortOrder ASC, id ASC")
@@ -207,6 +212,35 @@ interface TransactionDao {
 
     @Query("SELECT COUNT(*) FROM transactions WHERE dedupHash = :hash")
     suspend fun countByDedupHash(hash: String): Int
+
+    /**
+     * Cheap totals for the profile banner. Aggregating in SQL avoids materialising every
+     * transaction plus its ledger/account/category/tag joins just to show two numbers.
+     */
+    @Query(
+        """
+        SELECT
+            COUNT(*) AS transactionCount,
+            COUNT(DISTINCT date(occurredAtEpochMs / 1000, 'unixepoch', 'localtime')) AS activeDays
+        FROM transactions
+        """,
+    )
+    fun observeLifetimeStats(): Flow<TransactionLifetimeStats>
+
+    /**
+     * Card statement input: only records touching the given accounts, newest first.
+     * Replaces observeAll() so the statement no longer scans the whole ledger.
+     */
+    @Transaction
+    @Query(
+        """
+        SELECT * FROM transactions
+        WHERE (accountId IN (:accountIds) OR targetAccountId IN (:accountIds))
+          AND occurredAtEpochMs >= :sinceMs
+        ORDER BY occurredAtEpochMs DESC, id DESC
+        """,
+    )
+    fun observeForAccountsSince(accountIds: List<Long>, sinceMs: Long): Flow<List<TransactionWithTags>>
 
     @Query(
         """

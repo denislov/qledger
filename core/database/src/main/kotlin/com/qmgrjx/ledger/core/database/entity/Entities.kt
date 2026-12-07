@@ -74,6 +74,8 @@ data class TagEntity(
         Index("categoryId"),
         Index("occurredAtEpochMs"),
         Index("dedupHash"),
+        Index(value = ["ledgerId", "occurredAtEpochMs"]),
+        Index(value = ["accountId", "occurredAtEpochMs"]),
     ],
 )
 data class TransactionEntity(

@@ -60,6 +60,15 @@ class LedgerEngine @Inject constructor(
     fun observeFxRates(): Flow<List<FxRate>> =
         db.fxRateDao().observeAll().map { list -> list.map { it.toDomain() } }
 
+    /** Lifetime totals for the profile banner, aggregated in SQLite instead of in memory. */
+    fun observeLifetimeStats(): Flow<LifetimeStats> =
+        db.transactionDao().observeLifetimeStats().map { stats ->
+            LifetimeStats(
+                transactionCount = stats.transactionCount,
+                activeDays = stats.activeDays.coerceAtLeast(1),
+            )
+        }
+
     fun observeTransactions(
         ledgerId: Long,
         startMs: Long,

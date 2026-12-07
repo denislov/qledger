@@ -25,6 +25,8 @@ enum class TransactionType(val displayNameZh: String) {
     REFUND("退款"),
     LOAN_OUT("借出"),
     LOAN_IN("借入"),
+    LOAN_COLLECT("收回借款"),
+    LOAN_REPAY("归还借款"),
     INSTALLMENT_BUY("分期消费"),
     INSTALLMENT_PAY("分期还款"),
     INVESTMENT_BUY("投资买入"),

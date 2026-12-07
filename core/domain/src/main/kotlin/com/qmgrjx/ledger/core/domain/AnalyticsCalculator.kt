@@ -3,7 +3,6 @@ package com.qmgrjx.ledger.core.domain
 import com.qmgrjx.ledger.core.model.Account
 import com.qmgrjx.ledger.core.model.AssetOverview
 import com.qmgrjx.ledger.core.model.CategoryStat
-import com.qmgrjx.ledger.core.model.DailyStat
 import com.qmgrjx.ledger.core.model.FlowType
 import com.qmgrjx.ledger.core.model.FxRate
 import com.qmgrjx.ledger.core.model.Holding
@@ -11,12 +10,15 @@ import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.PeriodSummary
 import com.qmgrjx.ledger.core.model.PortfolioOverview
 import com.qmgrjx.ledger.core.model.TransactionDetail
-import com.qmgrjx.ledger.core.model.TransactionType
-import java.time.Instant
-import java.time.ZoneId
 
 object AnalyticsCalculator {
 
+    /**
+     * Money that counts in 收入 / 支出, already converted to [targetCurrency].
+     *
+     * Single implementation shared by the ledger home, the analytics screen and the daily
+     * running totals so the numbers can never drift apart again.
+     */
     fun computePeriodSummary(
         transactions: List<TransactionDetail>,
         targetCurrency: String,
@@ -24,26 +26,26 @@ object AnalyticsCalculator {
     ): PeriodSummary {
         var income = Money.ZERO
         var expense = Money.ZERO
+        val table = FxRateTable.of(fxRates)
 
         for (detail in transactions) {
             val tx = detail.transaction
             val accountCurrency = detail.account?.currencyCode ?: tx.originalCurrency
-            val amountInTarget = FxConverter.convert(
-                amount = tx.accountAmount,
-                fromCurrency = accountCurrency,
-                toCurrency = targetCurrency,
-                rates = fxRates,
-            )
-            when (tx.type) {
-                TransactionType.EXPENSE -> expense += amountInTarget
-                TransactionType.INCOME -> income += amountInTarget
-                TransactionType.REFUND -> expense -= amountInTarget
-                TransactionType.TRANSFER, TransactionType.REPAYMENT -> {
-                    if (tx.feeAmount.isPositive) {
-                        expense += FxConverter.convert(tx.feeAmount, accountCurrency, targetCurrency, fxRates)
+            val amountInTarget = table.convert(tx.accountAmount, accountCurrency, targetCurrency)
+
+            when (TransactionClassifier.flowOf(tx.type)) {
+                TransactionClassifier.Flow.EXPENSE ->
+                    if (TransactionClassifier.isExpenseOffset(tx.type)) {
+                        expense -= amountInTarget
+                    } else {
+                        expense += amountInTarget
                     }
+                TransactionClassifier.Flow.INCOME -> income += amountInTarget
+                // Transfers, cards, loans and adjustments only move balances, but any fee
+                // charged on them is a real cost.
+                TransactionClassifier.Flow.NONE -> if (tx.feeAmount.isPositive) {
+                    expense += table.convert(tx.feeAmount, accountCurrency, targetCurrency)
                 }
-                else -> Unit
             }
         }
 
@@ -55,6 +57,10 @@ object AnalyticsCalculator {
         )
     }
 
+    /**
+     * Category totals for one flow direction. Sub-categories roll up into their parent when
+     * [groupByParent] is set, and refunds net against the category they were booked to.
+     */
     fun computeCategoryBreakdown(
         transactions: List<TransactionDetail>,
         flowType: FlowType,
@@ -72,14 +78,12 @@ object AnalyticsCalculator {
         )
 
         val buckets = linkedMapOf<Long, Acc>()
+        val table = FxRateTable.of(fxRates)
 
         for (detail in transactions) {
             val tx = detail.transaction
-            val matches = when (flowType) {
-                FlowType.EXPENSE -> tx.type == TransactionType.EXPENSE
-                FlowType.INCOME -> tx.type == TransactionType.INCOME
-            }
-            if (!matches) continue
+            if (!TransactionClassifier.matchesFlow(tx.type, flowType)) continue
+            if (TransactionClassifier.isExpenseOffset(tx.type)) continue
 
             val category = if (groupByParent && detail.parentCategory != null) {
                 detail.parentCategory!!
@@ -88,7 +92,7 @@ object AnalyticsCalculator {
             }
             val catId = category?.id ?: -1L
             val accountCurrency = detail.account?.currencyCode ?: tx.originalCurrency
-            val converted = FxConverter.convert(tx.accountAmount, accountCurrency, targetCurrency, fxRates)
+            val converted = table.convert(tx.accountAmount, accountCurrency, targetCurrency)
 
             val acc = buckets.getOrPut(catId) {
                 Acc(
@@ -120,38 +124,6 @@ object AnalyticsCalculator {
             }
     }
 
-    fun computeDailyStats(
-        transactions: List<TransactionDetail>,
-        daysInMonth: Int,
-        targetCurrency: String,
-        fxRates: List<FxRate>,
-        zoneId: ZoneId = ZoneId.systemDefault(),
-    ): List<DailyStat> {
-        val expenses = LongArray(daysInMonth + 1)
-        val incomes = LongArray(daysInMonth + 1)
-
-        for (detail in transactions) {
-            val tx = detail.transaction
-            val day = Instant.ofEpochMilli(tx.occurredAtEpochMs).atZone(zoneId).dayOfMonth
-            if (day !in 1..daysInMonth) continue
-            val accountCurrency = detail.account?.currencyCode ?: tx.originalCurrency
-            val converted = FxConverter.convert(tx.accountAmount, accountCurrency, targetCurrency, fxRates)
-            when (tx.type) {
-                TransactionType.EXPENSE -> expenses[day] += converted.scaled
-                TransactionType.INCOME -> incomes[day] += converted.scaled
-                else -> Unit
-            }
-        }
-
-        return (1..daysInMonth).map { day ->
-            DailyStat(
-                dayOfMonth = day,
-                expense = Money(expenses[day]),
-                income = Money(incomes[day]),
-            )
-        }
-    }
-
     fun computeAssetOverview(
         accounts: List<Account>,
         baseCurrency: String,
@@ -166,13 +138,16 @@ object AnalyticsCalculator {
                 )
         }
         val visibleAccountIds = visibleAccounts.map { it.id }.toSet()
+        val consideredAccounts = visibleAccounts.filter {
+            it.includeInNetWorth || includeIsolatedLedgerId != null
+        }
+        val table = FxRateTable.of(fxRates)
 
         var totalAssets = Money.ZERO
         var totalLiabilities = Money.ZERO
 
-        for (account in visibleAccounts) {
-            if (!account.includeInNetWorth && includeIsolatedLedgerId == null) continue
-            val converted = FxConverter.convert(account.balance, account.currencyCode, baseCurrency, fxRates)
+        for (account in consideredAccounts) {
+            val converted = table.convert(account.balance, account.currencyCode, baseCurrency)
             if (converted.scaled >= 0L) {
                 totalAssets += converted
             } else {
@@ -180,12 +155,12 @@ object AnalyticsCalculator {
             }
         }
 
-        // Include live investment holdings market value belonging to visible accounts
+        // Live market value of holdings sitting inside the visible investment accounts.
         for (holding in holdings) {
             if (holding.accountId !in visibleAccountIds) continue
-            val acc = visibleAccounts.firstOrNull { it.id == holding.accountId } ?: continue
+            val acc = consideredAccounts.firstOrNull { it.id == holding.accountId } ?: continue
             if (!acc.includeInNetWorth && includeIsolatedLedgerId == null) continue
-            val mvInBase = FxConverter.convert(holding.marketValue, holding.currencyCode, baseCurrency, fxRates)
+            val mvInBase = table.convert(holding.marketValue, holding.currencyCode, baseCurrency)
             if (mvInBase.isPositive) {
                 totalAssets += mvInBase
             }
@@ -205,14 +180,15 @@ object AnalyticsCalculator {
         baseCurrency: String,
         fxRates: List<FxRate>,
     ): PortfolioOverview {
+        val table = FxRateTable.of(fxRates)
         var totalMarketValue = Money.ZERO
         var totalCost = Money.ZERO
         var totalDividends = Money.ZERO
 
         for (h in holdings) {
-            totalMarketValue += FxConverter.convert(h.marketValue, h.currencyCode, baseCurrency, fxRates)
-            totalCost += FxConverter.convert(h.costBasis, h.currencyCode, baseCurrency, fxRates)
-            totalDividends += FxConverter.convert(h.totalDividends, h.currencyCode, baseCurrency, fxRates)
+            totalMarketValue += table.convert(h.marketValue, h.currencyCode, baseCurrency)
+            totalCost += table.convert(h.costBasis, h.currencyCode, baseCurrency)
+            totalDividends += table.convert(h.totalDividends, h.currencyCode, baseCurrency)
         }
 
         val totalPnL = (totalMarketValue - totalCost) + totalDividends

@@ -31,6 +31,8 @@ import com.qmgrjx.ledger.core.network.QuoteRouter
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -55,6 +57,11 @@ class Phase2FinanceEngine @Inject constructor(
     private val fxRateProvider: FxRateProvider,
     private val quoteRouter: QuoteRouter,
 ) {
+    private companion object {
+        /** Two billing cycles plus slack; a statement never needs deeper history. */
+        const val CARD_STATEMENT_WINDOW_MS = 75L * 24 * 60 * 60 * 1000
+    }
+
     // --- Observations ---
 
     fun observeHoldings(): Flow<List<Holding>> =
@@ -124,16 +131,29 @@ class Phase2FinanceEngine @Inject constructor(
         }
     }
 
-    fun observeCreditCardBills(): Flow<List<CreditCardBillSummary>> = combine(
-        ledgerEngine.observeAccounts(),
-        db.transactionDao().observeAll(),
-    ) { accounts, rows ->
-        val txs = rows.map { it.transaction.toDomain() }
-        val today = LocalDate.now()
-        accounts
-            .filter { it.type == AccountType.CREDIT_CARD && !it.isArchived }
-            .map { card -> CreditCardBillCalculator.calculate(card, txs, today) }
-    }
+    /**
+     * Credit-card statements.
+     *
+     * Each statement only looks back two billing cycles, so the query is bounded to the cards
+     * in question plus a time window. The previous version observed the entire ledger (with all
+     * tag joins) and then re-scanned it once per card on every single transaction change.
+     */
+    fun observeCreditCardBills(): Flow<List<CreditCardBillSummary>> =
+        ledgerEngine.observeAccounts().flatMapLatest { accounts ->
+            val cards = accounts.filter { it.type == AccountType.CREDIT_CARD && !it.isArchived }
+            if (cards.isEmpty()) {
+                flowOf(emptyList())
+            } else {
+                val sinceMs = System.currentTimeMillis() - CARD_STATEMENT_WINDOW_MS
+                db.transactionDao()
+                    .observeForAccountsSince(cards.map { it.id }, sinceMs)
+                    .map { rows ->
+                        val txs = rows.map { it.transaction.toDomain() }
+                        val today = LocalDate.now()
+                        cards.map { card -> CreditCardBillCalculator.calculate(card, txs, today) }
+                    }
+            }
+        }
 
     // --- Credit Card Repayment ---
 
@@ -311,7 +331,11 @@ class Phase2FinanceEngine @Inject constructor(
             db.transactionDao().insert(
                 Transaction(
                     ledgerId = debt.ledgerId,
-                    type = if (debt.direction == DebtDirection.LENT_OUT) TransactionType.INCOME else TransactionType.EXPENSE,
+                    type = if (debt.direction == DebtDirection.LENT_OUT) {
+                        TransactionType.LOAN_COLLECT
+                    } else {
+                        TransactionType.LOAN_REPAY
+                    },
                     accountId = accountId,
                     originalAmount = clamped,
                     originalCurrency = debt.currencyCode,

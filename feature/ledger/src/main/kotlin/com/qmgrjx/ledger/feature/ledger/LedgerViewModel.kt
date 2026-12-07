@@ -9,7 +9,6 @@ import com.qmgrjx.ledger.core.model.Ledger
 import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.PeriodSummary
 import com.qmgrjx.ledger.core.model.TransactionDetail
-import com.qmgrjx.ledger.core.model.TransactionType
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -114,26 +113,20 @@ class LedgerViewModel @Inject constructor(
 
         val summary = AnalyticsCalculator.computePeriodSummary(transactions, currency, fxRates)
 
-        val groups = filtered
-            .groupBy { detail ->
-                Instant.ofEpochMilli(detail.transaction.occurredAtEpochMs).atZone(zone).toLocalDate()
-            }
-            .entries
+        // Day subtotals must use the exact same rule as the monthly summary, otherwise the
+        // rows cannot add up to the header. Reuse computePeriodSummary per day.
+        val byDay = filtered.groupBy { detail ->
+            Instant.ofEpochMilli(detail.transaction.occurredAtEpochMs).atZone(zone).toLocalDate()
+        }
+
+        val groups = byDay.entries
             .sortedByDescending { it.key }
             .map { (date, items) ->
-                var dayExpense = Money.ZERO
-                var dayIncome = Money.ZERO
-                items.forEach { d ->
-                    when (d.transaction.type) {
-                        TransactionType.EXPENSE -> dayExpense += d.transaction.accountAmount
-                        TransactionType.INCOME -> dayIncome += d.transaction.accountAmount
-                        else -> Unit
-                    }
-                }
+                val daySummary = AnalyticsCalculator.computePeriodSummary(items, currency, fxRates)
                 DayTransactionGroup(
                     date = date,
-                    expenseTotal = dayExpense,
-                    incomeTotal = dayIncome,
+                    expenseTotal = daySummary.totalExpense,
+                    incomeTotal = daySummary.totalIncome,
                     items = items,
                 )
             }
