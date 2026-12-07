@@ -54,7 +54,9 @@ fun BudgetEntity.toDomain() = Budget(
     categoryId = categoryId,
     period = runCatching { BudgetPeriod.valueOf(periodType) }.getOrDefault(BudgetPeriod.MONTHLY),
     limitAmount = Money(limitScaled),
+    currencyCode = currencyCode,
     rolloverEnabled = rolloverEnabled,
+    startYearMonth = startYearMonth,
 )
 
 fun Budget.toEntity() = BudgetEntity(
@@ -63,7 +65,9 @@ fun Budget.toEntity() = BudgetEntity(
     categoryId = categoryId,
     periodType = period.name,
     limitScaled = limitAmount.scaled,
+    currencyCode = currencyCode,
     rolloverEnabled = rolloverEnabled,
+    startYearMonth = startYearMonth,
 )
 
 fun RecurringRuleEntity.toDomain() = RecurringRule(

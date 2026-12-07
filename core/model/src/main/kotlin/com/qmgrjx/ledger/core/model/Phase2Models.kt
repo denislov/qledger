@@ -88,7 +88,11 @@ data class Budget(
     val categoryId: Long? = null, // null = ledger-wide total budget
     val period: BudgetPeriod = BudgetPeriod.MONTHLY,
     val limitAmount: Money,
+    /** Currency the limit is expressed in; keeps the amount meaningful if the ledger currency changes. */
+    val currencyCode: String = "CNY",
     val rolloverEnabled: Boolean = false,
+    /** First month the budget applies to (epoch month index, i.e. year*12+month-1). */
+    val startYearMonth: Int = 0,
 )
 
 data class BudgetProgress(

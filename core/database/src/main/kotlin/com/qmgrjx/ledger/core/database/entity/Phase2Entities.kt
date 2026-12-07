@@ -32,7 +32,9 @@ data class BudgetEntity(
     val categoryId: Long?,
     val periodType: String,
     val limitScaled: Long,
+    val currencyCode: String,
     val rolloverEnabled: Boolean,
+    val startYearMonth: Int,
 )
 
 @Entity(

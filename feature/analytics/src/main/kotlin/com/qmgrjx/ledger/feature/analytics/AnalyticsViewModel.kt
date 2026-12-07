@@ -323,7 +323,11 @@ class AnalyticsViewModel @Inject constructor(
                     categoryId = categoryId,
                     period = period,
                     limitAmount = limit,
+                    currencyCode = uiState.value.summary.currencyCode,
                     rolloverEnabled = rollover,
+                    // Anchor the rollover chain to the month the budget starts in, so carry
+                    // accumulates from here instead of only looking one month back.
+                    startYearMonth = BudgetCalculator.encodeYearMonth(YearMonth.now()),
                 ),
             )
         }

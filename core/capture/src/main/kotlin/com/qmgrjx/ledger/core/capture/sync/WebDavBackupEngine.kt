@@ -63,7 +63,17 @@ data class BackupPayload(
 @Serializable data class TagRefDto(val transactionId: Long, val tagId: Long)
 @Serializable data class FxRateDto(val baseCurrency: String, val quoteCurrency: String, val rateDecimal: String, val updatedAtMs: Long)
 @Serializable data class HoldingDto(val id: Long, val accountId: Long, val marketType: String, val symbol: String, val name: String, val sharesDecimal: String, val avgCostDecimal: String, val currencyCode: String, val latestPriceDecimal: String, val totalDividendsScaled: Long, val priceUpdatedAtMs: Long)
-@Serializable data class BudgetDto(val id: Long, val ledgerId: Long, val categoryId: Long?, val periodType: String, val limitScaled: Long, val rolloverEnabled: Boolean)
+@Serializable data class BudgetDto(
+    val id: Long,
+    val ledgerId: Long,
+    val categoryId: Long?,
+    val periodType: String,
+    val limitScaled: Long,
+    val rolloverEnabled: Boolean,
+    // Added in v1.0.2; defaults keep older backup files restorable.
+    val currencyCode: String = "CNY",
+    val startYearMonth: Int = 0,
+)
 @Serializable data class RecurringRuleDto(val id: Long, val name: String, val ledgerId: Long, val type: String, val accountId: Long, val targetAccountId: Long?, val categoryId: Long?, val amountScaled: Long, val currencyCode: String, val frequency: String, val dayOfMonthOrWeek: Int, val nextRunEpochDay: Long, val autoPost: Boolean, val isEnabled: Boolean, val note: String)
 @Serializable data class DebtDto(val id: Long, val ledgerId: Long, val direction: String, val counterparty: String, val accountId: Long, val currencyCode: String, val principalScaled: Long, val repaidScaled: Long, val occurredAtEpochMs: Long, val dueEpochDay: Long?, val status: String, val note: String)
 @Serializable data class InstallmentDto(val id: Long, val ledgerId: Long, val accountId: Long, val categoryId: Long?, val title: String, val currencyCode: String, val totalPrincipalScaled: Long, val feePerPeriodScaled: Long, val totalPeriods: Int, val completedPeriods: Int, val startEpochDay: Long, val nextDueEpochDay: Long, val note: String)
@@ -155,7 +165,18 @@ class WebDavBackupEngine @Inject constructor(
             tagRefs = db.transactionDao().getAllTagCrossRefsOnce().map { TagRefDto(it.transactionId, it.tagId) },
             fxRates = db.fxRateDao().observeAll().first().map { FxRateDto(it.baseCurrency, it.quoteCurrency, it.rateDecimal, it.updatedAtMs) },
             holdings = db.holdingDao().getAllOnce().map { HoldingDto(it.id, it.accountId, it.marketType, it.symbol, it.name, it.sharesDecimal, it.avgCostDecimal, it.currencyCode, it.latestPriceDecimal, it.totalDividendsScaled, it.priceUpdatedAtMs) },
-            budgets = db.budgetDao().getAllOnce().map { BudgetDto(it.id, it.ledgerId, it.categoryId, it.periodType, it.limitScaled, it.rolloverEnabled) },
+            budgets = db.budgetDao().getAllOnce().map {
+                BudgetDto(
+                    id = it.id,
+                    ledgerId = it.ledgerId,
+                    categoryId = it.categoryId,
+                    periodType = it.periodType,
+                    limitScaled = it.limitScaled,
+                    rolloverEnabled = it.rolloverEnabled,
+                    currencyCode = it.currencyCode,
+                    startYearMonth = it.startYearMonth,
+                )
+            },
             recurringRules = db.recurringRuleDao().getAllOnce().map { RecurringRuleDto(it.id, it.name, it.ledgerId, it.type, it.accountId, it.targetAccountId, it.categoryId, it.amountScaled, it.currencyCode, it.frequency, it.dayOfMonthOrWeek, it.nextRunEpochDay, it.autoPost, it.isEnabled, it.note) },
             debts = db.debtRecordDao().getAllOnce().map { DebtDto(it.id, it.ledgerId, it.direction, it.counterparty, it.accountId, it.currencyCode, it.principalScaled, it.repaidScaled, it.occurredAtEpochMs, it.dueEpochDay, it.status, it.note) },
             installments = db.installmentPlanDao().getAllOnce().map { InstallmentDto(it.id, it.ledgerId, it.accountId, it.categoryId, it.title, it.currencyCode, it.totalPrincipalScaled, it.feePerPeriodScaled, it.totalPeriods, it.completedPeriods, it.startEpochDay, it.nextDueEpochDay, it.note) },
@@ -211,7 +232,20 @@ class WebDavBackupEngine @Inject constructor(
             db.transactionDao().insertTagCrossRefs(payload.tagRefs.map { TransactionTagCrossRef(it.transactionId, it.tagId) })
             db.fxRateDao().upsertAll(payload.fxRates.map { FxRateEntity(it.baseCurrency, it.quoteCurrency, it.rateDecimal, it.updatedAtMs) })
             db.holdingDao().insertAll(payload.holdings.map { HoldingEntity(it.id, it.accountId, it.marketType, it.symbol, it.name, it.sharesDecimal, it.avgCostDecimal, it.currencyCode, it.latestPriceDecimal, it.totalDividendsScaled, it.priceUpdatedAtMs) })
-            db.budgetDao().insertAll(payload.budgets.map { BudgetEntity(it.id, it.ledgerId, it.categoryId, it.periodType, it.limitScaled, it.rolloverEnabled) })
+            db.budgetDao().insertAll(
+                payload.budgets.map {
+                    BudgetEntity(
+                        id = it.id,
+                        ledgerId = it.ledgerId,
+                        categoryId = it.categoryId,
+                        periodType = it.periodType,
+                        limitScaled = it.limitScaled,
+                        currencyCode = it.currencyCode,
+                        rolloverEnabled = it.rolloverEnabled,
+                        startYearMonth = it.startYearMonth,
+                    )
+                },
+            )
             db.recurringRuleDao().insertAll(payload.recurringRules.map { RecurringRuleEntity(it.id, it.name, it.ledgerId, it.type, it.accountId, it.targetAccountId, it.categoryId, it.amountScaled, it.currencyCode, it.frequency, it.dayOfMonthOrWeek, it.nextRunEpochDay, it.autoPost, it.isEnabled, it.note) })
             db.debtRecordDao().insertAll(payload.debts.map { DebtRecordEntity(it.id, it.ledgerId, it.direction, it.counterparty, it.accountId, it.currencyCode, it.principalScaled, it.repaidScaled, it.occurredAtEpochMs, it.dueEpochDay, it.status, it.note) })
             db.installmentPlanDao().insertAll(payload.installments.map { InstallmentPlanEntity(it.id, it.ledgerId, it.accountId, it.categoryId, it.title, it.currencyCode, it.totalPrincipalScaled, it.feePerPeriodScaled, it.totalPeriods, it.completedPeriods, it.startEpochDay, it.nextDueEpochDay, it.note) })

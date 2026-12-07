@@ -311,6 +311,9 @@ interface FxRateDao {
     @Query("SELECT * FROM fx_rates ORDER BY baseCurrency ASC, quoteCurrency ASC")
     fun observeAll(): Flow<List<FxRateEntity>>
 
+    @Query("SELECT * FROM fx_rates ORDER BY baseCurrency ASC, quoteCurrency ASC")
+    suspend fun getAllOnce(): List<FxRateEntity>
+
     @Query("SELECT * FROM fx_rates WHERE baseCurrency = :base AND quoteCurrency = :quote LIMIT 1")
     suspend fun getRate(base: String, quote: String): FxRateEntity?
 
@@ -326,6 +329,12 @@ interface NetWorthSnapshotDao {
     @Query("SELECT * FROM net_worth_snapshots ORDER BY dateEpochDay ASC")
     fun observeAll(): Flow<List<NetWorthSnapshotEntity>>
 
+    @Query("SELECT * FROM net_worth_snapshots ORDER BY dateEpochDay ASC")
+    suspend fun getAllOnce(): List<NetWorthSnapshotEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: NetWorthSnapshotEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<NetWorthSnapshotEntity>)
 }

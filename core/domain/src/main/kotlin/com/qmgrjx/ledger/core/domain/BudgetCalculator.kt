@@ -10,18 +10,34 @@ import com.qmgrjx.ledger.core.model.TransactionDetail
 import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneId
+import kotlin.math.max
 
 /**
  * Pure budget progress calculator.
  *
  * Supports ledger-wide totals, per-category budgets (rolling sub-categories up into their
- * parent), monthly/yearly periods and surplus rollover from the previous month.
+ * parent), monthly/yearly periods and **cumulative** surplus rollover.
  *
- * Implementation note: the previous version walked the entire transaction list twice per
- * budget. This version aggregates once into `(yearMonth, categoryId) -> spend` buckets and
- * then answers every budget with an O(1) lookup.
+ * Rollover semantics
+ * ------------------
+ * Earlier versions only looked at the single previous month and clamped negative balances to
+ * zero, so overspending was never carried forward. This version accumulates from
+ * [Budget.startYearMonth] to the requested month:
+ *
+ *     carry = Σ (limit − spent) over every month since the budget started
+ *
+ * A month that overspends therefore reduces the next month's allowance, which is what people
+ * mean by "rollover". A budget created this month (start == requested month) has no history and
+ * reports zero carry. Budgets migrated with the legacy sentinel `startYearMonth = 0` fall back
+ * to one-month lookback so their behaviour does not suddenly change.
+ *
+ * Implementation note: one pass over the transactions builds `(yearMonth, categoryId) -> spend`
+ * buckets, then every budget answers from those buckets. Cost is O(transactions + budgets).
  */
 object BudgetCalculator {
+
+    /** Legacy budgets used to have no start month; keep their one-month lookback. */
+    private const val LEGACY_START_SENTINEL = 0
 
     fun calculate(
         budgets: List<Budget>,
@@ -35,12 +51,14 @@ object BudgetCalculator {
         if (budgets.isEmpty()) return emptyList()
 
         val categoryMap = categories.associateBy { it.id }
-        val prevMonth = yearMonth.minusMonths(1)
         val ledgerIds = budgets.map { it.ledgerId }.toSet()
-        val relevantMonths = setOf(yearMonth, prevMonth)
+        val earliestMonth = budgets
+            .filter { it.rolloverEnabled }
+            .map { it.rolloverStartMonth(yearMonth) }
+            .minOrNull() ?: yearMonth
         val table = FxRateTable.of(fxRates)
 
-        // One pass over the transactions, bucketed by month + effective (rolled-up) category.
+        // One pass, bucketed by month + effective (rolled-up) category.
         val totalsByMonth = HashMap<YearMonth, Money>()
         val byCategoryMonth = HashMap<Pair<YearMonth, Long>, Money>()
 
@@ -51,15 +69,13 @@ object BudgetCalculator {
 
             val txDate = Instant.ofEpochMilli(tx.occurredAtEpochMs).atZone(zoneId).toLocalDate()
             val txMonth = YearMonth.from(txDate)
-            if (txMonth !in relevantMonths) continue
+            if (txMonth.isBefore(earliestMonth) || txMonth.isAfter(yearMonth)) continue
 
             val accountCurrency = detail.account?.currencyCode ?: tx.originalCurrency
             val converted = table.convert(tx.accountAmount, accountCurrency, currencyCode)
             val signed = if (TransactionClassifier.isExpenseOffset(tx.type)) -converted else converted
 
             totalsByMonth[txMonth] = (totalsByMonth[txMonth] ?: Money.ZERO) + signed
-
-            // Roll a sub-category transaction up to its parent so parent budgets see it.
             val effectiveCategoryId = detail.parentCategory?.id ?: tx.categoryId ?: continue
             val key = txMonth to effectiveCategoryId
             byCategoryMonth[key] = (byCategoryMonth[key] ?: Money.ZERO) + signed
@@ -78,21 +94,70 @@ object BudgetCalculator {
             val spentCurrent = spendFor(yearMonth)
 
             val rolloverCarry = if (budget.rolloverEnabled && budget.period == BudgetPeriod.MONTHLY) {
-                val spentPrev = spendFor(prevMonth)
-                (budget.limitAmount - spentPrev).let { if (it.isNegative) Money.ZERO else it }
+                cumulativeCarry(budget, yearMonth) { month -> spendFor(month) }
             } else {
                 Money.ZERO
+            }
+
+            // Guard against a carry that would make the budget un-spendable
+            val effectiveLimit = (budget.limitAmount + rolloverCarry).let {
+                if (it.isNegative) Money.ZERO else it
             }
 
             val label = budget.categoryId?.let { categoryMap[it]?.name ?: "指定分类" } ?: "账本总预算"
             BudgetProgress(
                 budget = budget,
                 categoryName = label,
-                currencyCode = currencyCode,
+                currencyCode = budget.currencyCode.ifBlank { currencyCode },
                 rolloverCarry = rolloverCarry,
-                effectiveLimit = budget.limitAmount + rolloverCarry,
+                effectiveLimit = effectiveLimit,
                 spent = spentCurrent,
             )
         }
     }
+
+    /**
+     * Sums `limit − spent` from the budget's start month through the month before [yearMonth].
+     * Overspend produces a negative carry instead of being discarded.
+     */
+    private fun cumulativeCarry(
+        budget: Budget,
+        yearMonth: YearMonth,
+        spendFor: (YearMonth) -> Money,
+    ): Money {
+        val startMonth = budget.rolloverStartMonth(yearMonth)
+        if (!startMonth.isBefore(yearMonth)) return Money.ZERO
+
+        var carry = Money.ZERO
+        var cursor = startMonth
+        var months = 0
+        // Defensive bound: rollover never needs more than a few decades of history
+        while (cursor.isBefore(yearMonth) && months < MAX_ROLLOVER_MONTHS) {
+            carry += budget.limitAmount - spendFor(cursor)
+            cursor = cursor.plusMonths(1)
+            months++
+        }
+        return carry
+    }
+
+    /**
+     * Month a budget's rollover chain starts from.
+     *
+     * `startYearMonth` is stored as `year * 12 + (month - 1)`. The legacy sentinel 0 means the
+     * budget predates the field, so rollover keeps the old single-month lookback.
+     */
+    private fun Budget.rolloverStartMonth(requested: YearMonth): YearMonth {
+        if (startYearMonth == LEGACY_START_SENTINEL) {
+            return requested.minusMonths(1)
+        }
+        val year = startYearMonth / 12
+        val month = startYearMonth % 12 + 1
+        return YearMonth.of(year, max(1, month))
+    }
+
+    private const val MAX_ROLLOVER_MONTHS = 600
+
+    /** Encodes a [YearMonth] the way [Budget.startYearMonth] stores it. */
+    fun encodeYearMonth(yearMonth: YearMonth): Int =
+        yearMonth.year * 12 + (yearMonth.monthValue - 1)
 }

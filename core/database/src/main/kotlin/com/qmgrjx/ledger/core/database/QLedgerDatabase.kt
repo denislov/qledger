@@ -61,7 +61,7 @@ import javax.inject.Singleton
         PendingDraftEntity::class,
         TransactionFtsEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class QLedgerDatabase : RoomDatabase() {
@@ -81,6 +81,28 @@ abstract class QLedgerDatabase : RoomDatabase() {
     abstract fun pendingDraftDao(): PendingDraftDao
 
     companion object {
+        /**
+         * Gives budgets an explicit currency and a start month.
+         *
+         * - `currencyCode` stops a stored limit from being silently reinterpreted when the
+         *   ledger's default currency changes.
+         * - `startYearMonth` lets rollover accumulate from the month the budget was created
+         *   instead of only looking one month back.
+         *
+         * Existing rows default to CNY and month 0, which the calculator reads as "unknown",
+         * so their rollover keeps the previous one-month behaviour until the budget is edited.
+         */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `budgets` ADD COLUMN `currencyCode` TEXT NOT NULL DEFAULT 'CNY'",
+                )
+                db.execSQL(
+                    "ALTER TABLE `budgets` ADD COLUMN `startYearMonth` INTEGER NOT NULL DEFAULT 0",
+                )
+            }
+        }
+
         /**
          * Enforces auto-capture idempotency at the storage layer.
          *
