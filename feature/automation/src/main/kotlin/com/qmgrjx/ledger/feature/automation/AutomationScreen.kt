@@ -92,6 +92,7 @@ import com.qmgrjx.ledger.core.capture.accessibility.PaymentAccessibilityService
 import com.qmgrjx.ledger.core.capture.CaptureFailureReason
 import com.qmgrjx.ledger.core.capture.bill.BillImportCommitSummary
 import com.qmgrjx.ledger.core.capture.bill.BillImportUnmatchedAccount
+import com.qmgrjx.ledger.core.capture.bill.payerlessCost
 import com.qmgrjx.ledger.core.capture.privileged.PrivilegedMode
 import com.qmgrjx.ledger.core.model.Account
 import com.qmgrjx.ledger.core.model.FlowType
@@ -1535,6 +1536,7 @@ private fun ImportResultBlock(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                UnmatchedFeeNote(summary = summary)
             }
 
             if (summary.failures.isNotEmpty()) {
@@ -1560,6 +1562,47 @@ private fun ImportResultBlock(
 
             OutlinedButton(onClick = onDismiss) { Text("知道了") }
         }
+    }
+}
+
+/**
+ * What to do about repayment rows whose paying account could not be identified, priced.
+ *
+ * A row count alone reads as a rounding error — "50 笔而已" — while the same rows carry most of
+ * the fee, because the unnamed ones are exactly the large monthly repayments. Both numbers come
+ * from the committed file, never from a constant: on the reference export this is 50 笔 / 6,418.09
+ * of 8,403.73, and on any other export it is whatever that export says.
+ *
+ * Two paths are offered because the cause has two shapes: 一木 wrote `无账户` or left the column
+ * empty (the money moved, the payer was never recorded), or it wrote a real account name that
+ * does not exist here yet. Telling the user to create a 应付债务 account when they actually have
+ * that bank card under a different name would send them down the wrong path, so both are named.
+ */
+@Composable
+private fun UnmatchedFeeNote(summary: BillImportCommitSummary) {
+    val cost = summary.payerlessCost() ?: return
+    val feeText = Money(cost.feeScaled).format()
+    val priced = cost.percentOfFee?.let { percent ->
+        "$feeText，占这次手续费的 $percent%"
+    } ?: feeText
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = "上面有 ${cost.rowCount} 笔还款的手续费合计 $priced，这些钱确实花了，只是不知道从哪张卡出去的。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = "· 一木没记付款账户的（写成「无账户」或空着）：去「资产」页新建一个账户，" +
+                "类型选「应付债务」，名字填「未指定付款来源」，回来点上面的「对应到已有账户」选它。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = "· 如果那张卡本来就有、只是名字不一样，直接在下面把它对应过去就行，不用新建。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
