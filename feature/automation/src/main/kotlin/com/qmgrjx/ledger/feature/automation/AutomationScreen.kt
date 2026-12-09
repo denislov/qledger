@@ -91,7 +91,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.qmgrjx.ledger.core.capture.accessibility.PaymentAccessibilityService
 import com.qmgrjx.ledger.core.capture.CaptureFailureReason
 import com.qmgrjx.ledger.core.capture.bill.BillImportCommitSummary
+import com.qmgrjx.ledger.core.capture.bill.BillImportUnmatchedAccount
 import com.qmgrjx.ledger.core.capture.privileged.PrivilegedMode
+import com.qmgrjx.ledger.core.model.Account
 import com.qmgrjx.ledger.core.model.FlowType
 import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.PendingDraft
@@ -609,6 +611,8 @@ fun AutomationScreen(
 
                                 ImportResultBlock(
                                     summary = state.importResult,
+                                    accounts = state.accounts,
+                                    onMapAccount = viewModel::mapAccountAndRetry,
                                     onDismiss = viewModel::clearImportResult,
                                 )
                             }
@@ -1446,6 +1450,8 @@ private fun ImportProgressBlock(
 @Composable
 private fun ImportResultBlock(
     summary: BillImportCommitSummary?,
+    accounts: List<Account>,
+    onMapAccount: (hint: String, accountId: Long) -> Unit,
     onDismiss: () -> Unit,
 ) {
     if (summary == null) return
@@ -1495,22 +1501,21 @@ private fun ImportResultBlock(
                     fontWeight = FontWeight.Medium,
                 )
                 summary.unmatchedAccounts.take(5).forEach { acc ->
-                    val sideLabel = if (acc.isTargetSide) "（转入方）" else "（转出方）"
-                    Text(
-                        text = "· ${acc.accountHint}$sideLabel — ${acc.rowCount} 笔",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    UnmatchedAccountRow(
+                        account = acc,
+                        candidates = accounts,
+                        onMap = { accountId -> onMapAccount(acc.accountHint, accountId) },
                     )
                 }
                 if (summary.unmatchedAccounts.size > 5) {
                     Text(
-                        text = "还有 ${summary.unmatchedAccounts.size - 5} 个账户没列出来",
+                        text = "还有 ${summary.unmatchedAccounts.size - 5} 个账户没列出来，对应完看到的这些再导一次会接着报",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 Text(
-                    text = "先在「资产」里建好这些账户，或者把它们对应到已有的账户，再导入一次。已经导进来的不会重复。",
+                    text = "对应到已有账户后会自动再导一次。已经导进来的不会重复，只补这些没进来的。",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1538,6 +1543,76 @@ private fun ImportResultBlock(
             }
 
             OutlinedButton(onClick = onDismiss) { Text("知道了") }
+        }
+    }
+}
+
+/**
+ * One account name from the imported file that this ledger does not have, plus a way to point it
+ * at a real account.
+ *
+ * The name is reported and settled by the user rather than guessed: no account name is
+ * special-cased anywhere in the import, so if the source app renames its "no account" sentinel
+ * this keeps working instead of silently falling back to "put it on the first account".
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun UnmatchedAccountRow(
+    account: BillImportUnmatchedAccount,
+    candidates: List<Account>,
+    onMap: (Long) -> Unit,
+) {
+    var expanded by remember(account.accountHint) { mutableStateOf(false) }
+    val sideLabel = if (account.isTargetSide) "（转入方）" else "（转出方）"
+
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = "· ${account.accountHint}$sideLabel — ${account.rowCount} 笔",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+            if (candidates.isNotEmpty()) {
+                TextButton(onClick = { expanded = true }) { Text("对应到已有账户") }
+            }
+        }
+
+        if (expanded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                candidates.take(12).forEach { candidate ->
+                    TextButton(
+                        onClick = {
+                            expanded = false
+                            onMap(candidate.id)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = candidate.name,
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+                if (candidates.size > 12) {
+                    Text(
+                        text = "还有 ${candidates.size - 12} 个账户，先用「资产」里的置顶把它们排到前面",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                TextButton(onClick = { expanded = false }) { Text("先不对应") }
+            }
         }
     }
 }

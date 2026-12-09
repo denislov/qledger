@@ -227,6 +227,37 @@ class CaptureMappingTest {
         assertEquals(3L, mapping.accountId)
     }
 
+    /**
+     * The retry loop the UI drives: import once, get told which names are missing, map one, import
+     * again. The second pass must place the previously-dropped rows without undoing the first —
+     * which works because the dedup hash index skips what already landed.
+     */
+    @Test
+    fun mappingAnUnmatchedNameAfterwardsResolvesTheRowsThatWouldHaveBeenDropped() {
+        val draft = transferDraft(from = "无账户", to = "招行信用卡")
+
+        val firstPass = resolveMappings(
+            raw = draft,
+            txType = TransactionType.REPAYMENT,
+            packageName = "",
+            defaultLedgerId = 1L,
+            ctx = ctx(),
+        )
+        assertNull("第一遍：这个名字清账里没有，不能落到第一个账户上", firstPass.accountId)
+
+        // The user then maps it to an existing account from the import result screen.
+        val secondPass = resolveMappings(
+            raw = draft,
+            txType = TransactionType.REPAYMENT,
+            packageName = "",
+            defaultLedgerId = 1L,
+            ctx = ctx(accountMapping = mapOf("无账户" to 1L)),
+        )
+
+        assertEquals("第二遍：对应上之后就要能落库", 1L, secondPass.accountId)
+        assertEquals(2L, secondPass.targetAccountId)
+    }
+
     @Test
     fun twoSidedTypesRequireATargetAccount() {
         assertNull(

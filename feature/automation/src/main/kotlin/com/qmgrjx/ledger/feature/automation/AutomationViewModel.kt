@@ -97,6 +97,8 @@ class AutomationViewModel @Inject constructor(
     private val isBusy = MutableStateFlow(false)
     private val importProgress = MutableStateFlow<Pair<Int, Int>?>(null)
     private val importResult = MutableStateFlow<BillImportCommitSummary?>(null)
+    /** "name in the file -> account id here", chosen by the user for accounts this ledger lacks. */
+    private val accountMapping = MutableStateFlow<Map<String, Long>>(emptyMap())
     private val statusMessage = MutableStateFlow<String?>(null)
     private val diagnostic = MutableStateFlow<String?>(null)
 
@@ -470,10 +472,13 @@ class AutomationViewModel @Inject constructor(
                 val summary = billService.commitDrafts(
                     drafts = preview.drafts,
                     onProgress = { done, total -> importProgress.value = done to total },
+                    accountMapping = accountMapping.value,
                 )
                 importResult.value = summary
-                // Keep the preview when nothing landed: it is the retry button.
-                if (!summary.rolledBack) importPreview.value = null
+                // Keep the preview while anything still needs the user's attention: it is what
+                // the retry button re-runs. Re-importing the same rows is safe — the dedup hash
+                // index skips what already landed and only the failed rows are inserted.
+                if (!summary.rolledBack && summary.failedCount == 0) importPreview.value = null
                 statusMessage.value = describeImportResult(summary)
             } catch (cancel: CancellationException) {
                 // The rows are committed in one transaction, so a cancelled import left the
@@ -491,6 +496,21 @@ class AutomationViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Points one account name from the imported file at an account that exists here, then runs
+     * the import again. Already-imported rows are skipped as duplicates, so only the rows that
+     * were left out are written.
+     */
+    fun mapAccountAndRetry(hint: String, accountId: Long) {
+        if (hint.isBlank() || accountId <= 0L) return
+        accountMapping.value = accountMapping.value + (hint to accountId)
+        commitBillPreview()
+    }
+
+    fun clearAccountMapping() {
+        accountMapping.value = emptyMap()
+    }
+
     /** Stops a running import. The batch runs in one transaction, so this rolls back cleanly. */
     fun cancelBillImport() {
         importJob?.cancel()
@@ -502,12 +522,12 @@ class AutomationViewModel @Inject constructor(
         }
         val parts = mutableListOf("导入完成：新增 ${summary.importedCount} 笔")
         if (summary.duplicateCount > 0) parts += "${summary.duplicateCount} 笔之前就有、已跳过"
-        if (summary.failedCount > 0) parts += "${summary.failedCount} 笔没能导入"
+        if (summary.failedCount > 0) parts += "${summary.failedCount} 笔还没进来"
         val unmatched = summary.unmatchedAccounts
         if (unmatched.isNotEmpty()) {
             val names = unmatched.take(3).joinToString("、") { "「${it.accountHint}」" }
             val more = if (unmatched.size > 3) " 等 ${unmatched.size} 个账户" else ""
-            parts += "$names$more 清账里没有，先建好账户或映射一下再导一次"
+            parts += "$names$more 清账里还没有，对应一下再导一次就行"
         }
         return parts.joinToString("，")
     }
