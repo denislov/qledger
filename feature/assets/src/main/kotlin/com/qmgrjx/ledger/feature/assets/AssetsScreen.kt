@@ -1416,7 +1416,7 @@ private fun AccountEditorDialog(
     val owed = type.isLiability
     // The set of "has a monthly statement" types lives in core:model as hasStatementCycle, so the
     // form, the calculator and the detail page can never disagree about which accounts have a bill.
-    val hasLimit = type.hasStatementCycle
+    val hasStatement = type.hasStatementCycle
     val parsedBillDay = billDayStr.trim().toIntOrNull()
     val parsedRepayDay = repayDayStr.trim().toIntOrNull()
     // Anything outside 1..28 is refused at the field instead of quietly being turned into
@@ -1535,7 +1535,7 @@ private fun AccountEditorDialog(
             }
 
             // --- 额度与账单 ---
-            if (hasLimit) {
+            if (hasStatement) {
                 EditorSection(title = "额度与账单") {
                     OutlinedTextField(
                         value = limitStr,
@@ -1696,7 +1696,7 @@ private fun AccountEditorDialog(
                             limit = Money.parseOrZero(limitStr),
                             billDay = billDaySaved,
                             repayDay = repayDaySaved,
-                            hasLimit = hasLimit,
+                            hasStatement = hasStatement,
                             pinned = pinned,
                         ),
                         style = MaterialTheme.typography.bodyMedium,
@@ -1727,15 +1727,15 @@ private fun AccountEditorDialog(
                                 type = type,
                                 currencyCode = currency,
                                 balance = balanceFromInput(balanceStr, owed),
-                                creditLimit = if (hasLimit) {
+                                creditLimit = if (hasStatement) {
                                     Money.parseOrZero(limitStr)
                                 } else {
                                     // Hidden, not deleted: keeping the old figure means switching
                                     // the type back does not silently wipe the user's limit.
                                     initial?.creditLimit ?: Money.ZERO
                                 },
-                                billingDay = if (hasLimit) billDaySaved else initial?.billingDay,
-                                repaymentDay = if (hasLimit) repayDaySaved else initial?.repaymentDay,
+                                billingDay = if (hasStatement) billDaySaved else initial?.billingDay,
+                                repaymentDay = if (hasStatement) repayDaySaved else initial?.repaymentDay,
                                 includeInNetWorth = includeNetWorth,
                                 icon = effectiveIcon,
                                 colorArgb = colorArgb,
@@ -1759,15 +1759,15 @@ private fun draftSummary(
     limit: Money,
     billDay: Int?,
     repayDay: Int?,
-    hasLimit: Boolean,
+    hasStatement: Boolean,
     pinned: Boolean,
 ): String {
     val parts = buildList {
         add(name.trim().ifBlank { "未命名账户" })
         add(type.displayNameZh)
         add(currency)
-        if (hasLimit && limit.isPositive) add("总额度 ${limit.format(currency)}")
-        if (hasLimit && billDay != null && repayDay != null) {
+        if (hasStatement && limit.isPositive) add("总额度 ${limit.format(currency)}")
+        if (hasStatement && billDay != null && repayDay != null) {
             add("每月 $billDay 号出账 / $repayDay 号还款")
         }
         if (type.isLiability) {
