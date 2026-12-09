@@ -72,6 +72,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.qmgrjx.ledger.core.domain.FxConverter
 import com.qmgrjx.ledger.core.model.Account
+import com.qmgrjx.ledger.core.model.billTitleZh
 import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.TransactionType
 import com.qmgrjx.ledger.core.ui.components.IconRegistry
@@ -370,33 +371,35 @@ fun AccountDetailScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = "信用卡账单",
+                                    text = account?.type?.billTitleZh ?: "本期账单",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.weight(1f),
                                 )
                                 Text(
-                                    // Two states only: 本期已还清 when nothing is billed, otherwise
-                                    // the countdown and the amount still to pay, which is what a
-                                    // person actually opens this page to find out.
+                                    // Not 已还清 when nothing was billed but a balance exists:
+                                    // an imported account carries its debt in the balance and
+                                    // never produces a cycle, so claiming a payment is a lie.
                                     text = when {
-                                        bill.billedDueAmount.isZero -> "本期已还清"
-                                        bill.daysUntilDue > 0 ->
+                                        bill.billedDueAmount.isPositive && bill.daysUntilDue > 0 ->
                                             "${bill.daysUntilDue} 天后待还 " +
                                                 bill.billedDueAmount.format(state.currencyCode, hideAmount = state.hideAmounts)
-                                        bill.daysUntilDue == 0L ->
+                                        bill.billedDueAmount.isPositive && bill.daysUntilDue == 0L ->
                                             "今天待还 " + bill.billedDueAmount.format(state.currencyCode, hideAmount = state.hideAmounts)
-                                        else ->
+                                        bill.billedDueAmount.isPositive ->
                                             "还款日已过 ${-bill.daysUntilDue} 天，待还 " +
                                                 bill.billedDueAmount.format(state.currencyCode, hideAmount = state.hideAmounts)
+                                        bill.unbilledAmount.isPositive -> "本期未出账"
+                                        bill.totalDebt.isPositive -> "本期无账单"
+                                        else -> "本期已还清"
                                     },
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = if (bill.billedDueAmount.isZero) {
-                                        financeColors.income
-                                    } else if (bill.daysUntilDue <= 0L) {
-                                        financeColors.expense
-                                    } else {
-                                        MaterialTheme.colorScheme.primary
+                                    color = when {
+                                        bill.billedDueAmount.isPositive && bill.daysUntilDue <= 0L ->
+                                            financeColors.expense
+                                        bill.billedDueAmount.isPositive -> MaterialTheme.colorScheme.primary
+                                        bill.billedDueAmount.isZero && !bill.totalDebt.isPositive -> financeColors.income
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                                     },
                                     maxLines = 2,
                                 )

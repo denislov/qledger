@@ -549,18 +549,15 @@ fun AssetsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (bill != null) {
-                    // Same rule as the account row: a countdown only makes sense when there is
-                    // something to pay. With a zero bill "距还款日 10 天" reads like a debt.
-                    val dueDays = bill.daysUntilDue
+                    val phase = phaseOf(bill)
                     Text(
                         text = "本期已出账单 ${bill.billedDueAmount.format(acc.currencyCode, hideAmount = state.hideAmounts)} · " +
                             "未出 ${bill.unbilledAmount.format(acc.currencyCode, hideAmount = state.hideAmounts)}" +
-                            if (bill.billedDueAmount.isPositive) {
-                                when {
-                                    dueDays < 0 -> " · 已逾期 ${-dueDays} 天"
-                                    dueDays == 0L -> " · 今天到期"
-                                    else -> " · $dueDays 天后还款"
-                                }
+                            // "已还清" would claim a payment happened on a card that was never
+                            // billed here at all, which is what an imported balance looks like.
+                            // 未出账 already shows in the 未出 field above, so it adds nothing.
+                            if (phase == BillPhase.Due || phase == BillPhase.NoBill) {
+                                " · " + billStatusText(bill, acc.currencyCode, state.hideAmounts, withAmount = false)
                             } else {
                                 ""
                             },
@@ -1301,31 +1298,18 @@ private fun AccountRowCompact(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (creditBill != null) {
-                    val dueText = creditBill.billedDueAmount.format(account.currencyCode, hideAmount = hideAmounts)
-                    val days = creditBill.daysUntilDue
-                    when {
-                        creditBill.billedDueAmount.isPositive -> Text(
-                            text = when {
-                                days < 0 -> "已逾期 ${-days} 天，待还 $dueText"
-                                days == 0L -> "今天到期，待还 $dueText"
-                                else -> "$days 天后待还 $dueText"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Medium,
-                            color = if (days <= 3) financeColors.expense else MaterialTheme.colorScheme.primary,
-                        )
-                        creditBill.unbilledAmount.isPositive -> Text(
-                            text = "本期已还清 · 未出账 " +
-                                creditBill.unbilledAmount.format(account.currencyCode, hideAmount = hideAmounts),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = financeColors.income,
-                        )
-                        else -> Text(
-                            text = "本期已还清",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = financeColors.income,
-                        )
-                    }
+                    val phase = phaseOf(creditBill)
+                    Text(
+                        text = billStatusText(creditBill, account.currencyCode, hideAmounts, withAmount = true),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (phase == BillPhase.Due) FontWeight.Medium else FontWeight.Normal,
+                        color = when (phase) {
+                            BillPhase.Due ->
+                                if (creditBill.daysUntilDue <= 3) financeColors.expense else MaterialTheme.colorScheme.primary
+                            BillPhase.Settled -> financeColors.income
+                            BillPhase.NotYetBilled, BillPhase.NoBill -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
                 } else if (account.billingDay != null) {
                     Text(
                         text = if (account.repaymentDay != null) {
@@ -1821,6 +1805,50 @@ private fun iconLabelFor(key: String): String = when (key) {
     "transfer" -> "转账"
     "chat_wallet" -> "聊天钱包"
     else -> "其他"
+}
+
+/**
+ * What is left to say about this cycle. There are three different situations behind a zero
+ * bill, and calling all of them 本期已还清 is wrong:
+ *
+ * - money was spent inside this cycle (未出账)     -> it is spent, just not billed yet
+ * - the card carries a debt from before this app  -> nothing here was billed to this cycle
+ * - genuinely nothing owed and nothing spent      -> 已还清
+ *
+ * The middle one is the normal state right after importing from another app, where a balance
+ * is written straight onto the account and no cycle is ever produced. Telling nine of those
+ * "已还清" next to 已用 ¥12,500 is a contradiction on one line.
+ */
+private enum class BillPhase { Due, NotYetBilled, NoBill, Settled }
+
+private fun phaseOf(bill: CreditCardBillSummary): BillPhase = when {
+    bill.billedDueAmount.isPositive -> BillPhase.Due
+    bill.unbilledAmount.isPositive -> BillPhase.NotYetBilled
+    bill.totalDebt.isPositive -> BillPhase.NoBill
+    else -> BillPhase.Settled
+}
+
+/** The one place that words a bill. Every caller goes through here so the three copies stay one. */
+private fun billStatusText(
+    bill: CreditCardBillSummary,
+    currency: String,
+    hideAmounts: Boolean,
+    withAmount: Boolean,
+): String {
+    val dueDays = bill.daysUntilDue
+    val dueText = bill.billedDueAmount.format(currency, hideAmount = hideAmounts)
+    return when (phaseOf(bill)) {
+        BillPhase.Due -> when {
+            dueDays < 0 -> if (withAmount) "已逾期 ${-dueDays} 天，待还 $dueText" else "已逾期 ${-dueDays} 天"
+            dueDays == 0L -> if (withAmount) "今天到期，待还 $dueText" else "今天到期"
+            else -> if (withAmount) "$dueDays 天后待还 $dueText" else "$dueDays 天后还款"
+        }
+        BillPhase.NotYetBilled ->
+            "本期未出账 " + bill.unbilledAmount.format(currency, hideAmount = hideAmounts)
+        // Not "已还清": nothing was billed here at all, so there is nothing to have paid.
+        BillPhase.NoBill -> "本期无账单"
+        BillPhase.Settled -> "本期已还清"
+    }
 }
 
 @Composable

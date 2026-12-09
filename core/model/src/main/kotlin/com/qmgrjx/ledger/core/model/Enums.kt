@@ -38,6 +38,20 @@ private val STATEMENT_CYCLE_TYPES: Set<AccountType> = setOf(
     AccountType.MORTGAGE,
 )
 
+/**
+ * What to call the statement block on a screen. A 花呗 bill is not a 信用卡 bill, and calling it
+ * one is wrong enough to confuse a reader who never had a card. Lives next to [hasStatementCycle]
+ * so the wording travels with the rule that produces it, instead of being re-guessed in the UI.
+ */
+val AccountType.billTitleZh: String
+    get() = when (this) {
+        AccountType.CREDIT_CARD -> "信用卡账单"
+        AccountType.CREDIT_PAY -> "本期账单"
+        AccountType.LOAN -> "本期应还"
+        AccountType.MORTGAGE -> "本期应还"
+        else -> "本期账单"
+    }
+
 enum class TransactionType(val displayNameZh: String) {
     EXPENSE("支出"),
     INCOME("收入"),
