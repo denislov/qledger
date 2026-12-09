@@ -207,8 +207,12 @@ fun LeaderLineDonutChart(
             val rightItems = layoutSide(candidates.filter { it.isRight })
             val radialExtend = 7.dp.toPx()
             val horizontalTick = 8.dp.toPx()
-            val edgePadding = 2.dp.toPx()
-            val minTextBudget = 96.dp.toPx()
+            // Real padding from the chart edge. The old values (2dp padding, 96dp text budget)
+            // let a long label such as 「招商储蓄卡 15,000.00」 end up ~8px from the right edge
+            // with its leader line almost touching it, which read as clipped rather than as a
+            // label. Both the tick and the text budget now leave a visible gutter.
+            val edgePadding = 12.dp.toPx()
+            val minTextBudget = 104.dp.toPx()
 
             (leftItems + rightItems).forEach { item ->
                 val cosA = cos(item.midAngleRad).toFloat()
@@ -222,7 +226,6 @@ fun LeaderLineDonutChart(
                 } else {
                     (kneeX - horizontalTick).coerceAtLeast(minTextBudget)
                 }
-
                 // Leader polyline: slice edge -> knee -> horizontal tick
                 drawLine(
                     color = lineColor,

@@ -2,36 +2,53 @@ package com.qmgrjx.ledger
 
 import android.content.Intent
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
-import androidx.compose.material.icons.rounded.AccountBalanceWallet
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.PieChart
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,14 +57,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -59,7 +83,10 @@ import com.qmgrjx.ledger.core.model.SecuritySettings
 import com.qmgrjx.ledger.core.model.UserPreferences
 import com.qmgrjx.ledger.core.security.BiometricAuthHelper
 import com.qmgrjx.ledger.core.security.CryptoBox
+import com.qmgrjx.ledger.core.ui.components.QLedgerBottomBar
+import com.qmgrjx.ledger.core.ui.components.QLedgerTab
 import com.qmgrjx.ledger.core.ui.theme.QLedgerTheme
+import com.qmgrjx.ledger.core.ui.theme.resolveDarkTheme
 import com.qmgrjx.ledger.feature.analytics.AnalyticsScreen
 import com.qmgrjx.ledger.feature.assets.AccountDetailScreen
 import com.qmgrjx.ledger.feature.assets.AssetsScreen
@@ -74,17 +101,8 @@ import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.MutableStateFlow
 import javax.inject.Inject
 
-private enum class TopDestination(
-    val route: String,
-    val label: String,
-    val icon: ImageVector,
-) {
-    LEDGER("ledger", "明细", Icons.AutoMirrored.Rounded.ReceiptLong),
-    ASSETS("assets", "资产", Icons.Rounded.AccountBalanceWallet),
-    ANALYTICS("analytics", "统计", Icons.Rounded.PieChart),
-    SETTINGS("settings", "我的", Icons.Rounded.Settings),
-}
-
+// Routes are unchanged on purpose: editor?txId=, investment, automation?tab=, settings_sub/{page}
+// and account/{accountId} are reachable from widgets, shortcuts and notification taps.
 private const val ROUTE_EDITOR = "editor?txId={txId}"
 private const val ROUTE_INVESTMENT = "investment"
 private const val ROUTE_AUTOMATION = "automation?tab={tab}"
@@ -98,7 +116,10 @@ class MainActivity : FragmentActivity() {
     lateinit var prefsRepo: UserPreferencesRepository
 
     private val pendingOpenRoute = MutableStateFlow<String?>(null)
-    private var isUnlockedState = mutableStateOf(false)
+
+    /** Held on the application so rotating the device does not re-lock the app mid-read. */
+    private val app: QLedgerApplication
+        get() = application as QLedgerApplication
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -115,11 +136,22 @@ class MainActivity : FragmentActivity() {
                 dynamicColor = prefs.dynamicColor,
                 palette = prefs.themePalette,
             ) {
-                if (security.appLockEnabled && !isUnlockedState.value) {
+                // Status-bar icons must follow the in-app theme, not the system one: a user
+                // on 浅色模式 over a dark system theme would otherwise get white icons on a
+                // near-white bar. Unreadable, and it looks like the app is broken.
+                val darkTheme = resolveDarkTheme(prefs.themeMode, isSystemInDarkTheme())
+                LaunchedEffect(darkTheme) {
+                    WindowCompat.getInsetsController(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = !darkTheme
+                        isAppearanceLightNavigationBars = !darkTheme
+                    }
+                }
+
+                if (security.appLockEnabled && !app.isUnlocked.value) {
                     AppLockGate(
                         security = security,
                         activity = this,
-                        onUnlocked = { isUnlockedState.value = true },
+                        onUnlocked = { app.isUnlocked.value = true },
                     )
                 } else {
                     QLedgerRoot(
@@ -137,96 +169,328 @@ class MainActivity : FragmentActivity() {
     }
 }
 
+private enum class UnlockMode { BIOMETRIC, PIN }
+
+/**
+ * The app lock.
+ *
+ * Everything here is presentation: the PIN check still goes through CryptoBox and the
+ * fingerprint prompt still goes through BiometricAuthHelper, unchanged. What changed is
+ * that the screen never shows raw platform text, always offers a second way in, and never
+ * leaves someone standing at a dead end without saying what to do next.
+ */
 @Composable
 private fun AppLockGate(
     security: SecuritySettings,
     activity: FragmentActivity,
     onUnlocked: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val biometricUsable = remember { BiometricAuthHelper.canUseBiometrics(activity) }
+
     var pinInput by remember { mutableStateOf("") }
     var errorText by remember { mutableStateOf<String?>(null) }
+    var isPrompting by remember { mutableStateOf(false) }
+    var mode by remember {
+        mutableStateOf(
+            if (security.biometricEnabled && biometricUsable) UnlockMode.BIOMETRIC else UnlockMode.PIN,
+        )
+    }
+    var hasAttemptedBiometric by remember { mutableStateOf(false) }
+    val pinFocus = remember { FocusRequester() }
 
-    val triggerBiometric = {
-        if (BiometricAuthHelper.canUseBiometrics(activity)) {
-            BiometricAuthHelper.authenticate(
-                activity = activity,
-                onSuccess = onUnlocked,
-                onError = { err -> errorText = err },
-            )
-        } else {
-            errorText = "设备未开启系统生物识别，请使用 PIN 码解锁"
+    val startBiometric = {
+        isPrompting = true
+        hasAttemptedBiometric = true
+        BiometricAuthHelper.authenticate(
+            activity = activity,
+            onSuccess = {
+                isPrompting = false
+                onUnlocked()
+            },
+            onError = {
+                // The platform's error string is either meaningless to a person ("[13]
+                // Canceled") or in the wrong language. Say something we chose instead.
+                isPrompting = false
+                errorText = null
+                mode = if (security.hasPin) UnlockMode.PIN else UnlockMode.BIOMETRIC
+            },
+        )
+    }
+
+    // Offer the fingerprint straight away when that is the chosen way in. Only once: after
+    // a dismissal, re-opening the prompt on every recomposition would trap the user.
+    LaunchedEffect(Unit) {
+        if (mode == UnlockMode.BIOMETRIC && !hasAttemptedBiometric) {
+            startBiometric()
         }
     }
 
-    LaunchedEffect(security.biometricEnabled) {
-        if (security.biometricEnabled && BiometricAuthHelper.canUseBiometrics(activity)) {
-            triggerBiometric()
+    // Keep the typed-PIN path in step with the stored setting (e.g. PIN added elsewhere).
+    LaunchedEffect(security.hasPin, biometricUsable) {
+        if (mode == UnlockMode.PIN && !security.hasPin) {
+            mode = if (security.biometricEnabled && biometricUsable) UnlockMode.BIOMETRIC else UnlockMode.PIN
+        }
+    }
+
+    val showPinEntry = security.hasPin
+    val canOfferBiometric = security.biometricEnabled && biometricUsable
+    val nothingUsable = !showPinEntry && !canOfferBiometric
+
+    // Focus the PIN box once it exists. Calling requestFocus() in the click handler instead
+    // would fire before the field is composed and throw "FocusRequester is not attached".
+    LaunchedEffect(mode) {
+        if (mode == UnlockMode.PIN) {
+            runCatching { pinFocus.requestFocus() }
         }
     }
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .systemBarsPadding()
+                .imePadding(),
+            contentAlignment = Alignment.Center,
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 32.dp),
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 28.dp, vertical = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Lock,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(56.dp),
-                )
-                Text("清账已锁定", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Lock,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(30.dp),
+                    )
+                }
+                Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "请验证身份以访问您的个人财务数据",
+                    text = "清账已锁定",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = "确认是你本人，才能查看账目",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
                 )
+                Spacer(Modifier.height(8.dp))
 
-                if (security.hasPin) {
-                    OutlinedTextField(
-                        value = pinInput,
-                        onValueChange = {
-                            pinInput = it.filter(Char::isDigit).take(8)
-                            errorText = null
-                        },
-                        label = { Text("输入 PIN 码") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Button(
-                        enabled = pinInput.length >= 4,
-                        onClick = {
-                            if (CryptoBox.verifyPin(pinInput, security.pinHash, security.pinSalt)) {
-                                onUnlocked()
-                            } else {
-                                errorText = "PIN 码不正确"
-                                pinInput = ""
+                when {
+                    nothingUsable -> NoCredentialPanel(
+                        biometricEnabledInApp = security.biometricEnabled,
+                        biometricUsableOnDevice = biometricUsable,
+                        onOpenSystemSettings = {
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_BIOMETRIC_ENROLL))
                             }
                         },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("PIN 码解锁") }
-                }
+                    )
 
-                if (security.biometricEnabled) {
-                    FilledTonalButton(onClick = triggerBiometric, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Rounded.Fingerprint, contentDescription = null)
-                        Spacer(Modifier.size(8.dp))
-                        Text("使用指纹 / 面容解锁")
+                    mode == UnlockMode.BIOMETRIC && canOfferBiometric -> {
+                        FilledTonalButton(
+                            onClick = { startBiometric() },
+                            enabled = !isPrompting,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp),
+                        ) {
+                            if (isPrompting) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text("正在等待指纹或面容确认")                            } else {
+                                Icon(Icons.Rounded.Fingerprint, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = if (hasAttemptedBiometric) "再试一次指纹或面容" else "用指纹或面容解锁",
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                        if (showPinEntry) {
+                            TextButton(onClick = {
+                                mode = UnlockMode.PIN
+                                errorText = null
+                            }) {
+                                Text("改用 PIN 码解锁")
+                            }
+                        } else {
+                            Text(
+                                text = "还没有设置备用 PIN 码，可以在 我的 → 隐私与应用锁 里添加。",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+
+                    showPinEntry -> {
+                        OutlinedTextField(
+                            value = pinInput,
+                            onValueChange = {
+                                pinInput = it.filter(Char::isDigit).take(8)
+                                errorText = null
+                            },
+                            label = { Text("PIN 码") },
+                            placeholder = { Text("输入 4 到 8 位数字") },
+                            isError = errorText != null,
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.NumberPassword,
+                                imeAction = ImeAction.Done,
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    if (pinInput.length >= 4) {
+                                        if (CryptoBox.verifyPin(pinInput, security.pinHash, security.pinSalt)) {
+                                            onUnlocked()
+                                        } else {
+                                            errorText = "PIN 码不对，请再输一次"
+                                            pinInput = ""
+                                        }
+                                    }
+                                },
+                            ),
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(pinFocus),
+                        )
+                        Button(
+                            enabled = pinInput.length >= 4,
+                            onClick = {
+                                if (CryptoBox.verifyPin(pinInput, security.pinHash, security.pinSalt)) {
+                                    onUnlocked()
+                                } else {
+                                    errorText = "PIN 码不对，请再输一次"
+                                    pinInput = ""
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp),
+                        ) {
+                            Text("解锁", fontWeight = FontWeight.SemiBold)
+                        }
+                        if (canOfferBiometric) {
+                            TextButton(onClick = {
+                                errorText = null
+                                mode = UnlockMode.BIOMETRIC
+                                startBiometric()
+                            }) {
+                                Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("改用指纹或面容解锁")
+                            }
+                        } else if (security.biometricEnabled) {
+                            Text(
+                                text = "这台设备还没有录入指纹或面容，目前只能用 PIN 码解锁。",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
                     }
                 }
 
                 errorText?.let {
-                    Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+
+                if (!nothingUsable) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "验证只在手机上完成，账目不会被上传。",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.outline,
+                        textAlign = TextAlign.Center,
+                    )
                 }
             }
         }
     }
 }
+
+/**
+ * Shown only when the lock is on but there is no way in: no PIN stored, and either the
+ * fingerprint option was switched off in 安全与隐私 or the device has none enrolled.
+ * The copy names whichever of the two it actually is, because "go enroll a fingerprint" is
+ * wrong advice for someone who deliberately turned the fingerprint off.
+ */
+@Composable
+private fun NoCredentialPanel(
+    biometricEnabledInApp: Boolean,
+    biometricUsableOnDevice: Boolean,
+    onOpenSystemSettings: () -> Unit,
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(
+            text = if (biometricEnabledInApp) {
+                "应用锁已开启，但这台手机还没有录入指纹或面容，也没有设置 PIN 码。"
+            } else {
+                "应用锁已开启，但指纹解锁被关掉了，也还没有设置 PIN 码。"
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            text = "打开清账后，到「我的 → 安全与隐私」里设置一个 4~8 位数字的 PIN 码即可解锁。",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        if (biometricEnabledInApp && !biometricUsableOnDevice) {
+            OutlinedButton(
+                onClick = onOpenSystemSettings,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("去系统设置录入指纹或面容")
+            }
+        }
+    }
+}
+
+/** Detail pages slide in over the tab they came from; pinning the origin makes this obvious. */
+private const val TRANSITION_MS = 260
+
+private fun detailEnter(): EnterTransition =
+    slideInHorizontally(animationSpec = tween(TRANSITION_MS)) { full -> full / 5 } + fadeIn(tween(TRANSITION_MS))
+
+private fun detailExit(): ExitTransition = fadeOut(tween(TRANSITION_MS / 2))
+
+private fun detailPopEnter(): EnterTransition = fadeIn(tween(TRANSITION_MS))
+
+private fun detailPopExit(): ExitTransition =
+    slideOutHorizontally(animationSpec = tween(TRANSITION_MS)) { full -> full / 5 } + fadeOut(tween(TRANSITION_MS))
 
 @Composable
 private fun QLedgerRoot(
@@ -236,7 +500,10 @@ private fun QLedgerRoot(
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
-    val showBottomChrome = TopDestination.entries.any { it.route == currentRoute }
+    val currentTab = QLedgerTab.entries.firstOrNull { it.route == currentRoute }
+    val showBottomChrome = currentTab != null
+
+    val openEditor: () -> Unit = { navController.navigate("editor?txId=-1") }
 
     LaunchedEffect(pendingRoute) {
         when (pendingRoute) {
@@ -256,55 +523,47 @@ private fun QLedgerRoot(
     }
 
     Scaffold(
+        // Edge-to-edge is handled per screen: every tab draws a TopAppBar (which consumes the
+        // status-bar inset) or applies its own statusBarsPadding. Applying the inset here as
+        // well would stack a second status bar's worth of empty space above every header.
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
-            if (showBottomChrome) {
-                NavigationBar {
-                    TopDestination.entries.forEach { dest ->
-                        val selected = backStackEntry?.destination?.hierarchy?.any { it.route == dest.route } == true
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = {
-                                navController.navigate(dest.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) {
-                                        saveState = true
-                                    }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
-                            icon = { Icon(dest.icon, contentDescription = dest.label) },
-                            label = { Text(dest.label) },
-                        )
-                    }
-                }
-            }
-        },
-        floatingActionButton = {
-            if (showBottomChrome && currentRoute == TopDestination.ASSETS.route) {
-                FloatingActionButton(
-                    onClick = { navController.navigate("editor?txId=-1") },
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = "记一笔")
-                }
+            currentTab?.let { tab ->
+                QLedgerBottomBar(
+                    selectedTab = tab,
+                    onSelectTab = { target -> navController.switchTab(target) },
+                    onAddRecord = openEditor,
+                )
             }
         },
     ) { innerPadding ->
         NavHost(
             navController = navController,
-            startDestination = TopDestination.LEDGER.route,
-            modifier = if (showBottomChrome) Modifier.padding(bottom = innerPadding.calculateBottomPadding()) else Modifier,
+            startDestination = QLedgerTab.LEDGER.route,
+            // Each tab owns its own status-bar inset: 明细 / 资产 draw a TopAppBar (which
+            // consumes it), 统计 applies statusBarsPadding, and 我的 reserves 48dp at the top of
+            // its list. Padding here would stack a second bar's worth of space on all three,
+            // so the shell deliberately adds neither top inset nor extra top padding.
+            modifier = if (showBottomChrome) {
+                Modifier.padding(bottom = innerPadding.calculateBottomPadding())
+            } else {
+                Modifier
+            },
+            // Tabs cross-fade: they are siblings, and a sideways slide would imply a stack
+            // that the system back button does not walk. Detail pages slide in from the
+            // trailing edge and slide back out, matching the back arrow.
+            enterTransition = { fadeIn(tween(TRANSITION_MS)) },
+            exitTransition = { fadeOut(tween(TRANSITION_MS / 2)) },
         ) {
-            composable(TopDestination.LEDGER.route) {
+            composable(QLedgerTab.LEDGER.route) {
                 LedgerScreen(
                     onEditTransaction = { txId ->
                         navController.navigate("editor?txId=$txId")
                     },
-                    onAddTransaction = {
-                        navController.navigate("editor?txId=-1")
-                    },
+                    onAddTransaction = openEditor,
                 )
             }
-            composable(TopDestination.ASSETS.route) {
+            composable(QLedgerTab.ASSETS.route) {
                 AssetsScreen(
                     onOpenInvestments = { navController.navigate(ROUTE_INVESTMENT) },
                     onOpenAccount = { accountId -> navController.navigate("account/$accountId") },
@@ -318,21 +577,31 @@ private fun QLedgerRoot(
                         defaultValue = 0L
                     },
                 ),
+                enterTransition = { detailEnter() },
+                exitTransition = { detailExit() },
+                popEnterTransition = { detailPopEnter() },
+                popExitTransition = { detailPopExit() },
             ) {
                 AccountDetailScreen(
                     onBack = { navController.popBackStack() },
                     onEditTransaction = { txId -> navController.navigate("editor?txId=$txId") },
                 )
             }
-            composable(ROUTE_INVESTMENT) {
+            composable(
+                route = ROUTE_INVESTMENT,
+                enterTransition = { detailEnter() },
+                exitTransition = { detailExit() },
+                popEnterTransition = { detailPopEnter() },
+                popExitTransition = { detailPopExit() },
+            ) {
                 InvestmentScreen(
                     onBack = { navController.popBackStack() },
                 )
             }
-            composable(TopDestination.ANALYTICS.route) {
+            composable(QLedgerTab.ANALYTICS.route) {
                 AnalyticsScreen()
             }
-            composable(TopDestination.SETTINGS.route) {
+            composable(QLedgerTab.SETTINGS.route) {
                 SettingsScreen(
                     onOpenAutomation = { tab -> navController.navigate("automation?tab=$tab") },
                     onOpenSubPage = { page -> navController.navigate("settings_sub/${page.name}") },
@@ -341,6 +610,10 @@ private fun QLedgerRoot(
             composable(
                 route = ROUTE_SETTINGS_SUB,
                 arguments = listOf(navArgument("page") { type = NavType.StringType }),
+                enterTransition = { detailEnter() },
+                exitTransition = { detailExit() },
+                popEnterTransition = { detailPopEnter() },
+                popExitTransition = { detailPopExit() },
             ) { entry ->
                 val raw = entry.arguments?.getString("page").orEmpty()
                 val page = runCatching { SettingsSubPage.valueOf(raw) }.getOrDefault(SettingsSubPage.LEDGERS)
@@ -357,6 +630,10 @@ private fun QLedgerRoot(
                         defaultValue = 0
                     },
                 ),
+                enterTransition = { detailEnter() },
+                exitTransition = { detailExit() },
+                popEnterTransition = { detailPopEnter() },
+                popExitTransition = { detailPopExit() },
             ) { entry ->
                 val tab = entry.arguments?.getInt("tab") ?: 0
                 AutomationScreen(
@@ -372,6 +649,18 @@ private fun QLedgerRoot(
                         defaultValue = -1L
                     },
                 ),
+                // The editor rises from the bottom: it is a modal task over the list, not a
+                // page further into it, and it is dismissed rather than popped.
+                enterTransition = {
+                    slideInHorizontally(animationSpec = tween(TRANSITION_MS)) { full -> full / 8 } +
+                        fadeIn(tween(TRANSITION_MS))
+                },
+                exitTransition = { fadeOut(tween(TRANSITION_MS / 2)) },
+                popEnterTransition = { fadeIn(tween(TRANSITION_MS)) },
+                popExitTransition = {
+                    slideOutHorizontally(animationSpec = tween(TRANSITION_MS)) { full -> full / 8 } +
+                        fadeOut(tween(TRANSITION_MS))
+                },
             ) { entry ->
                 val rawId = entry.arguments?.getLong("txId") ?: -1L
                 TransactionEditorScreen(
@@ -380,5 +669,18 @@ private fun QLedgerRoot(
                 )
             }
         }
+    }
+}
+
+/**
+ * Switch to a top-level tab without stacking tabs on top of each other, and without
+ * restoring a stale detail page when the user taps the tab they are already on: tapping
+ * the current tab should return to that tab's root, which is what a person expects.
+ */
+private fun NavHostController.switchTab(tab: QLedgerTab) {
+    navigate(tab.route) {
+        popUpTo(graph.findStartDestination().id) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
     }
 }

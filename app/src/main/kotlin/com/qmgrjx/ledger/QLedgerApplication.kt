@@ -1,6 +1,7 @@
 package com.qmgrjx.ledger
 
 import android.app.Application
+import androidx.compose.runtime.mutableStateOf
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import com.qmgrjx.ledger.core.datastore.UserPreferencesRepository
@@ -42,6 +43,14 @@ class QLedgerApplication : Application(), Configuration.Provider {
             .build()
 
     private var hasBackfilled = false
+
+    /**
+     * Whether the user has unlocked this process. Held on the application, in a snapshot
+     * state, for two reasons: rotating the device recreates the activity and must not drop
+     * the user back to the lock screen mid-read, and the composition needs to observe the
+     * change to swap the gate for the shell.
+     */
+    val isUnlocked = mutableStateOf(false)
 
     override fun onCreate() {
         super.onCreate()
