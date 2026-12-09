@@ -740,6 +740,87 @@ class AutomationViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Creates every named account still missing, then imports once.
+     *
+     * The single-name button is right for one gap and unusable for eighteen: each press re-runs
+     * the whole file, so a migration would replay 869 rows eighteen times before anything looked
+     * finished. This does the same work with one import at the end.
+     *
+     * Same rules as [createAccountForHint], applied to each name: verbatim name, zero balance,
+     * guessed type, skipped if the account already exists. A blank hint is left out — that is
+     * "no paying account", not an account name, and the stand-in payer covers it.
+     *
+     * Nothing is created that the user did not click for: they are looking at a list of the exact
+     * names and row counts when they press this.
+     */
+    fun createAccountsForEveryUnmatchedHint() {
+        if (importJob?.isActive == true) return
+        viewModelScope.launch {
+            val pending = importResult.value
+                ?.unmatchedAccounts
+                ?.filter { !it.isTargetSide && it.accountHint.isNotBlank() }
+                ?.filterNot { accountMapping.value.containsKey(it.accountHint) }
+                ?.distinctBy { it.accountHint }
+                ?: emptyList()
+
+            if (pending.isEmpty()) {
+                statusMessage.value = "上面没有还要新建的账户了"
+                return@launch
+            }
+
+            val known = uiState.value.accounts.toMutableList()
+            val added = mutableMapOf<String, Long>()
+            var reused = 0
+            var failed = 0
+
+            for (gap in pending) {
+                val name = gap.accountHint.trim()
+                val existing = known.firstOrNull { it.name == name }
+                if (existing != null) {
+                    added[name] = existing.id
+                    reused++
+                    continue
+                }
+                val newId = runCatching {
+                    ledgerEngine.saveAccount(
+                        Account(
+                            name = name,
+                            type = guessAccountTypeForImportedName(name),
+                            balance = Money.ZERO,
+                            creditLimit = Money.ZERO,
+                            includeInNetWorth = true,
+                        ),
+                    )
+                }.getOrNull()
+                if (newId != null && newId > 0L) {
+                    added[name] = newId
+                    // Kept in step so a name appearing twice in the list is not created twice.
+                    known += Account(id = newId, name = name, type = guessAccountTypeForImportedName(name))
+                } else {
+                    failed++
+                }
+            }
+
+            if (added.isEmpty()) {
+                statusMessage.value = "这些账户都没建成，稍后再试一次"
+                return@launch
+            }
+
+            val rows = pending
+                .filter { added.containsKey(it.accountHint.trim()) }
+                .sumOf { it.rowCount }
+            accountMapping.value = accountMapping.value + added
+            statusMessage.value = buildString {
+                append("建好了 ${added.size} 个账户")
+                if (reused > 0) append("（其中 $reused 个本来就有）")
+                if (failed > 0) append("，$failed 个没建成")
+                append("，正在把那 $rows 笔补进来")
+            }
+            commitBillPreview()
+        }
+    }
+
     /** Returns null when the export could not be produced, so the screen can explain it. */
     suspend fun exportCsvBytes(): ByteArray? =
         runCatching { billService.exportStandardCsv() }.getOrNull()
