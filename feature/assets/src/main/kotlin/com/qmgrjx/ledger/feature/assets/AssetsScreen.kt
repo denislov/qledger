@@ -549,10 +549,21 @@ fun AssetsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (bill != null) {
+                    // Same rule as the account row: a countdown only makes sense when there is
+                    // something to pay. With a zero bill "距还款日 10 天" reads like a debt.
+                    val dueDays = bill.daysUntilDue
                     Text(
                         text = "本期已出账单 ${bill.billedDueAmount.format(acc.currencyCode, hideAmount = state.hideAmounts)} · " +
-                            "未出 ${bill.unbilledAmount.format(acc.currencyCode, hideAmount = state.hideAmounts)} · " +
-                            "距还款日 ${bill.daysUntilDue} 天",
+                            "未出 ${bill.unbilledAmount.format(acc.currencyCode, hideAmount = state.hideAmounts)}" +
+                            if (bill.billedDueAmount.isPositive) {
+                                when {
+                                    dueDays < 0 -> " · 已逾期 ${-dueDays} 天"
+                                    dueDays == 0L -> " · 今天到期"
+                                    else -> " · $dueDays 天后还款"
+                                }
+                            } else {
+                                ""
+                            },
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
