@@ -18,6 +18,7 @@ import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.Transaction
 import com.qmgrjx.ledger.core.model.TransactionDetail
 import com.qmgrjx.ledger.core.model.TransactionType
+import com.qmgrjx.ledger.core.model.hasRevolvingLimit
 import com.qmgrjx.ledger.core.model.hasStatementCycle
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -131,6 +132,27 @@ data class AccountDetailUiState(
     /** For credit cards a negative balance means outstanding debt. */
     val outstandingDebt: Money
         get() = account?.balance?.takeIf { it.isNegative }?.abs() ?: Money.ZERO
+
+    /**
+     * Whether 可用额度 can be stated at all: a limit you spend down and top back up
+     * (信用卡 / 花呗 / 白条 / 分付), and one that was actually filled in.
+     *
+     * A 网贷 and a 房贷 store an amount in the same [Account.creditLimit] field, but it is the
+     * borrowed total, not a limit to spend against — saying "可用 ¥50,000" next to "欠款 ¥0.00"
+     * claims money the owner does not have. [hasRevolvingLimit] is the discriminator; the asset
+     * list already reads it, and this keeps both pages on the same answer.
+     */
+    val showsRevolvingLimit: Boolean
+        get() = account?.let { it.type.hasRevolvingLimit && it.creditLimit.isPositive } == true
+
+    /**
+     * 额度 is absent because it was never filled in — and only on a type that would have one.
+     *
+     * Without the type guard a 网贷 with a ¥50,000 borrowed total would be told it "hasn't
+     * filled in its limit yet" directly under the amount it did fill in.
+     */
+    val showsMissingLimitHint: Boolean
+        get() = account?.let { it.type.hasRevolvingLimit && !it.creditLimit.isPositive } == true
 }
 
 @HiltViewModel

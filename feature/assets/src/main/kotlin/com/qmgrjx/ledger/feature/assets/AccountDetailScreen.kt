@@ -237,7 +237,7 @@ fun AccountDetailScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            if (state.isCreditCard && account?.creditLimit?.isPositive == true) {
+                            if (state.showsRevolvingLimit && account != null) {
                                 Spacer(Modifier.width(8.dp))
                                 Text(
                                     text = "额度 ${account.creditLimit.format(account.currencyCode, hideAmount = state.hideAmounts)}",
@@ -264,7 +264,7 @@ fun AccountDetailScreen(
                             },
                         )
 
-                        if (state.isCreditCard && account?.creditLimit?.isPositive == true) {
+                        if (state.showsRevolvingLimit && account != null) {
                             // The bar reads 可用额度, not 已用额度: with nothing owed it is full,
                             // which is the state a user wants confirmed at a glance. The used
                             // ratio still drives the colour, so >80% used turns it red.
@@ -413,14 +413,14 @@ fun AccountDetailScreen(
                                 "未出账消费",
                                 bill.unbilledAmount.format(state.currencyCode, hideAmount = state.hideAmounts),
                             )
-                            if (account?.creditLimit?.isPositive == true) {
+                            if (state.showsRevolvingLimit) {
                                 BillRow(
                                     "可用额度",
                                     bill.availableCredit.format(state.currencyCode, hideAmount = state.hideAmounts),
                                 )
                             }
                             BillRow("最后还款日", bill.nextRepaymentDate.toString())
-                            if (account?.creditLimit?.isPositive != true) {
+                            if (state.showsMissingLimitHint) {
                                 Text(
                                     text = "还没填这张卡的额度，填上就能看到可用额度还剩多少。",
                                     style = MaterialTheme.typography.labelSmall,
@@ -1002,7 +1002,7 @@ private fun RepayDialog(
                         state.outstandingDebt.format(account.currencyCode, hideAmount = state.hideAmounts),
                     )
                 }
-                if (account.creditLimit.isPositive) {
+                if (state.showsRevolvingLimit) {
                     BillRow(
                         "可用额度",
                         (bill?.availableCredit ?: Money.ZERO).format(account.currencyCode, hideAmount = state.hideAmounts),
