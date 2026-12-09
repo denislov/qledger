@@ -626,6 +626,7 @@ fun AutomationScreen(
                                     summary = state.importResult,
                                     accounts = state.accounts,
                                     onMapAccount = viewModel::mapAccountAndRetry,
+                                    onCreateAccountForHint = viewModel::createAccountForHint,
                                     onCreatePayerAccount = viewModel::createUnspecifiedPayerAccount,
                                     onDismiss = viewModel::clearImportResult,
                                 )
@@ -1471,6 +1472,7 @@ private fun ImportResultBlock(
     summary: BillImportCommitSummary?,
     accounts: List<Account>,
     onMapAccount: (hint: String, accountId: Long) -> Unit,
+    onCreateAccountForHint: (hint: String) -> Unit,
     onCreatePayerAccount: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1525,6 +1527,7 @@ private fun ImportResultBlock(
                         account = acc,
                         candidates = accounts,
                         onMap = { accountId -> onMapAccount(acc.accountHint, accountId) },
+                        onCreate = { onCreateAccountForHint(acc.accountHint) },
                     )
                 }
                 if (summary.unmatchedAccounts.size > 5) {
@@ -1808,6 +1811,7 @@ private fun UnmatchedAccountRow(
     account: BillImportUnmatchedAccount,
     candidates: List<Account>,
     onMap: (Long) -> Unit,
+    onCreate: () -> Unit,
 ) {
     var expanded by remember(account.accountHint) { mutableStateOf(false) }
     val sideLabel = if (account.isTargetSide) "（转入方）" else "（转出方）"
@@ -1830,6 +1834,14 @@ private fun UnmatchedAccountRow(
             )
             if (candidates.isNotEmpty()) {
                 TextButton(onClick = { expanded = true }) { Text("对应到已有账户") }
+            }
+            // Only for a name that actually exists in the file. A blank cell is not an account
+            // name, and creating one called nothing would be a bug wearing a label; that case has
+            // the stand-in payer below instead.
+            if (account.accountHint.isNotBlank()) {
+                TextButton(onClick = onCreate) {
+                    Text("新建「${account.accountHint.trim()}」")
+                }
             }
         }
 

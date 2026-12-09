@@ -9,6 +9,7 @@ import com.qmgrjx.ledger.core.capture.ai.AiBookkeepingClient
 import com.qmgrjx.ledger.core.capture.bill.BillImportExportService
 import com.qmgrjx.ledger.core.capture.bill.BillImportCommitSummary
 import com.qmgrjx.ledger.core.capture.bill.BillImportPreview
+import com.qmgrjx.ledger.core.capture.guessAccountTypeForImportedName
 import com.qmgrjx.ledger.core.capture.privileged.PrivilegedEnvironmentStatus
 import com.qmgrjx.ledger.core.capture.privileged.PrivilegedMode
 import com.qmgrjx.ledger.core.capture.privileged.ShizukuRootCaptureSource
@@ -683,6 +684,58 @@ class AutomationViewModel @Inject constructor(
 
             accountMapping.value = accountMapping.value + hints.associateWith { payerId }
             statusMessage.value = "建好了，正在把那 $gapRows 笔没写付款账户的记录补进来"
+            commitBillPreview()
+        }
+    }
+
+    /**
+     * Creates one account under the exact name a bill file used, then re-runs the import.
+     *
+     * Only from a click, one name at a time: the user is looking at a row that says
+     * 「花呗」 209 笔 when they press it, so the account they get is the one they asked for. This is
+     * the difference between this and guessing — a guess happens without them and cannot be
+     * undone, this happens because they said so and can be renamed or archived afterwards.
+     *
+     * The name is copied verbatim, never trimmed into something prettier: the next import matches
+     * by name, so 「花呗」 must stay 「花呗」 or the rows it was created for still will not land.
+     *
+     * Balance is zero. A migrated account's balance is whatever its rows add up to; seeding it with
+     * a guessed number would double every row that lands.
+     *
+     * The type is a guess and is allowed to be one — nothing in the balance arithmetic reads it,
+     * only the grouping on the assets screen. See [guessAccountTypeForImportedName].
+     */
+    fun createAccountForHint(hint: String) {
+        val name = hint.trim()
+        if (name.isEmpty()) {
+            // A blank hint is 「一木没写付款账户」, not an account name. The stand-in payer exists for
+            // exactly that case; making an account called "" would be a bug with a nice label.
+            statusMessage.value = "这几行一木没写账户名，用上面那个「$UNSPECIFIED_PAYER_NAME」"
+            return
+        }
+        if (importJob?.isActive == true) return
+
+        viewModelScope.launch {
+            val existing = uiState.value.accounts.firstOrNull { it.name == name }
+            val accountId = existing?.id ?: runCatching {
+                ledgerEngine.saveAccount(
+                    Account(
+                        name = name,
+                        type = guessAccountTypeForImportedName(name),
+                        balance = Money.ZERO,
+                        creditLimit = Money.ZERO,
+                        includeInNetWorth = true,
+                    ),
+                )
+            }.getOrNull()
+
+            if (accountId == null || accountId <= 0L) {
+                statusMessage.value = "「$name」没建成，稍后再试一次"
+                return@launch
+            }
+
+            accountMapping.value = accountMapping.value + (name to accountId)
+            statusMessage.value = "建好了，正在把「$name」的那些记录补进来"
             commitBillPreview()
         }
     }

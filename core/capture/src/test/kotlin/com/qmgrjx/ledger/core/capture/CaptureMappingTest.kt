@@ -397,6 +397,35 @@ class CaptureMappingTest {
         assertEquals(3L, mapping.accountId)
     }
 
+    /**
+     * The type an account gets when it is created from a file's account name.
+     *
+     * It is a guess and it is allowed to be one: nothing in the balance arithmetic reads the type,
+     * only the grouping and the icon on the assets screen. What it must not do is throw a wallet
+     * into 负债 or a lender into 流动资金 — the first makes net worth wrong-looking, the second
+     * hides a debt.
+     *
+     * Names taken from the reference export; the expectation is what a person would pick.
+     */
+    @Test
+    fun aNameFromTheFileIsGuessedIntoAReasonableAccountType() {
+        val expected = mapOf(
+            "花呗" to AccountType.CREDIT_CARD,
+            "白条" to AccountType.CREDIT_CARD,
+            "微信钱包-分付" to AccountType.CREDIT_CARD,
+            "抖音放心借" to AccountType.CREDIT_CARD,
+            "分期乐" to AccountType.PAYABLE,
+            "余额宝" to AccountType.INVESTMENT,
+            "工商银行7232" to AccountType.BANK,
+            "农业银行5777" to AccountType.BANK,
+            "微信钱包-零钱" to AccountType.E_WALLET,
+        )
+
+        expected.forEach { (name, type) ->
+            assertEquals("「$name」该建成 $type", type, guessAccountTypeForImportedName(name))
+        }
+    }
+
     @Test
     fun newDraftFieldsDefaultSoExistingConstructorsKeepCompiling() {
         val draft = TransactionDraft(
