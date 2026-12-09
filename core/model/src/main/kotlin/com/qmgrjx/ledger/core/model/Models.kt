@@ -145,4 +145,15 @@ data class TransactionDraft(
     val sourceName: String = TransactionSource.MANUAL.name,
     val dedupHash: String? = null,
     val confidence: Float = 1.0f,
+    /**
+     * The *other* account of a two-sided movement (transfer / repayment / installment payment).
+     *
+     * Without this a 转账 or 还款 row can only ever be stored as a one-sided flow: the source
+     * account loses the money and the destination account never receives it. Migrating a real
+     * ledger from another app is exactly where that silently destroys the balances, so the hint
+     * travels with the draft and is resolved next to [suggestedAccountHint].
+     */
+    val targetAccountHint: String = "",
+    /** Fee charged on top of a transfer/repayment, in the same fixed-point scale as [amountScaled]. */
+    val feeScaled: Long = 0L,
 )

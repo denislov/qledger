@@ -89,6 +89,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.qmgrjx.ledger.core.capture.accessibility.PaymentAccessibilityService
+import com.qmgrjx.ledger.core.capture.CaptureFailureReason
+import com.qmgrjx.ledger.core.capture.bill.BillImportCommitSummary
 import com.qmgrjx.ledger.core.capture.privileged.PrivilegedMode
 import com.qmgrjx.ledger.core.model.FlowType
 import com.qmgrjx.ledger.core.model.Money
@@ -294,7 +296,14 @@ fun AutomationScreen(
                 .padding(innerPadding),
         ) {
             if (state.isBusy) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                if (state.importProgress != null) {
+                    LinearProgressIndicator(
+                        progress = { state.importProgressFraction ?: 0f },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
             }
 
             // Wrap instead of scrolling sideways: at a large font size the row simply gets taller.
@@ -592,6 +601,16 @@ fun AutomationScreen(
                                         }
                                     }
                                 }
+
+                                ImportProgressBlock(
+                                    state = state,
+                                    onCancel = viewModel::cancelBillImport,
+                                )
+
+                                ImportResultBlock(
+                                    summary = state.importResult,
+                                    onDismiss = viewModel::clearImportResult,
+                                )
                             }
                         }
 
@@ -1369,6 +1388,166 @@ private fun StatusLine(
         )
         FilledTonalButton(onClick = onAction) { Text(actionLabel) }
     }
+}
+
+/**
+ * Live import progress: "正在导入 1200 / 3000" plus a bar and a way out.
+ *
+ * A few thousand rows previously showed only an indeterminate spinner, which is exactly what
+ * a frozen app looks like. Showing the count makes it obvious that something is happening.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ImportProgressBlock(
+    state: AutomationUiState,
+    onCancel: () -> Unit,
+) {
+    val progress = state.importProgress ?: return
+    val (done, total) = progress
+    val fraction = state.importProgressFraction
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "正在导入 $done / $total",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            if (fraction != null) {
+                LinearProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            Text(
+                text = "可以随时停。停下的话这一批都不会进账本，账单还在上面。",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedButton(onClick = onCancel) { Text("停止导入") }
+        }
+    }
+}
+
+/**
+ * What came out of the import: how many landed, how many were already there, how many did not,
+ * and — the part that matters for a migration — which account names this ledger is missing.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ImportResultBlock(
+    summary: BillImportCommitSummary?,
+    onDismiss: () -> Unit,
+) {
+    if (summary == null) return
+    val hasProblems = summary.failedCount > 0 || summary.unmatchedAccounts.isNotEmpty() || summary.rolledBack
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (hasProblems) {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            },
+        ),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "这次导入的结果",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = "进账本 ${summary.importedCount} 笔" +
+                    "，之前就有、跳过 ${summary.duplicateCount} 笔" +
+                    "，没能导入 ${summary.failedCount} 笔",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            if (summary.rolledBack) {
+                Text(
+                    text = "这次整体没有写入，账本是原来的样子，可以直接重试。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+
+            if (summary.unmatchedAccounts.isNotEmpty()) {
+                HorizontalDivider()
+                Text(
+                    text = "这些账户在一木里有，清账里没有：",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                )
+                summary.unmatchedAccounts.take(5).forEach { acc ->
+                    val sideLabel = if (acc.isTargetSide) "（转入方）" else "（转出方）"
+                    Text(
+                        text = "· ${acc.accountHint}$sideLabel — ${acc.rowCount} 笔",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (summary.unmatchedAccounts.size > 5) {
+                    Text(
+                        text = "还有 ${summary.unmatchedAccounts.size - 5} 个账户没列出来",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    text = "先在「资产」里建好这些账户，或者把它们对应到已有的账户，再导入一次。已经导进来的不会重复。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            if (summary.failures.isNotEmpty()) {
+                HorizontalDivider()
+                Text(
+                    text = "没导进来的前 ${summary.failures.size} 笔：",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                )
+                summary.failures.forEach { failure ->
+                    Text(
+                        text = "· 第 ${failure.rowNumber} 行：${failure.reason.explainZh()}" +
+                            if (failure.detail.isNotBlank() && failure.detail != failure.reason.explainZh()) {
+                                "（${failure.detail}）"
+                            } else {
+                                ""
+                            },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            OutlinedButton(onClick = onDismiss) { Text("知道了") }
+        }
+    }
+}
+
+/** Plain words for why a row was left out; never the enum name. */
+private fun CaptureFailureReason.explainZh(): String = when (this) {
+    CaptureFailureReason.INVALID_AMOUNT -> "金额读不出来"
+    CaptureFailureReason.UNKNOWN_SOURCE_ACCOUNT -> "账户在清账里不存在"
+    CaptureFailureReason.UNKNOWN_TARGET_ACCOUNT -> "转入账户在清账里不存在"
+    CaptureFailureReason.STORAGE_ERROR -> "写入时出错"
 }
 
 /** Quiet helper text with an optional inline action. */

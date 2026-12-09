@@ -7,6 +7,7 @@ import com.qmgrjx.ledger.core.capture.CaptureResult
 import com.qmgrjx.ledger.core.capture.accessibility.PaymentNodeTextParser
 import com.qmgrjx.ledger.core.capture.ai.AiBookkeepingClient
 import com.qmgrjx.ledger.core.capture.bill.BillImportExportService
+import com.qmgrjx.ledger.core.capture.bill.BillImportCommitSummary
 import com.qmgrjx.ledger.core.capture.bill.BillImportPreview
 import com.qmgrjx.ledger.core.capture.privileged.PrivilegedEnvironmentStatus
 import com.qmgrjx.ledger.core.capture.privileged.PrivilegedMode
@@ -24,6 +25,7 @@ import com.qmgrjx.ledger.core.model.PendingDraft
 import com.qmgrjx.ledger.core.model.TransactionSource
 import com.qmgrjx.ledger.core.model.WebDavConfig
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -36,6 +38,7 @@ import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.inject.Inject
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Everything the screen draws. Every string here is written for the person using the app:
@@ -58,12 +61,22 @@ data class AutomationUiState(
     /** Plain sentence shown when the cloud backup list could not be read. */
     val remoteManifestError: String? = null,
     val isBusy: Boolean = false,
+    /** "正在导入 1200 / 3000", null when no import is running. */
+    val importProgress: Pair<Int, Int>? = null,
+    /** Kept after a finished import so the user can still read it while fixing an account. */
+    val importResult: BillImportCommitSummary? = null,
     val statusMessage: String? = null,
     /** Raw technical detail, for the collapsed 详情 block only. */
     val diagnostic: String? = null,
 ) {
     val isAiReady: Boolean get() = aiConfig.isConfigured
     val isCloudReady: Boolean get() = webDavConfig.isConfigured
+
+    /** 0f..1f for the import bar, or null when nothing is being imported. */
+    val importProgressFraction: Float?
+        get() = importProgress?.let { (done, total) ->
+            if (total <= 0) null else (done.toFloat() / total).coerceIn(0f, 1f)
+        }
 }
 
 @HiltViewModel
@@ -82,8 +95,13 @@ class AutomationViewModel @Inject constructor(
     private val remoteManifestError = MutableStateFlow<String?>(null)
     private val privilegedEnv = MutableStateFlow(PrivilegedEnvironmentStatus())
     private val isBusy = MutableStateFlow(false)
+    private val importProgress = MutableStateFlow<Pair<Int, Int>?>(null)
+    private val importResult = MutableStateFlow<BillImportCommitSummary?>(null)
     private val statusMessage = MutableStateFlow<String?>(null)
     private val diagnostic = MutableStateFlow<String?>(null)
+
+    /** Non-null while an import is running, so the user can stop it. */
+    private var importJob: Job? = null
 
     private val coreDataFlow = combine(
         capturePipeline.observePendingDrafts(),
@@ -111,6 +129,11 @@ class AutomationViewModel @Inject constructor(
         statusMessage,
     ) { preview, manifest, env, busy, msg -> TransientState(preview, manifest, env, busy, msg) }
 
+    private val importStateFlow = combine(
+        importProgress,
+        importResult,
+    ) { progress, result -> progress to result }
+
     private val transientExtFlow = combine(
         transientFlow,
         remoteManifestError,
@@ -121,7 +144,8 @@ class AutomationViewModel @Inject constructor(
         coreDataFlow,
         configFlow,
         transientExtFlow,
-    ) { core, cfg, tr ->
+        importStateFlow,
+    ) { core, cfg, tr, importState ->
         AutomationUiState(
             pendingDrafts = core.drafts,
             rules = core.rules,
@@ -137,6 +161,8 @@ class AutomationViewModel @Inject constructor(
             remoteManifest = tr.state.manifest,
             remoteManifestError = tr.manifestError,
             isBusy = tr.state.busy,
+            importProgress = importState.first,
+            importResult = importState.second,
             statusMessage = tr.state.msg,
             diagnostic = tr.diag,
         )
@@ -435,22 +461,58 @@ class AutomationViewModel @Inject constructor(
 
     fun commitBillPreview() {
         val preview = importPreview.value ?: return
-        viewModelScope.launch {
+        if (importJob?.isActive == true) return
+        importJob = viewModelScope.launch {
             isBusy.value = true
-            runCatching { billService.commitDrafts(preview.drafts) }.fold(
-                onSuccess = { summary ->
-                    importPreview.value = null
-                    statusMessage.value = "导入完成：新增 ${summary.importedCount} 条" +
-                        if (summary.duplicateCount > 0) "，${summary.duplicateCount} 条之前就有、已跳过" else ""
-                },
-                onFailure = { err ->
-                    diagnostic.value = describeErrorForSupport("导入账单", err)
-                    statusMessage.value = "导入没有完成，账单还在上面，可以再点一次"
-                },
-            )
-            isBusy.value = false
+            importResult.value = null
+            importProgress.value = 0 to preview.drafts.size
+            try {
+                val summary = billService.commitDrafts(
+                    drafts = preview.drafts,
+                    onProgress = { done, total -> importProgress.value = done to total },
+                )
+                importResult.value = summary
+                // Keep the preview when nothing landed: it is the retry button.
+                if (!summary.rolledBack) importPreview.value = null
+                statusMessage.value = describeImportResult(summary)
+            } catch (cancel: CancellationException) {
+                // The rows are committed in one transaction, so a cancelled import left the
+                // ledger untouched. Saying "nothing was changed" is true here, not a comfort.
+                statusMessage.value = "已取消导入，账本没有变动，账单还在上面，可以重新导入"
+                importResult.value = null
+                throw cancel
+            } catch (err: Throwable) {
+                diagnostic.value = describeErrorForSupport("导入账单", err)
+                statusMessage.value = "导入没有完成，账本没有变动，账单还在上面，可以再点一次"
+            } finally {
+                importProgress.value = null
+                isBusy.value = false
+            }
         }
     }
+
+    /** Stops a running import. The batch runs in one transaction, so this rolls back cleanly. */
+    fun cancelBillImport() {
+        importJob?.cancel()
+    }
+
+    private fun describeImportResult(summary: BillImportCommitSummary): String {
+        if (summary.rolledBack) {
+            return "导入没有完成，账本没有变动，账单还在上面，可以再点一次"
+        }
+        val parts = mutableListOf("导入完成：新增 ${summary.importedCount} 笔")
+        if (summary.duplicateCount > 0) parts += "${summary.duplicateCount} 笔之前就有、已跳过"
+        if (summary.failedCount > 0) parts += "${summary.failedCount} 笔没能导入"
+        val unmatched = summary.unmatchedAccounts
+        if (unmatched.isNotEmpty()) {
+            val names = unmatched.take(3).joinToString("、") { "「${it.accountHint}」" }
+            val more = if (unmatched.size > 3) " 等 ${unmatched.size} 个账户" else ""
+            parts += "$names$more 清账里没有，先建好账户或映射一下再导一次"
+        }
+        return parts.joinToString("，")
+    }
+
+    fun clearImportResult() { importResult.value = null }
 
     fun clearImportPreview() { importPreview.value = null }
 

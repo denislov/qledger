@@ -1,8 +1,12 @@
 package com.qmgrjx.ledger.core.capture.bill
 
 import android.util.Xml
+import com.qmgrjx.ledger.core.capture.CaptureAttempt
+import com.qmgrjx.ledger.core.capture.CaptureFailure
+import com.qmgrjx.ledger.core.capture.CaptureFailureReason
 import com.qmgrjx.ledger.core.capture.CapturePipeline
 import com.qmgrjx.ledger.core.capture.CaptureResult
+import androidx.room.withTransaction
 import com.qmgrjx.ledger.core.database.QLedgerDatabase
 import com.qmgrjx.ledger.core.database.mapper.toDomain
 import com.qmgrjx.ledger.core.domain.Phase2FinanceEngine
@@ -12,7 +16,10 @@ import com.qmgrjx.ledger.core.model.TransactionSource
 import com.qmgrjx.ledger.core.model.TransactionType
 import com.qmgrjx.ledger.core.security.CryptoBox
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.coroutines.coroutineContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -33,11 +40,48 @@ data class BillImportPreview(
     val skippedRows: Int,
 )
 
+/**
+ * One row that did not make it into the ledger, and why.
+ *
+ * [rowNumber] is 1-based within the file that was imported, so it matches what the user counts
+ * when they scroll the spreadsheet.
+ */
+data class BillImportFailure(
+    val rowNumber: Int,
+    val reason: CaptureFailureReason,
+    val detail: String,
+)
+
+/**
+ * An account name that appears in the file but not in this ledger.
+ *
+ * Grouped by name because "3 rows failed" is useless next to "你的 3000 笔里，有 214 笔写着
+ * 『招行信用卡』，但清账里没有这个账户".
+ */
+data class BillImportUnmatchedAccount(
+    val accountHint: String,
+    val rowCount: Int,
+    val isTargetSide: Boolean,
+)
+
 data class BillImportCommitSummary(
     val importedCount: Int,
     val duplicateCount: Int,
     val failedCount: Int,
-)
+    /**
+     * True when the whole batch was rolled back, e.g. because the import was cancelled or the
+     * storage layer failed. When false, everything counted in [importedCount] is on disk.
+     */
+    val rolledBack: Boolean = false,
+    /** First [FAILURE_SAMPLE_LIMIT] failures; enough for the UI to show, not enough to hurt. */
+    val failures: List<BillImportFailure> = emptyList(),
+    /** Account names from the file that this ledger does not have, most rows first. */
+    val unmatchedAccounts: List<BillImportUnmatchedAccount> = emptyList(),
+) {
+    companion object {
+        const val FAILURE_SAMPLE_LIMIT = 20
+    }
+}
 
 /**
  * Pure parser for WeChat Pay CSV/XLSX, Alipay CSV/XLSX, and generic bank statements.
@@ -348,23 +392,140 @@ class BillImportExportService @Inject constructor(
     /**
      * Commits parsed bill rows.
      *
-     * Net worth is recomputed once at the end rather than per row: importing ~800 statements
-     * previously triggered ~800 full account + holding + FX recomputes and ~800 writes to the
-     * same snapshot row.
+     * The whole batch runs inside a single transaction, with the account/category/rule/FX
+     * metadata read once up front instead of once per row. A few thousand rows used to mean a
+     * few thousand independent write transactions, each one an fsync, plus tens of thousands of
+     * redundant queries that could never return anything new.
+     *
+     * Cancellation is all-or-nothing: the transaction is rolled back and [BillImportCommitSummary.rolledBack]
+     * is true, so a cancelled import leaves the ledger exactly as it was. Individual bad rows are
+     * a different matter — they are caught per row, counted in [BillImportCommitSummary.failedCount]
+     * and reported in [BillImportCommitSummary.failures] without sinking the other rows.
+     *
+     * @param onProgress called every [PROGRESS_INTERVAL] rows and once at the end.
      */
-    suspend fun commitDrafts(drafts: List<TransactionDraft>): BillImportCommitSummary {
+    suspend fun commitDrafts(
+        drafts: List<TransactionDraft>,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+        accountMapping: Map<String, Long> = emptyMap(),
+    ): BillImportCommitSummary {
+        if (drafts.isEmpty()) return BillImportCommitSummary(0, 0, 0)
+
+        val ctx = capturePipeline.buildContext(accountMapping)
         var imported = 0
         var duplicates = 0
         var failed = 0
-        for (draft in drafts) {
-            when (capturePipeline.submitDraft(draft, forceAutoCommit = true, skipSnapshot = true)) {
-                CaptureResult.COMMITTED_AUTO, CaptureResult.SAVED_AS_DRAFT -> imported++
-                CaptureResult.SKIPPED_DUPLICATE -> duplicates++
-                CaptureResult.INVALID -> failed++
-            }
+        /** Row (1-based) whose storage write threw, when the batch had to be abandoned. */
+        var failedRow: Int? = null
+        val failures = mutableListOf<BillImportFailure>()
+        val unmatched = linkedMapOf<Pair<String, Boolean>, Int>()
+
+        fun noteUnmatched(hint: String, isTarget: Boolean) {
+            if (hint.isBlank()) return
+            unmatched[hint to isTarget] = (unmatched[hint to isTarget] ?: 0) + 1
         }
+
+        try {
+            db.withTransaction {
+                drafts.forEachIndexed { index, draft ->
+                    // Cancelling mid-file must stop promptly, and must not leave half a ledger
+                    // behind: leaving the block with an exception rolls the transaction back.
+                    coroutineContext.ensureActive()
+
+                    /*
+                     * Two kinds of "bad row", handled differently and on purpose:
+                     *
+                     * - Bad *data* (zero amount, unknown account) is a CaptureResult, not an
+                     *   exception. It is counted and skipped while the transaction stays healthy.
+                     *   This is the case that matters for a migration: 3000 rows including 200
+                     *   whose account does not exist here still land the other 2800.
+                     *
+                     * - A *storage* failure is an exception raised inside a nested transaction
+                     *   (LedgerEngine.saveTransaction opens its own). Whether swallowing it and
+                     *   committing the rest is safe depends on the nesting implementation: the
+                     *   driver path uses SAVEPOINT/ROLLBACK TO SAVEPOINT, while the legacy
+                     *   SupportSQLite path delegates to android's SQLiteSession. Room documents
+                     *   neither. Rather than gamble 3000 rows on it, the batch stops, the
+                     *   transaction rolls back and `rolledBack = true` says so. Data errors stay
+                     *   skippable; a broken write path does not.
+                     */
+                    val attempt = try {
+                        capturePipeline.submitDraftDetailed(
+                            raw = draft,
+                            ctx = ctx,
+                            forceAutoCommit = true,
+                            skipSnapshot = true,
+                        )
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (err: Throwable) {
+                        failedRow = index + 1
+                        throw err
+                    }
+
+                    when (attempt.result) {
+                        CaptureResult.COMMITTED_AUTO, CaptureResult.SAVED_AS_DRAFT -> imported++
+                        CaptureResult.SKIPPED_DUPLICATE -> duplicates++
+                        CaptureResult.INVALID -> {
+                            failed++
+                            val failure = attempt.failure
+                                ?: CaptureFailure(CaptureFailureReason.INVALID_AMOUNT)
+                            if (failure.reason == CaptureFailureReason.UNKNOWN_SOURCE_ACCOUNT) {
+                                noteUnmatched(failure.accountHint, isTarget = false)
+                            }
+                            if (failure.reason == CaptureFailureReason.UNKNOWN_TARGET_ACCOUNT) {
+                                noteUnmatched(failure.accountHint, isTarget = true)
+                            }
+                            if (failures.size < BillImportCommitSummary.FAILURE_SAMPLE_LIMIT) {
+                                failures += BillImportFailure(
+                                    rowNumber = index + 1,
+                                    reason = failure.reason,
+                                    detail = failure.detail.ifBlank { failure.accountHint },
+                                )
+                            }
+                        }
+                    }
+
+                    val done = index + 1
+                    if (done % PROGRESS_INTERVAL == 0 || done == drafts.size) {
+                        onProgress(done, drafts.size)
+                    }
+                }
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (err: Throwable) {
+            // The transaction is gone, so nothing from this run is on disk. Say so plainly
+            // rather than let the caller claim a partial import.
+            return BillImportCommitSummary(
+                importedCount = 0,
+                duplicateCount = 0,
+                failedCount = 1,
+                rolledBack = true,
+                failures = listOf(
+                    BillImportFailure(
+                        rowNumber = failedRow ?: 0,
+                        reason = CaptureFailureReason.STORAGE_ERROR,
+                        detail = err::class.java.simpleName +
+                            (err.message?.let { ": " + it } ?: ""),
+                    ),
+                ),
+            )
+        }
+
+        onProgress(drafts.size, drafts.size)
+        // One net worth snapshot for the whole batch, computed after the rows are committed.
         if (imported > 0) phase2Engine.captureTodayNetWorthSnapshot()
-        return BillImportCommitSummary(imported, duplicates, failed)
+
+        return BillImportCommitSummary(
+            importedCount = imported,
+            duplicateCount = duplicates,
+            failedCount = failed,
+            failures = failures,
+            unmatchedAccounts = unmatched.entries
+                .map { (key, count) -> BillImportUnmatchedAccount(key.first, count, key.second) }
+                .sortedByDescending { it.rowCount },
+        )
     }
 
     suspend fun exportStandardCsv(): ByteArray = withContext(Dispatchers.IO) {
@@ -422,5 +583,13 @@ class BillImportExportService @Inject constructor(
     private fun escapeCsv(value: String): String {
         val needsQuote = value.contains(',') || value.contains('"') || value.contains('\n')
         return if (needsQuote) "\"${value.replace("\"", "\"\"")}\"" else value
+    }
+
+    companion object {
+        /**
+         * How often progress is reported while committing. Small enough that the bar moves on a
+         * normal phone, large enough that the callback itself is not the bottleneck.
+         */
+        const val PROGRESS_INTERVAL: Int = 50
     }
 }

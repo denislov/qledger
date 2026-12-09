@@ -5,7 +5,7 @@ import com.qmgrjx.ledger.core.database.entity.PendingDraftEntity
 import com.qmgrjx.ledger.core.database.mapper.toDomain
 import com.qmgrjx.ledger.core.database.mapper.toEntity
 import com.qmgrjx.ledger.core.datastore.UserPreferencesRepository
-import com.qmgrjx.ledger.core.domain.FxConverter
+import com.qmgrjx.ledger.core.domain.FxRateTable
 import com.qmgrjx.ledger.core.domain.LedgerEngine
 import com.qmgrjx.ledger.core.domain.Phase2FinanceEngine
 import com.qmgrjx.ledger.core.model.Account
@@ -18,6 +18,7 @@ import com.qmgrjx.ledger.core.model.Transaction
 import com.qmgrjx.ledger.core.model.TransactionDraft
 import com.qmgrjx.ledger.core.model.TransactionSource
 import com.qmgrjx.ledger.core.model.TransactionType
+import com.qmgrjx.ledger.core.model.UserPreferences
 import com.qmgrjx.ledger.core.security.CryptoBox
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -30,6 +31,71 @@ enum class CaptureResult {
     SAVED_AS_DRAFT,
     SKIPPED_DUPLICATE,
     INVALID,
+}
+
+/**
+ * Why a row could not be captured. Kept separate from [CaptureResult] so existing call sites
+ * that `when` over the four results keep compiling, while batch import can tell the user
+ * exactly which rows were left out and why.
+ */
+enum class CaptureFailureReason {
+    /** Amount was zero, negative or unparseable. */
+    INVALID_AMOUNT,
+
+    /** The draft names an account that does not exist in this ledger, and no mapping was given. */
+    UNKNOWN_SOURCE_ACCOUNT,
+
+    /** A transfer/repayment whose destination account could not be resolved. */
+    UNKNOWN_TARGET_ACCOUNT,
+
+    /** Anything thrown by the storage layer for this row. */
+    STORAGE_ERROR,
+}
+
+data class CaptureFailure(
+    val reason: CaptureFailureReason,
+    /** The account name as it appeared in the source file, so the UI can say which one is missing. */
+    val accountHint: String = "",
+    /** Technical detail for the collapsed 详情 block, never shown as the main message. */
+    val detail: String = "",
+)
+
+/** The outcome of one draft, with the reason attached when it did not make it in. */
+data class CaptureAttempt(
+    val result: CaptureResult,
+    val failure: CaptureFailure? = null,
+)
+
+/**
+ * Immutable snapshot of everything a single capture needs from storage.
+ *
+ * Every field used to be re-read inside [CapturePipeline.submitDraft], which made one imported
+ * row cost six queries plus two full-table scans. None of it changes while a batch is running,
+ * so callers that process many rows build this once and reuse it.
+ */
+data class CaptureContext(
+    val prefs: UserPreferences,
+    val accounts: List<Account>,
+    val categories: List<Category>,
+    val rules: List<AutoCaptureRule>,
+    val fxRates: FxRateTable,
+    /** `UserPreferencesRepository.autoCaptureSilent`, read once together with the rest. */
+    val autoCaptureSilent: Boolean = false,
+    /**
+     * Explicit "name in the source file -> account id here" overrides, keyed case-insensitively.
+     * Import uses this to point an account it could not match at a real one instead of letting
+     * the user create a duplicate.
+     */
+    val accountMapping: Map<String, Long> = emptyMap(),
+) {
+    private val accountsById: Map<Long, Account> = accounts.associateBy { it.id }
+    private val mappingByNormalizedHint: Map<String, Long> =
+        accountMapping.entries.associate { (key, value) -> key.trim().lowercase() to value }
+
+    fun account(id: Long?): Account? = id?.let { accountsById[it] }
+
+    fun mappedAccountId(hint: String): Long? =
+        hint.trim().takeIf { it.isNotEmpty() }?.let { mappingByNormalizedHint[it.lowercase()] }
 }
 
 @Singleton
@@ -63,16 +129,74 @@ class CapturePipeline @Inject constructor(
     }
 
     /**
+     * Reads every piece of metadata a capture needs, once.
+     *
+     * Single-row callers use this implicitly through [submitDraft]; batch callers (bill import)
+     * call it once and pass the result to [submitDraft] for every row.
+     */
+    suspend fun buildContext(accountMapping: Map<String, Long> = emptyMap()): CaptureContext =
+        CaptureContext(
+            prefs = prefsRepo.preferences.first(),
+            accounts = db.accountDao().observeActive().first().map { it.toDomain() },
+            categories = db.categoryDao().observeActive().first().map { it.toDomain() },
+            rules = db.autoCaptureRuleDao().getEnabledOnce().map { it.toDomain() },
+            fxRates = FxRateTable.of(db.fxRateDao().getAllOnce().map { it.toDomain() }),
+            autoCaptureSilent = prefsRepo.autoCaptureSilent.first(),
+            accountMapping = accountMapping,
+        )
+
+    /**
      * Unified entry point for AccessibilityService, Bill Import, AI BYOK, and future Shizuku/Root.
+     *
+     * Reads the metadata itself; when processing many rows call [buildContext] once and use the
+     * [CaptureContext] overload instead.
      */
     suspend fun submitDraft(
         raw: TransactionDraft,
         packageName: String = "",
         forceAutoCommit: Boolean = false,
         skipSnapshot: Boolean = false,
-    ): CaptureResult {
+    ): CaptureResult = submitDraft(
+        raw = raw,
+        ctx = buildContext(),
+        packageName = packageName,
+        forceAutoCommit = forceAutoCommit,
+        skipSnapshot = skipSnapshot,
+    )
+
+    /**
+     * Same pipeline as the single-row entry point, with the metadata supplied by the caller.
+     *
+     * Both paths run through [submitDraftDetailed], so the mapping, the dedup rules and the
+     * stored shape can never drift apart between "imported from a bill" and "pushed by the
+     * accessibility service".
+     */
+    suspend fun submitDraft(
+        raw: TransactionDraft,
+        ctx: CaptureContext,
+        packageName: String = "",
+        forceAutoCommit: Boolean = false,
+        skipSnapshot: Boolean = false,
+    ): CaptureResult = submitDraftDetailed(
+        raw = raw,
+        ctx = ctx,
+        packageName = packageName,
+        forceAutoCommit = forceAutoCommit,
+        skipSnapshot = skipSnapshot,
+    ).result
+
+    /** [submitDraft] plus the reason, for callers that have to report skipped rows to a user. */
+    suspend fun submitDraftDetailed(
+        raw: TransactionDraft,
+        ctx: CaptureContext,
+        packageName: String = "",
+        forceAutoCommit: Boolean = false,
+        skipSnapshot: Boolean = false,
+    ): CaptureAttempt {
         val amount = Money(raw.amountScaled)
-        if (!amount.isPositive) return CaptureResult.INVALID
+        if (!amount.isPositive) {
+            return CaptureAttempt(CaptureResult.INVALID, CaptureFailure(CaptureFailureReason.INVALID_AMOUNT))
+        }
 
         val txType = runCatching { TransactionType.valueOf(raw.typeName) }
             .getOrDefault(TransactionType.EXPENSE)
@@ -87,31 +211,49 @@ class CapturePipeline @Inject constructor(
         )
 
         // 1. Enrich via custom regex rules + built-in Chinese semantic matcher
-        val prefs = prefsRepo.preferences.first()
-        val accounts = db.accountDao().observeActive().first().map { it.toDomain() }
-        val categories = db.categoryDao().observeActive().first().map { it.toDomain() }
-        val rules = db.autoCaptureRuleDao().getEnabledOnce().map { it.toDomain() }
-
         val enriched = resolveMappings(
             raw = raw,
             txType = txType,
             packageName = packageName,
-            defaultLedgerId = prefs.activeLedgerId,
-            accounts = accounts,
-            categories = categories,
-            rules = rules,
+            defaultLedgerId = ctx.prefs.activeLedgerId,
+            ctx = ctx,
         )
+
+        // A row that cannot be attributed to a real account is never silently parked on some
+        // other account: importing a few thousand rows into account #1 would look like success
+        // and be impossible to untangle afterwards.
+        if (enriched.accountId == null && forceAutoCommit) {
+            return CaptureAttempt(
+                CaptureResult.INVALID,
+                CaptureFailure(
+                    reason = CaptureFailureReason.UNKNOWN_SOURCE_ACCOUNT,
+                    accountHint = raw.suggestedAccountHint.trim(),
+                ),
+            )
+        }
+        if (txType.isTwoSided() && enriched.targetAccountId == null) {
+            return CaptureAttempt(
+                CaptureResult.INVALID,
+                CaptureFailure(
+                    reason = CaptureFailureReason.UNKNOWN_TARGET_ACCOUNT,
+                    accountHint = raw.targetAccountHint.trim(),
+                ),
+            )
+        }
 
         // 2. Fuzzy deduplication (same type, amount and account, within 3 minutes).
         //    Runs after enrichment because the account is what makes the check meaningful.
         //    Exact-hash duplicates are rejected later by the unique index, atomically.
-        if (isFuzzyDuplicate(txType.name, enriched.accountId, amount.scaled, raw.occurredAtEpochMs)) {
-            return CaptureResult.SKIPPED_DUPLICATE
+        if (enriched.accountId != null &&
+            isFuzzyDuplicate(txType.name, enriched.accountId, amount.scaled, raw.occurredAtEpochMs)
+        ) {
+            return CaptureAttempt(CaptureResult.SKIPPED_DUPLICATE)
         }
 
-        val silentAuto = forceAutoCommit || (prefsRepo.autoCaptureSilent.first() && raw.confidence >= 0.85f)
+        val silentAuto = forceAutoCommit || (ctx.autoCaptureSilent && raw.confidence >= 0.85f)
+        val accountId = enriched.accountId
 
-        return if (silentAuto && enriched.accountId != null) {
+        return if (silentAuto && accountId != null) {
             val storedId = commitResolved(
                 type = txType,
                 amount = amount,
@@ -119,17 +261,20 @@ class CapturePipeline @Inject constructor(
                 occurredAtEpochMs = raw.occurredAtEpochMs,
                 merchant = raw.merchant,
                 note = raw.note,
-                accountId = enriched.accountId,
+                accountId = accountId,
+                targetAccountId = enriched.targetAccountId,
+                feeAmount = Money(raw.feeScaled.coerceAtLeast(0L)),
                 categoryId = enriched.categoryId,
                 ledgerId = enriched.ledgerId,
                 source = source,
                 dedupHash = dedupHash,
+                ctx = ctx,
                 skipSnapshot = skipSnapshot,
             )
             if (storedId == LedgerEngine.DUPLICATE_TRANSACTION_ID) {
-                CaptureResult.SKIPPED_DUPLICATE
+                CaptureAttempt(CaptureResult.SKIPPED_DUPLICATE)
             } else {
-                CaptureResult.COMMITTED_AUTO
+                CaptureAttempt(CaptureResult.COMMITTED_AUTO)
             }
         } else {
             val draftId = db.pendingDraftDao().insert(
@@ -140,7 +285,7 @@ class CapturePipeline @Inject constructor(
                     occurredAtEpochMs = raw.occurredAtEpochMs,
                     merchant = raw.merchant,
                     note = raw.note,
-                    suggestedAccountId = enriched.accountId,
+                    suggestedAccountId = accountId,
                     suggestedAccountName = enriched.accountName,
                     suggestedCategoryId = enriched.categoryId,
                     suggestedCategoryName = enriched.categoryName,
@@ -151,7 +296,7 @@ class CapturePipeline @Inject constructor(
                     createdAtMs = System.currentTimeMillis(),
                 ),
             )
-            if (draftId <= 0L) CaptureResult.SKIPPED_DUPLICATE else CaptureResult.SAVED_AS_DRAFT
+            if (draftId <= 0L) CaptureAttempt(CaptureResult.SKIPPED_DUPLICATE) else CaptureAttempt(CaptureResult.SAVED_AS_DRAFT)
         }
     }
 
@@ -162,8 +307,9 @@ class CapturePipeline @Inject constructor(
         skipSnapshot: Boolean = false,
     ): Boolean {
         val draft = db.pendingDraftDao().getById(draftId)?.toDomain() ?: return false
-        val accounts = db.accountDao().observeActive().first().map { it.toDomain() }
-        val targetAccId = overrideAccountId ?: draft.suggestedAccountId ?: accounts.firstOrNull()?.id ?: return false
+        val ctx = buildContext()
+        val targetAccId = overrideAccountId ?: draft.suggestedAccountId
+            ?: ctx.accounts.firstOrNull()?.id ?: return false
 
         commitResolved(
             type = draft.type,
@@ -173,10 +319,13 @@ class CapturePipeline @Inject constructor(
             merchant = draft.merchant,
             note = draft.note,
             accountId = targetAccId,
+            targetAccountId = null,
+            feeAmount = Money.ZERO,
             categoryId = overrideCategoryId ?: draft.suggestedCategoryId,
             ledgerId = draft.suggestedLedgerId,
             source = draft.source,
             dedupHash = draft.dedupHash,
+            ctx = ctx,
             skipSnapshot = skipSnapshot,
         )
         db.pendingDraftDao().deleteById(draftId)
@@ -239,32 +388,36 @@ class CapturePipeline @Inject constructor(
         merchant: String,
         note: String,
         accountId: Long,
+        targetAccountId: Long?,
+        feeAmount: Money,
         categoryId: Long?,
         ledgerId: Long,
         source: TransactionSource,
         dedupHash: String?,
+        ctx: CaptureContext,
         skipSnapshot: Boolean = false,
     ): Long {
-        val account = db.accountDao().getById(accountId)?.toDomain() ?: return -1L
-        val fxRates = db.fxRateDao().observeAll().first().map { it.toDomain() }
-        val rate = FxConverter.resolveRate(currencyCode, account.currencyCode, fxRates)
-        val accountAmount = FxConverter.convert(amount, currencyCode, account.currencyCode, fxRates)
+        val account = ctx.account(accountId)
+            ?: db.accountDao().getById(accountId)?.toDomain()
+            ?: return -1L
 
         val storedId = ledgerEngine.saveTransaction(
-            Transaction(
-                ledgerId = ledgerId,
+            buildTransaction(
                 type = type,
-                accountId = accountId,
-                categoryId = categoryId,
-                originalAmount = amount,
-                originalCurrency = currencyCode.uppercase(),
-                exchangeRate = rate.stripTrailingZeros().toPlainString(),
-                accountAmount = accountAmount,
+                amount = amount,
+                currencyCode = currencyCode,
                 occurredAtEpochMs = occurredAtEpochMs,
                 merchant = merchant,
                 note = note,
+                accountId = accountId,
+                accountCurrencyCode = account.currencyCode,
+                targetAccountId = targetAccountId,
+                feeAmount = feeAmount,
+                categoryId = categoryId,
+                ledgerId = ledgerId,
                 source = source,
                 dedupHash = dedupHash,
+                ctx = ctx,
             ),
         )
         // Batch paths (bill import, "confirm all drafts") capture one snapshot at the end
@@ -273,89 +426,6 @@ class CapturePipeline @Inject constructor(
             phase2Engine.captureTodayNetWorthSnapshot()
         }
         return storedId
-    }
-
-    private data class ResolvedMapping(
-        val accountId: Long?,
-        val accountName: String,
-        val categoryId: Long?,
-        val categoryName: String,
-        val ledgerId: Long,
-    )
-
-    private fun resolveMappings(
-        raw: TransactionDraft,
-        txType: TransactionType,
-        packageName: String,
-        defaultLedgerId: Long,
-        accounts: List<Account>,
-        categories: List<Category>,
-        rules: List<AutoCaptureRule>,
-    ): ResolvedMapping {
-        val flow = if (txType == TransactionType.INCOME) FlowType.INCOME else FlowType.EXPENSE
-        val haystack = "${raw.merchant} ${raw.note} ${raw.suggestedCategoryHint} ${raw.suggestedAccountHint}"
-
-        var matchedAccountId: Long? = null
-        var matchedCategoryId: Long? = null
-        var matchedLedgerId: Long = defaultLedgerId
-
-        // 1. User-configured priority regex rules
-        for (rule in rules) {
-            if (rule.packageFilter.isNotBlank() && !packageName.equals(rule.packageFilter, ignoreCase = true)) {
-                continue
-            }
-            val regex = runCatching { Regex(rule.keywordRegex, RegexOption.IGNORE_CASE) }.getOrNull() ?: continue
-            if (regex.containsMatchIn(haystack)) {
-                if (matchedCategoryId == null && rule.targetCategoryId != null) matchedCategoryId = rule.targetCategoryId
-                if (matchedAccountId == null && rule.targetAccountId != null) matchedAccountId = rule.targetAccountId
-                rule.targetLedgerId?.let { matchedLedgerId = it }
-                break
-            }
-        }
-
-        // 2. Account hint matching
-        if (matchedAccountId == null) {
-            val globalAccounts = accounts.filter { it.scopeLedgerId == null }
-            val hint = "${raw.suggestedAccountHint} $packageName".lowercase()
-            matchedAccountId = globalAccounts.firstOrNull { acc ->
-                raw.suggestedAccountHint.isNotBlank() && acc.name.contains(raw.suggestedAccountHint, ignoreCase = true)
-            }?.id ?: when {
-                hint.contains("微信") || hint.contains("零钱") || hint.contains("tencent.mm") ->
-                    globalAccounts.firstOrNull { it.name.contains("微信") }?.id
-                hint.contains("支付宝") || hint.contains("余额宝") || hint.contains("花呗") || hint.contains("alipay") ->
-                    globalAccounts.firstOrNull { it.name.contains("支付宝") }?.id
-                hint.contains("信用卡") ->
-                    globalAccounts.firstOrNull { it.name.contains("信用卡") }?.id
-                hint.contains("招商") || hint.contains("招行") ->
-                    globalAccounts.firstOrNull { it.name.contains("招") }?.id
-                else -> null
-            } ?: globalAccounts.firstOrNull()?.id
-        }
-
-        // 3. Category hint + built-in Chinese semantic fallback
-        val flowCats = categories.filter { it.flowType == flow }
-        if (matchedCategoryId == null && raw.suggestedCategoryHint.isNotBlank()) {
-            matchedCategoryId = flowCats.firstOrNull {
-                it.name.equals(raw.suggestedCategoryHint, ignoreCase = true) ||
-                    it.name.contains(raw.suggestedCategoryHint, ignoreCase = true) ||
-                    raw.suggestedCategoryHint.contains(it.name, ignoreCase = true)
-            }?.id
-        }
-        if (matchedCategoryId == null) {
-            val semanticRoot = inferSemanticCategoryName(haystack, flow)
-            matchedCategoryId = flowCats.firstOrNull { it.name.contains(semanticRoot) }?.id
-                ?: flowCats.firstOrNull { it.parentId == null }?.id
-        }
-
-        val accObj = accounts.firstOrNull { it.id == matchedAccountId }
-        val catObj = categories.firstOrNull { it.id == matchedCategoryId }
-        return ResolvedMapping(
-            accountId = matchedAccountId,
-            accountName = accObj?.name ?: "默认账户",
-            categoryId = matchedCategoryId,
-            categoryName = catObj?.name ?: "未分类",
-            ledgerId = matchedLedgerId,
-        )
     }
 
     companion object {
@@ -393,4 +463,22 @@ class CapturePipeline @Inject constructor(
             }
         }
     }
+}
+
+/**
+ * Types whose balance impact is inherently two-sided: money leaves one account and arrives in
+ * another. Storing one of these without a destination silently unbalances the ledger, which is
+ * exactly what a migrated 转账/还款 row would do.
+ */
+internal fun TransactionType.isTwoSided(): Boolean = when (this) {
+    TransactionType.TRANSFER,
+    TransactionType.REPAYMENT,
+    TransactionType.LOAN_OUT,
+    TransactionType.LOAN_IN,
+    TransactionType.INSTALLMENT_PAY,
+    TransactionType.INVESTMENT_BUY,
+    TransactionType.INVESTMENT_SELL,
+    -> true
+
+    else -> false
 }
