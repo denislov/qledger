@@ -153,8 +153,27 @@ class BillImportCommitSummaryTest {
             duplicateCount = 0,
             failedCount = 50,
             unmatchedAccounts = listOf(
-                BillImportUnmatchedAccount("无账户", 50, isTargetSide = false, feeScaled = Money.parse("6418.09")!!.scaled),
-                BillImportUnmatchedAccount("", 2, isTargetSide = false, feeScaled = 0L),
+                BillImportUnmatchedAccount(
+                    accountHint = "无账户",
+                    rowCount = 50,
+                    isTargetSide = false,
+                    feeScaled = Money.parse("6418.09")!!.scaled,
+                    // Every one of these 50 rows is a repayment, so all 50 carry a fee. This is why
+                    // the priced count reads feeRowCount and not rowCount: a name used by both
+                    // sheets would otherwise merge its bill-sheet purchases into the repayment
+                    // count, which is how "345 笔还款" was reported for 79 real ones.
+                    feeRowCount = 50,
+                    // What makes this group the stand-in payer's job rather than a missing account
+                    // to create: 一木 wrote its sentinel, so nobody recorded a payer.
+                    payerNotRecorded = true,
+                ),
+                BillImportUnmatchedAccount(
+                    accountHint = "",
+                    rowCount = 2,
+                    isTargetSide = false,
+                    feeScaled = 0L,
+                    payerNotRecorded = true,
+                ),
             ),
             feeScaledTotal = Money.parse("8403.73")!!.scaled,
         )
@@ -174,7 +193,13 @@ class BillImportCommitSummaryTest {
             duplicateCount = 0,
             failedCount = 2,
             unmatchedAccounts = listOf(
-                BillImportUnmatchedAccount("", 2, isTargetSide = false, feeScaled = 0L),
+                BillImportUnmatchedAccount(
+                    accountHint = "",
+                    rowCount = 2,
+                    isTargetSide = false,
+                    feeScaled = 0L,
+                    payerNotRecorded = true,
+                ),
             ),
             feeScaledTotal = 0L,
         )
@@ -209,7 +234,14 @@ class BillImportCommitSummaryTest {
             duplicateCount = 0,
             failedCount = 1,
             unmatchedAccounts = listOf(
-                BillImportUnmatchedAccount("无账户", 1, isTargetSide = false, feeScaled = 500L),
+                BillImportUnmatchedAccount(
+                    accountHint = "无账户",
+                    rowCount = 1,
+                    isTargetSide = false,
+                    feeScaled = 500L,
+                    feeRowCount = 1,
+                    payerNotRecorded = true,
+                ),
             ),
             feeScaledTotal = 0L,
         )
