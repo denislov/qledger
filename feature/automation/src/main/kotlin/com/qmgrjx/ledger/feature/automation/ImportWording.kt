@@ -177,3 +177,41 @@ internal fun hiddenAccountSentence(hidden: Int): String? =
 
 /** How many non-pinned accounts the picker shows before the tail is folded away. */
 internal const val RECENT_ACCOUNT_LIMIT: Int = 10
+
+/**
+ * Whether the preview card is still the right place to say "the other half is missing".
+ *
+ * The preview card has to say it: before anything is confirmed it is the only thing on screen, and
+ * 「另一张表还没导」 is exactly what the user must know before pressing confirm.
+ *
+ * The result card says the same thing more accurately, because by then the app knows which halves are
+ * really written rather than which files were read. The two are not alternatives — one hands over to
+ * the other — and the preview block stays on screen after a partial import, which is precisely the
+ * situation where the result card exists (a file that keeps a preview keeps it because rows failed).
+ * Left ungated, a 788-row import with 786 failures drew both sentences a few lines apart and read as
+ * the app saying one thing twice.
+ *
+ * [resultExplainsCompanion] rather than "a result exists": after a rolled-back import the result card
+ * is on screen but says nothing about the companion half (nothing was committed, so there is no half
+ * to report), and then the preview card is still the only source. Saying "there is a result" would
+ * silence both.
+ */
+internal fun shouldShowCompanionPrompt(
+    companionMissing: Boolean,
+    resultExplainsCompanion: Boolean,
+): Boolean = companionMissing && !resultExplainsCompanion
+
+/**
+ * Whether the result card is the one currently telling the user about the missing half.
+ *
+ * Deliberately the same expression the card itself renders, so the two can never disagree about
+ * whether that sentence is on screen. `rolledBack` is not part of it: the card describes which halves
+ * are committed, not what this commit did, so it keeps drawing the sentence after a rollback — and it
+ * is the better speaker there too, because the preview belongs to a file the app has already read.
+ */
+internal fun resultExplainsCompanion(
+    hasResult: Boolean,
+    committed: Set<BillSheetKind>,
+): Boolean = hasResult && missingCompanionSentence(committed) != null
+
+
