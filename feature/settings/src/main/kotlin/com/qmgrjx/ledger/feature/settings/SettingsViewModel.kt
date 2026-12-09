@@ -34,6 +34,14 @@ data class SettingsUiState(
     val securitySettings: SecuritySettings = SecuritySettings(),
     val webDavConfig: WebDavConfig = WebDavConfig(),
     val ledgers: List<Ledger> = emptyList(),
+    /**
+     * Ledgers archived from this screen during the current session.
+     *
+     * The engine only publishes ledgers that are still in use, so an archived ledger would
+     * otherwise vanish with no way back. Keeping the ones archived here lets 账本管理 offer an
+     * undo without adding a hidden setting.
+     */
+    val recentlyArchivedLedgers: List<Ledger> = emptyList(),
     val accounts: List<Account> = emptyList(),
     val categories: List<Category> = emptyList(),
     val fxRates: List<FxRate> = emptyList(),
@@ -53,6 +61,7 @@ class SettingsViewModel @Inject constructor(
 
     private val isRefreshingFx = MutableStateFlow(false)
     private val statusMessage = MutableStateFlow<String?>(null)
+    private val recentlyArchived = MutableStateFlow<List<Ledger>>(emptyList())
 
     private val baseDataFlow = combine(
         prefsRepo.preferences,
@@ -78,12 +87,14 @@ class SettingsViewModel @Inject constructor(
         detailDataFlow,
         isRefreshingFx,
         statusMessage,
-    ) { base, detail, refreshing, msg ->
+        recentlyArchived,
+    ) { base, detail, refreshing, msg, archived ->
         SettingsUiState(
             preferences = base.prefs,
             securitySettings = base.security,
             webDavConfig = base.webDav,
             ledgers = base.ledgers,
+            recentlyArchivedLedgers = archived,
             accounts = base.accounts,
             categories = detail.categories,
             fxRates = detail.fxRates,
@@ -103,31 +114,70 @@ class SettingsViewModel @Inject constructor(
         statusMessage.value = null
     }
 
+    // ------------------------------------------------------------------ appearance
+
     fun setThemeMode(mode: ThemeMode) {
-        viewModelScope.launch { prefsRepo.setThemeMode(mode) }
+        viewModelScope.launch {
+            prefsRepo.setThemeMode(mode)
+            statusMessage.value = "外观已切换为${mode.displayNameZh}"
+        }
     }
 
     fun setDynamicColor(enabled: Boolean) {
-        viewModelScope.launch { prefsRepo.setDynamicColor(enabled) }
+        viewModelScope.launch {
+            prefsRepo.setDynamicColor(enabled)
+            statusMessage.value = if (enabled) {
+                "颜色将跟随手机壁纸变化"
+            } else {
+                "已改为使用下方选中的配色"
+            }
+        }
     }
 
     fun setThemePalette(palette: ThemePalette) {
-        viewModelScope.launch { prefsRepo.setThemePalette(palette) }
+        viewModelScope.launch {
+            prefsRepo.setThemePalette(palette)
+            statusMessage.value = "配色已切换为「${palette.displayNameZh}」"
+        }
     }
 
+    /**
+     * Choosing a palette is meaningless while wallpaper colours are in charge, so selecting one
+     * also turns 动态取色 off rather than silently doing nothing visible.
+     */
+    fun applyPalette(palette: ThemePalette) {
+        viewModelScope.launch {
+            prefsRepo.setThemePalette(palette)
+            prefsRepo.setDynamicColor(false)
+            statusMessage.value = "已使用「${palette.displayNameZh}」配色（动态取色已关闭）"
+        }
+    }
+
+    // ------------------------------------------------------------------ privacy
+
     fun setHideAmounts(hidden: Boolean) {
-        viewModelScope.launch { prefsRepo.setHideAmounts(hidden) }
+        viewModelScope.launch {
+            prefsRepo.setHideAmounts(hidden)
+            statusMessage.value = if (hidden) "金额已改为隐藏显示" else "金额已恢复显示"
+        }
     }
 
     fun setAppLockEnabled(enabled: Boolean) {
+        if (enabled && !uiState.value.securitySettings.hasPin) {
+            statusMessage.value = "请先设置 4 位以上备用 PIN 码，再开启应用锁"
+            return
+        }
         viewModelScope.launch {
             prefsRepo.setAppLockEnabled(enabled)
-            statusMessage.value = if (enabled) "已开启应用锁（重新打开时验证）" else "已关闭应用锁"
+            statusMessage.value = if (enabled) "已开启应用锁，下次打开需要验证" else "已关闭应用锁"
         }
     }
 
     fun setBiometricEnabled(enabled: Boolean) {
-        viewModelScope.launch { prefsRepo.setBiometricEnabled(enabled) }
+        viewModelScope.launch {
+            prefsRepo.setBiometricEnabled(enabled)
+            statusMessage.value = if (enabled) "已开启指纹 / 面容解锁" else "已改为只用 PIN 码解锁"
+        }
     }
 
     fun setPin(pin: String) {
@@ -136,16 +186,49 @@ class SettingsViewModel @Inject constructor(
             val (hash, salt) = CryptoBox.hashPin(pin)
             prefsRepo.setPinHash(hash, salt)
             prefsRepo.setAppLockEnabled(true)
-            statusMessage.value = "已设置应用锁 PIN 码"
+            statusMessage.value = "备用 PIN 码已保存，请记在安全的地方"
         }
     }
 
+    // ------------------------------------------------------------------ currency
+
     fun setBaseCurrency(code: String) {
-        viewModelScope.launch { prefsRepo.setBaseCurrency(code) }
+        viewModelScope.launch {
+            prefsRepo.setBaseCurrency(code)
+            statusMessage.value = "主币种已改为 $code，所有统计会按它显示"
+        }
     }
 
+    fun updateFxRate(baseCurrency: String, quoteCurrency: String, rate: String) {
+        val parsed = rate.toBigDecimalOrNull() ?: return
+        if (parsed <= java.math.BigDecimal.ZERO) return
+        viewModelScope.launch {
+            engine.upsertFxRate(baseCurrency, quoteCurrency, parsed.stripTrailingZeros().toPlainString())
+            statusMessage.value = "已保存 1 $baseCurrency = ${parsed.stripTrailingZeros().toPlainString()} $quoteCurrency"
+        }
+    }
+
+    fun refreshFxRatesOnline() {
+        if (isRefreshingFx.value) return
+        viewModelScope.launch {
+            isRefreshingFx.value = true
+            val res = phase2Engine.refreshFxRates()
+            isRefreshingFx.value = false
+            statusMessage.value = res.fold(
+                onSuccess = { count -> "已更新 $count 种货币的汇率" },
+                onFailure = { "汇率暂时取不到，请检查网络后再试" },
+            )
+        }
+    }
+
+    // ------------------------------------------------------------------ ledgers
+
     fun selectActiveLedger(ledgerId: Long) {
-        viewModelScope.launch { prefsRepo.setActiveLedgerId(ledgerId) }
+        val ledger = uiState.value.ledgers.firstOrNull { it.id == ledgerId } ?: return
+        viewModelScope.launch {
+            prefsRepo.setActiveLedgerId(ledgerId)
+            statusMessage.value = "已切换到「${ledger.name}」，之后记的账都记在这里"
+        }
     }
 
     fun createLedger(name: String, currency: String, isIsolated: Boolean) {
@@ -163,27 +246,51 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun updateFxRate(baseCurrency: String, quoteCurrency: String, rate: String) {
-        val parsed = rate.toBigDecimalOrNull() ?: return
-        if (parsed <= java.math.BigDecimal.ZERO) return
+    fun renameLedger(ledger: Ledger, newName: String) {
+        val cleaned = newName.trim()
+        if (cleaned.isEmpty() || cleaned == ledger.name) return
         viewModelScope.launch {
-            engine.upsertFxRate(baseCurrency, quoteCurrency, parsed.stripTrailingZeros().toPlainString())
-            statusMessage.value = "已更新 1 $baseCurrency → $quoteCurrency 汇率"
+            engine.saveLedger(ledger.copy(name = cleaned))
+            statusMessage.value = "账本已改名为「$cleaned」"
         }
     }
 
-    fun refreshFxRatesOnline() {
-        if (isRefreshingFx.value) return
+    /**
+     * Hides a ledger from the switcher without touching its records. The ledger currently in use
+     * cannot be archived unless another one takes over, otherwise the app would be left pointing
+     * at something the user can no longer see.
+     */
+    fun archiveLedger(ledger: Ledger) {
+        val state = uiState.value
+        val others = state.ledgers.filter { it.id != ledger.id }
+        if (others.isEmpty()) {
+            statusMessage.value = "至少要保留一个账本，无法归档「${ledger.name}」"
+            return
+        }
         viewModelScope.launch {
-            isRefreshingFx.value = true
-            val res = phase2Engine.refreshFxRates()
-            isRefreshingFx.value = false
-            statusMessage.value = res.fold(
-                onSuccess = { count -> "已联网更新 $count 组实时汇率" },
-                onFailure = { err -> "汇率更新失败：${err.message ?: "请检查网络"}" },
-            )
+            val wasActive = state.preferences.activeLedgerId == ledger.id
+            engine.saveLedger(ledger.copy(isArchived = true))
+            val archived = ledger.copy(isArchived = true)
+            recentlyArchived.value = recentlyArchived.value.filter { it.id != ledger.id } + archived
+            val next = others.first()
+            if (wasActive) prefsRepo.setActiveLedgerId(next.id)
+            statusMessage.value = if (wasActive) {
+                "「${ledger.name}」已归档，当前账本改为「${next.name}」"
+            } else {
+                "「${ledger.name}」已归档，里面的账单都还在"
+            }
         }
     }
+
+    fun restoreLedger(ledger: Ledger) {
+        viewModelScope.launch {
+            engine.saveLedger(ledger.copy(isArchived = false))
+            recentlyArchived.value = recentlyArchived.value.filter { it.id != ledger.id }
+            statusMessage.value = "「${ledger.name}」已恢复，可以继续使用"
+        }
+    }
+
+    // ------------------------------------------------------------------ recurring
 
     fun createRecurringRule(
         name: String,
@@ -215,18 +322,24 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun toggleRecurringRule(id: Long, enabled: Boolean) {
-        viewModelScope.launch { phase2Engine.toggleRecurringRule(id, enabled) }
+        viewModelScope.launch {
+            phase2Engine.toggleRecurringRule(id, enabled)
+            statusMessage.value = if (enabled) "已恢复自动入账" else "已暂停，不会再自动记账"
+        }
     }
 
     fun runRecurringRuleNow(id: Long) {
         viewModelScope.launch {
             phase2Engine.runRecurringRuleNow(id)
-            statusMessage.value = "已执行周期入账"
+            statusMessage.value = "已按这条周期账单记了一笔"
         }
     }
 
     fun deleteRecurringRule(id: Long) {
-        viewModelScope.launch { phase2Engine.deleteRecurringRule(id) }
+        viewModelScope.launch {
+            phase2Engine.deleteRecurringRule(id)
+            statusMessage.value = "已删除这条周期账单，之前记的账不受影响"
+        }
     }
 
     private data class BaseData(
