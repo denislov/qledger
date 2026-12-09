@@ -133,6 +133,138 @@ class BillImportReferenceExportTest {
         assertEquals("同一文件重导必须幂等", first, second)
     }
 
+    /**
+     * The transfer sheet cannot be reconstructed from the bill sheet, so it has to parse on its own.
+     *
+     * Its header has no 收支类型 — direction comes from 转出账户 → 转入账户 — so every earlier header
+     * predicate missed it and all 81 rows vanished as an unrecognised file. That made the "81 rows
+     * stored" anchor unreachable, and a user who imported only the bill sheet would have had every
+     * repayment silently absent from their debt.
+     */
+    @Test
+    fun theReferenceTransferSheetKeepsAllEightyOneRows() {
+        val preview = parseFixture("yimu-transfers-desensitized.csv")
+
+        assertEquals("一木记账导出的转账还款", preview.formatLabel)
+        assertEquals(81, preview.drafts.size)
+        assertEquals(0, preview.skippedRows)
+        assertEquals(
+            "75 还款 + 6 转账",
+            75,
+            preview.drafts.count { it.typeName == TransactionType.REPAYMENT.name },
+        )
+        assertEquals(6, preview.drafts.count { it.typeName == TransactionType.TRANSFER.name })
+    }
+
+    /**
+     * Every transfer row must be two-sided, and 还款 must never be INSTALLMENT_PAY.
+     *
+     * INSTALLMENT_PAY sits in `expenseTypes` while REPAYMENT sits in `neutralTypes`. They move
+     * balances identically, so mapping one as the other is invisible on every balance assertion and
+     * only doubles the spending total (96,493.12 → 190,482.97). 一木's export cannot express an
+     * installment plan at all, so an INSTALLMENT_* type here can only be a mapping mistake.
+     */
+    @Test
+    fun everyTransferRowCarriesBothSidesAndNeverLooksLikeAnInstallment() {
+        val drafts = parseFixture("yimu-transfers-desensitized.csv").drafts
+
+        assertEquals(
+            "还款/转账 must never be stored one-sided",
+            0,
+            drafts.count { it.targetAccountHint.isBlank() },
+        )
+        assertEquals(
+            "一木 expresses no installment plan, so INSTALLMENT_* can only be a mapping error",
+            0,
+            drafts.count { it.typeName.startsWith("INSTALLMENT") || it.typeName == "REIMBURSE_EXPENSE" },
+        )
+    }
+
+    /** The money totals the acceptance anchors are built on. */
+    @Test
+    fun theTransferSheetTotalsMatchTheReference() {
+        val drafts = parseFixture("yimu-transfers-desensitized.csv").drafts
+
+        assertEquals(
+            Money.parse("94636.12")!!.scaled,
+            drafts.sumOf { it.amountScaled },
+        )
+        assertEquals(
+            Money.parse("8403.73")!!.scaled,
+            drafts.sumOf { it.feeScaled },
+        )
+        assertEquals(
+            "no fee may be clamped away or turned negative",
+            0,
+            drafts.count { it.feeScaled < 0L },
+        )
+        assertEquals("the amount is a magnitude, direction comes from the two accounts", 0, drafts.count { it.amountScaled <= 0L })
+    }
+
+    /**
+     * 50 of the 81 rows name 无账户 as the paying side: the user never recorded which account paid.
+     *
+     * They must stay unresolved rather than landing on account #1, and they must stay unresolved
+     * generically — no literal for that sentinel appears anywhere in the import.
+     */
+    @Test
+    fun theFiftyRowsWithNoPayingAccountStayUnresolved() {
+        val drafts = parseFixture("yimu-transfers-desensitized.csv").drafts
+
+        assertEquals(
+            50,
+            drafts.count { it.suggestedAccountHint.trim() == "无账户" },
+        )
+        assertEquals(
+            "其余 31 行必须有真实账户名，否则它们也会一起落到未匹配里",
+            31,
+            drafts.count { it.suggestedAccountHint.trim() != "无账户" },
+        )
+    }
+
+    /**
+     * The two sheets together are the whole migration: 788 + 81 = 869.
+     *
+     * Neither file alone is enough. Importing only the bill sheet loses every repayment (the debt
+     * accounts never move); importing only the transfer sheet loses all the spending.
+     */
+    @Test
+    fun theTwoSheetsTogetherReachTheTotalsTheAnchorsAssume() {
+        val bill = parseFixture("yimu-bills-desensitized.csv")
+        val transfer = parseFixture("yimu-transfers-desensitized.csv")
+
+        assertEquals(788, bill.drafts.size)
+        assertEquals(81, transfer.drafts.size)
+        assertEquals(869, bill.drafts.size + transfer.drafts.size)
+        assertEquals(
+            "一张表都不许被当成未识别格式",
+            0,
+            listOf(bill, transfer).count { it.formatLabel == "未识别账单格式" },
+        )
+    }
+
+    /** The two sheets must not share identities, or a repayment would cancel out a payment. */
+    @Test
+    fun theTwoSheetsNeverCollideOnIdentity() {
+        val bill = parseFixture("yimu-bills-desensitized.csv").drafts.map { it.dedupHash }
+        val transfer = parseFixture("yimu-transfers-desensitized.csv").drafts.map { it.dedupHash }
+
+        assertEquals(
+            "账单表与转账表的哈希空间必须不相交",
+            0,
+            bill.toSet().intersect(transfer.toSet()).size,
+        )
+    }
+
+    /** The transfer sheet is the one place a fee rides along with the movement. */
+    @Test
+    fun someTransferRowsCarryAFeeAndSomeDoNot() {
+        val drafts = parseFixture("yimu-transfers-desensitized.csv").drafts
+
+        assertEquals(53, drafts.count { it.feeScaled > 0L })
+        assertEquals(28, drafts.count { it.feeScaled == 0L })
+    }
+
     /** Nothing that reaches a draft is allowed to carry a negative magnitude. */
     @Test
     fun noStoredMagnitudeIsNegative() {

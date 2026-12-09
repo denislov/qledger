@@ -155,13 +155,21 @@ object BillImportParser {
                 // 一木's bill sheet: 日期 / 收支类型 / 金额 / 类别 … No column contains 时间, so
                 // the two rules above match nothing and the whole file came back as an
                 // unrecognised format with zero rows.
-                (joined.contains("日期") && joined.contains("收支类型") && joined.contains("金额"))
+                (joined.contains("日期") && joined.contains("收支类型") && joined.contains("金额")) ||
+                // 一木's transfer/repayment sheet. It has no 收支类型 at all — its direction comes
+                // from 转出账户 → 转入账户 — so none of the rules above match it either, and its
+                // 81 rows used to disappear as an unrecognised file.
+                isTransferSheetHeader(row)
         }
         if (headerIdx < 0) {
             return BillImportPreview("未识别账单格式", emptyList(), rows.size)
         }
 
         val headers = rows[headerIdx].map { it.trim().replace("\uFEFF", "") }
+        if (isTransferSheetHeader(headers)) {
+            return parseTransferRows(rows, headerIdx, headers)
+        }
+
         val isWeChat = headers.any { it.contains("微信") } ||
             (headers.any { it == "交易类型" } && headers.any { it == "支付方式" })
         val isAlipay = headers.any { it == "交易分类" } || headers.any { it == "收/付款方式" }
@@ -358,6 +366,139 @@ object BillImportParser {
             .dropLastWhile { it.isEmpty() }
             .joinToString("\u001F")
         return CryptoBox.sha256Hex(normalized.toByteArray())
+    }
+
+    /**
+     * True for 一木's separate 「转账还款」 sheet.
+     *
+     * Recognised by the presence of both sides of the movement plus the type column, rather than by
+     * any single name, so a renamed sheet still lands here as long as it describes two accounts.
+     */
+    internal fun isTransferSheetHeader(headers: List<String>): Boolean {
+        val names = headers.map { it.trim().replace("\uFEFF", "") }
+        return names.any { it == "转出账户" } &&
+            names.any { it == "转入账户" } &&
+            names.any { it == "金额" }
+    }
+
+    /**
+     * Parses 一木's 「转账还款」 sheet into two-sided drafts.
+     *
+     * This is the half of the migration that cannot be reconstructed from the bill sheet: a
+     * repayment moves money out of one account and into a debt account, and the bill sheet only
+     * ever shows its fee — if it shows anything. Storing these one-sided would deduct from the
+     * paying account and never credit the debt, which is the single most damaging outcome of a
+     * migration and the reason [TransactionDraft.targetAccountHint] exists.
+     */
+    private fun parseTransferRows(
+        rows: List<List<String>>,
+        headerIdx: Int,
+        headers: List<String>,
+    ): BillImportPreview {
+        val timeCol = headers.firstIndexOf("日期", "交易时间")
+            .takeIf { it >= 0 } ?: headers.indexOfFirst { it.contains("时间") }
+        val typeCol = headers.firstIndexOf("类型")
+            .takeIf { it >= 0 } ?: headers.indexOfFirst { it.contains("类型") }
+        val fromCol = headers.firstIndexOf("转出账户")
+        val toCol = headers.firstIndexOf("转入账户")
+        val amountCol = headers.firstIndexOf("金额")
+            .takeIf { it >= 0 } ?: headers.indexOfFirst { it.contains("金额") }
+        val feeCol = headers.firstIndexOf("手续费")
+            .takeIf { it >= 0 } ?: headers.indexOfFirst { it.contains("手续费") }
+        val noteCol = headers.indexOfFirst { it.contains("备注") }
+
+        val drafts = mutableListOf<TransactionDraft>()
+        var skipped = 0
+        val seenContentCounts = mutableMapOf<String, Int>()
+
+        for (r in (headerIdx + 1) until rows.size) {
+            val row = rows[r]
+            if (row.size <= maxOf(timeCol, amountCol)) {
+                skipped++
+                continue
+            }
+            // Assigned while reading, not on success, so the hash depends only on the file.
+            val contentKey = contentHashOf(row)
+            val occurrence = seenContentCounts.getOrDefault(contentKey, 0)
+            seenContentCounts[contentKey] = occurrence + 1
+
+            val occurredMs = parseTimestampMs(row.getOrNull(timeCol)?.trim().orEmpty())
+            if (occurredMs == null) {
+                skipped++
+                continue
+            }
+            // The amount is a magnitude: 一木 writes it positive and the direction is carried by
+            // 转出账户 → 转入账户. Signing it here would double-apply the direction.
+            val amount = Money.parse(
+                row.getOrNull(amountCol).orEmpty()
+                    .replace("¥", "").replace("￥", "").replace(",", "").trim(),
+            )?.abs()
+            if (amount == null || amount.isZero) {
+                skipped++
+                continue
+            }
+            // Not clamped: 一木 lets the user type a negative fee as a discount, and
+            // BalanceDeltaCalculator already reads a negative fee as "deduct less".
+            val fee = Money.parse(
+                row.getOrNull(feeCol).orEmpty()
+                    .replace("¥", "").replace("￥", "").replace(",", "").trim(),
+            ) ?: Money.ZERO
+
+            val typeText = row.getOrNull(typeCol).orEmpty().trim()
+            /*
+             * 还款 is REPAYMENT, never INSTALLMENT_PAY.
+             *
+             * REPAYMENT is in TransactionClassifier.neutralTypes — it does not count as spending.
+             * INSTALLMENT_PAY is in expenseTypes, so its principal would be added to totalExpense:
+             * on the reference export that turns 96,493.12 into 190,482.97. Both types produce the
+             * same balance movement, so the mistake is completely invisible on the balance side and
+             * only the spending total catches it.
+             */
+            val txType = when {
+                typeText.contains("还款") -> TransactionType.REPAYMENT
+                typeText.contains("转账") -> TransactionType.TRANSFER
+                else -> {
+                    skipped++
+                    continue
+                }
+            }
+
+            val from = row.getOrNull(fromCol).orEmpty().trim()
+            val to = row.getOrNull(toCol).orEmpty().trim()
+            if (to.isEmpty()) {
+                // Without a destination this row can only be stored one-sided, which is exactly
+                // what must not happen to a repayment.
+                skipped++
+                continue
+            }
+            val note = row.getOrNull(noteCol).orEmpty().trim().takeIf { it != "/" }.orEmpty()
+
+            drafts.add(
+                TransactionDraft(
+                    typeName = txType.name,
+                    amountScaled = amount.scaled,
+                    currencyCode = "CNY",
+                    occurredAtEpochMs = occurredMs,
+                    // 一木 leaves 备注 empty on every transfer row, so the destination is the only
+                    // thing that describes it.
+                    merchant = "",
+                    note = note,
+                    suggestedAccountHint = from,
+                    targetAccountHint = to,
+                    feeScaled = fee.scaled,
+                    suggestedCategoryHint = "",
+                    sourceName = TransactionSource.BILL_IMPORT.name,
+                    dedupHash = CryptoBox.sha256Hex("bill-import-xfer|$contentKey|$occurrence".toByteArray()),
+                    confidence = 0.95f,
+                ),
+            )
+        }
+
+        return BillImportPreview(
+            formatLabel = "一木记账导出的转账还款",
+            drafts = drafts,
+            skippedRows = skipped,
+        )
     }
 
     /**
