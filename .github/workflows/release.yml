@@ -62,6 +62,19 @@ jobs:
             :feature:automation:testDebugUnitTest \
             --no-daemon
 
+      # 与 `ci.yml` 同：跳过不等于没跑，把 skipped 说出来，别让一个干净的绿盖住它。
+      - name: Report skipped tests instead of hiding them
+        if: always()
+        run: |
+          found=$(grep -rl 'skipped="[1-9]' --include='TEST-*.xml' . || true)
+          if [ -n "$found" ]; then
+            echo "::warning::以下套件有跳过（预期内：真实 .xls 不在仓库里）"
+            echo "$found"
+            grep -rh 'skipped="[1-9]' --include='TEST-*.xml' . || true
+          else
+            echo "没有跳过的测试。"
+          fi
+
       - name: Decode Release Keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}

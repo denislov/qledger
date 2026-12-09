@@ -49,6 +49,21 @@ jobs:
             :feature:automation:testDebugUnitTest \
             --no-daemon
 
+      # 脱敏夹具在 `core/capture/src/test/resources/fixtures/`，所以那 27 条参考导出回归在 CI 上也跑。
+      # 剩下 2 条 `Biff8ReaderTest` 需要真实 `.xls` 二进制，它含真实财务数据、不能入仓，会跳过。
+      # 把它们列出来，不让一个干净的绿盖住「有 2 条没跑」—— 判据是 `TEST-*.xml` 的 skipped，不是 BUILD SUCCESSFUL。
+      - name: Report skipped tests instead of hiding them
+        if: always()
+        run: |
+          found=$(grep -rl 'skipped="[1-9]' --include='TEST-*.xml' . || true)
+          if [ -n "$found" ]; then
+            echo "::warning::以下套件有跳过（预期内：真实 .xls 不在仓库里）"
+            echo "$found"
+            grep -rh 'skipped="[1-9]' --include='TEST-*.xml' . || true
+          else
+            echo "没有跳过的测试。"
+          fi
+
       - name: Assemble Debug APK
         run: ./gradlew :app:assembleDebug --no-daemon
 
