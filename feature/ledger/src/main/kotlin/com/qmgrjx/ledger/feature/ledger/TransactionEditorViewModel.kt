@@ -152,7 +152,7 @@ class TransactionEditorViewModel @Inject constructor(
         initialValue = TransactionEditorState(),
     )
 
-    fun load(transactionId: Long?) {
+    fun load(transactionId: Long?, initialAccountId: Long? = null) {
         if (loadedTransactionId == transactionId && transactionId != null) return
         loadedTransactionId = transactionId
         viewModelScope.launch {
@@ -162,6 +162,10 @@ class TransactionEditorViewModel @Inject constructor(
                     ledgerId = prefs.activeLedgerId,
                     originalCurrency = prefs.baseCurrency,
                     occurredAtEpochMs = System.currentTimeMillis(),
+                    // Pre-selects the account the editor was opened from (记账 on an account's
+                    // page). Null for every other entry point, which keeps the old behaviour of
+                    // falling back to the first account in scope.
+                    selectedAccountId = initialAccountId,
                 )
             } else {
                 val existing = engine.getTransactionWithTags(transactionId) ?: return@launch

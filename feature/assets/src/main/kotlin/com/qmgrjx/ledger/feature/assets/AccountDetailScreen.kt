@@ -93,7 +93,9 @@ import java.util.Locale
 fun AccountDetailScreen(
     onBack: () -> Unit,
     onEditTransaction: (Long) -> Unit,
-    onAddTransaction: () -> Unit = { onEditTransaction(-1L) },
+    // Optional and trailing so the default keeps working for any caller that has no account in
+    // hand. Passing the id here is what makes 记账 open the editor already on this account.
+    onAddTransaction: (Long) -> Unit = { onEditTransaction(-1L) },
     modifier: Modifier = Modifier,
     viewModel: AccountDetailViewModel = hiltViewModel(),
 ) {
@@ -133,7 +135,7 @@ fun AccountDetailScreen(
                 }
             },
             actions = {
-                IconButton(onClick = onAddTransaction) {
+                IconButton(onClick = { state.account?.let { onAddTransaction(it.id) } }) {
                     Icon(Icons.Rounded.Add, contentDescription = "记一笔")
                 }
                 IconButton(onClick = viewModel::toggleHideAmounts) {
@@ -343,7 +345,7 @@ fun AccountDetailScreen(
                 QuickActionRow(
                     canAct = account != null,
                     canRepay = state.canRepay,
-                    onRecord = onAddTransaction,
+                    onRecord = { state.account?.let { onAddTransaction(it.id) } },
                     onRepay = { showRepayDialog = true },
                     onTransfer = { showTransferDialog = true },
                 )
@@ -540,7 +542,9 @@ fun AccountDetailScreen(
                                     Text("看全部记录")
                                 }
                             } else {
-                                FilledTonalButton(onClick = onAddTransaction) { Text("记一笔") }
+                                FilledTonalButton(
+                                    onClick = { state.account?.let { onAddTransaction(it.id) } },
+                                ) { Text("记一笔") }
                             }
                         }
                     }
