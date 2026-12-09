@@ -1007,36 +1007,62 @@ fun AnalyticsScreen(
                                 val maxScaled = snapshots.maxOf { it.netWorth.scaled }
                                 val minScaled = snapshots.minOf { it.netWorth.scaled }
                                 val currency = latest?.currencyCode ?: state.baseCurrency
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.Top,
-                                ) {
-                                    ChartScaleRail(
-                                        height = 148.dp,
-                                        topText = scaleLabel(maxScaled, state.hideAmounts),
-                                        midText = null,
-                                        bottomText = scaleLabel(minScaled, state.hideAmounts),
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Box(modifier = Modifier.weight(1f)) {
-                                        NetWorthLineChart(
-                                            snapshots = snapshots,
-                                            lineColor = MaterialTheme.colorScheme.primary,
-                                        )
-                                    }
-                                }
                                 val first = snapshots.first()
                                 val change = (latest?.netWorth ?: Money.ZERO) - first.netWorth
-                                Text(
-                                    text = buildString {
-                                        append("这段时间")
-                                        append(if (change.isNegative) "减少" else "增加")
-                                        append(change.abs().format(currency, hideAmount = state.hideAmounts))
-                                        append("，共 $distinctDays 天")
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                // A swing worth under 1% of the balance cannot be seen at phone
+                                // size: drawing it means drawing a straight rule, which reads as a
+                                // broken chart rather than as "nothing moved". Say it in words
+                                // instead of faking a curve.
+                                val swingScaled = maxScaled - minScaled
+                                val onePercent = kotlin.math.abs(maxScaled)
+                                    .coerceAtLeast(kotlin.math.abs(minScaled)) / 100L
+                                val flatCeiling = onePercent.coerceAtLeast(Money.FACTOR)
+                                if (swingScaled <= flatCeiling) {
+                                    CardEmptyHint(
+                                        headline = "这段时间净资产基本没变",
+                                        detail = if (state.hideAmounts) {
+                                            "最高和最低只差一点点，画成曲线也是一条直线，所以这里不画了。共 $distinctDays 天。"
+                                        } else {
+                                            buildString {
+                                                append("最高 ")
+                                                append(Money(maxScaled).format(currency))
+                                                append("，最低 ")
+                                                append(Money(minScaled).format(currency))
+                                                append("，两头的差距小到在手机上画不出来，画成曲线也是一条直线，所以这里不画。")
+                                                append("等哪天变化明显了，曲线会自己回来。共 $distinctDays 天。")
+                                            }
+                                        },
+                                    )
+                                } else {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.Top,
+                                    ) {
+                                        ChartScaleRail(
+                                            height = 148.dp,
+                                            topText = scaleLabel(maxScaled, state.hideAmounts),
+                                            midText = scaleLabel((maxScaled + minScaled) / 2L, state.hideAmounts),
+                                            bottomText = scaleLabel(minScaled, state.hideAmounts),
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            NetWorthLineChart(
+                                                snapshots = snapshots,
+                                                lineColor = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = buildString {
+                                            append("这段时间")
+                                            append(if (change.isNegative) "减少" else "增加")
+                                            append(change.abs().format(currency, hideAmount = state.hideAmounts))
+                                            append("，共 $distinctDays 天")
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                     }
