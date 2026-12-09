@@ -590,6 +590,71 @@ class BillImportReferenceExportTest {
         )
     }
 
+    /**
+     * What the two steps of the migration actually leave in the ledger, as opposed to what the two
+     * files add up to.
+     *
+     * These are not the same number and the difference is not small. The file total is −94,898.31.
+     * Before the stand-in payer exists, 50 repayments fail, and a failed two-sided row is dropped
+     * whole — the paying side AND the receiving card. So the 50 rows take −62,033.24 off the payer
+     * and +55,615.15 of credit off ten card accounts, i.e. +6,418.09 on the total, and the 2
+     * blank-account expenses add +118.00:
+     *
+     *     −94,898.31 + 6,418.09 + 118.00 = −88,362.22
+     *
+     * That is what `SUM(balanceScaled)` minus the 5 seeded accounts shows after step 1, and it is
+     * why anyone expecting −32,747.07 there will read a correct import as a 55,615.15 loss. The
+     * −32,747.07 figure is the 18 named accounts only, once every row has landed.
+     *
+     * Both are asserted so the two numbers can never again be quoted as if they were one.
+     */
+    @Test
+    fun theTwoStepsLeaveDifferentTotalsAndBothAreAccountedFor() {
+        val bill = parseFixture("yimu-bills-desensitized.csv").drafts
+        val transfer = parseFixture("yimu-transfers-desensitized.csv").drafts
+
+        fun isPayerless(hint: String) = hint.trim().isEmpty() || hint.trim() == "无账户"
+
+        // Step 1: the 18 named accounts exist, no stand-in. 50 repayments and 2 expenses fail.
+        val step1 = bill.filter { !isPayerless(it.suggestedAccountHint) } +
+            transfer.filter { !isPayerless(it.suggestedAccountHint) }
+        assertEquals("786 + 31", 817, step1.size)
+
+        val step1Total = step1.sumOf { ledgerDelta(it) }
+        assertEquals(Money.parse("-88362.22")!!.scaled, step1Total)
+
+        // Step 2: the stand-in payer exists, every row lands.
+        val step2 = bill + transfer
+        assertEquals(869, step2.size)
+        assertEquals(
+            "两表合起来的总 delta",
+            Money.parse("-94898.31")!!.scaled,
+            step2.sumOf { ledgerDelta(it) },
+        )
+
+        // And the difference is exactly the rows that could not land, not a rounding artefact.
+        val failed = bill.filter { isPayerless(it.suggestedAccountHint) } +
+            transfer.filter { isPayerless(it.suggestedAccountHint) }
+        assertEquals("账单 2 行 + 转账 50 行", 52, failed.size)
+        assertEquals(
+            "两步的差额全部由这 52 行解释（它们落地时把总额再拉低 6,536.09）",
+            Money.parse("-94898.31")!!.scaled - step1Total,
+            failed.sumOf { ledgerDelta(it) },
+        )
+    }
+
+    /**
+     * What landing this one draft adds to the sum of every account balance — the same arithmetic
+     * as `BalanceDeltaCalculator`, kept inline so the expectation does not need a database.
+     */
+    private fun ledgerDelta(draft: TransactionDraft): Long = when (draft.typeName) {
+        TransactionType.EXPENSE.name -> -(draft.amountScaled + draft.feeScaled)
+        TransactionType.INCOME.name -> draft.amountScaled - draft.feeScaled
+        TransactionType.BALANCE_ADJUSTMENT.name -> draft.amountScaled
+        // Two-sided: the payer loses amount + fee, the receiving card gains the principal.
+        else -> -(draft.amountScaled + draft.feeScaled) + draft.amountScaled
+    }
+
     /** Nothing that reaches a draft is allowed to carry a negative magnitude. */
     @Test
     fun noStoredMagnitudeIsNegative() {
