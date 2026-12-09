@@ -192,6 +192,23 @@ class AutomationViewModel @Inject constructor(
     private val importResult = MutableStateFlow<BillImportCommitSummary?>(null)
     /** "name in the file -> account id here", chosen by the user for accounts this ledger lacks. */
     private val accountMapping = MutableStateFlow<Map<String, Long>>(emptyMap())
+    /**
+     * The one-line status the screen shows in a snackbar.
+     *
+     * Three values, and only two of them are "no message":
+     *
+     *     null       clears the bar. `clearMessage()` is the only thing that should write it —
+     *                the screen keys its LaunchedEffect on this value, so setting null cancels a
+     *                snackbar that is still on screen, which is an action, not a no-op.
+     *     ""         shows an EMPTY snackbar. It passes the `?.let` null check, so it looks like a
+     *                message and renders as nothing, and it sits there until it times out. Never
+     *                write it "to avoid null"; a branch with nothing to say should write nothing.
+     *     otherwise  a real message.
+     *
+     * That "" trap is why the outcome announcement is a `when` *statement* with `-> Unit` rather
+     * than an expression: an expression would have had to produce a String for the branch that
+     * does nothing, and neither "" nor null is that.
+     */
     private val statusMessage = MutableStateFlow<String?>(null)
     private val diagnostic = MutableStateFlow<String?>(null)
 
@@ -605,11 +622,22 @@ class AutomationViewModel @Inject constructor(
      * [recount] is what the user was about to import, already phrased for the sentence.
      */
     private fun announceNotStarted(outcome: CommitOutcome, recount: String) {
-        statusMessage.value = when (outcome) {
-            CommitOutcome.STARTED -> return
-            CommitOutcome.BUSY -> "对应关系记下了，等这一批导完再点一次就能补进来"
+        /*
+         * A statement, not an expression, and no `return` tucked inside an arm.
+         *
+         * `statusMessage` is a `MutableStateFlow<String?>`: a STARTED branch in an expression has to
+         * produce something, and the something it produces is a status the user sees. Writing ""
+         * there would post an empty snackbar if the branch were ever reached; writing null would
+         * silently clear the message. A statement lets the only no-op outcome be an actual no-op,
+         * and the compiler still insists every value is covered.
+         */
+        when (outcome) {
+            CommitOutcome.STARTED -> Unit
+            CommitOutcome.BUSY ->
+                statusMessage.value = "对应关系记下了，等这一批导完再点一次就能补进来"
             // Nothing is running, so waiting would be waiting forever: the file has to be chosen again.
-            CommitOutcome.NO_PREVIEW -> "对应关系记下了。再把一木那份账单选一次，$recount 就会补进来"
+            CommitOutcome.NO_PREVIEW ->
+                statusMessage.value = "对应关系记下了。再把一木那份账单选一次，$recount 就会补进来"
         }
     }
 

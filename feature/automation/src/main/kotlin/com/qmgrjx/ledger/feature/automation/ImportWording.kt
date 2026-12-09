@@ -265,10 +265,15 @@ internal fun commitOutcomeFor(hasPreview: Boolean, isActive: Boolean): CommitOut
  * exists. A batch-level failure carries no amount (0), and then the line is the reason alone rather
  * than a masked zero.
  *
- * Known gap, left deliberately. Three other places on this screen still print an amount unmasked —
- * the preview rows, the payerless-fee note, and the pending-draft row — and none of them is this
- * function. Fixing them is its own round; this signature is where that work will land, so the flag
- * already exists and does not have to be invented a second time.
+ * Known gap, left deliberately: other places on this screen still print amounts unmasked.
+ *
+ * Stated as a criterion rather than a list, because a list reads as complete and is not — I first
+ * wrote "the preview rows and the fee note" and there were three. To find them:
+ *
+ *     grep -n "Money(" feature/automation/src/main/kotlin/.../AutomationScreen.kt
+ *
+ * Every hit inside the import section either passes `hideAmount` already, or is this function.
+ * Fixing the rest is its own round; this flag exists so the work does not have to invent it twice.
  */
 internal fun failedRowSentence(
     amountScaled: Long,
