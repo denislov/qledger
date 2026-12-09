@@ -95,6 +95,7 @@ import com.qmgrjx.ledger.core.capture.bill.BillImportUnmatchedAccount
 import com.qmgrjx.ledger.core.capture.bill.payerlessCost
 import com.qmgrjx.ledger.core.capture.privileged.PrivilegedMode
 import com.qmgrjx.ledger.core.model.Account
+import com.qmgrjx.ledger.core.model.AccountType
 import com.qmgrjx.ledger.core.model.FlowType
 import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.PendingDraft
@@ -625,6 +626,7 @@ fun AutomationScreen(
                                     summary = state.importResult,
                                     accounts = state.accounts,
                                     onMapAccount = viewModel::mapAccountAndRetry,
+                                    onCreatePayerAccount = viewModel::createUnspecifiedPayerAccount,
                                     onDismiss = viewModel::clearImportResult,
                                 )
 
@@ -1469,6 +1471,7 @@ private fun ImportResultBlock(
     summary: BillImportCommitSummary?,
     accounts: List<Account>,
     onMapAccount: (hint: String, accountId: Long) -> Unit,
+    onCreatePayerAccount: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     if (summary == null) return
@@ -1536,7 +1539,13 @@ private fun ImportResultBlock(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                UnmatchedFeeNote(summary = summary)
+                UnmatchedFeeNote(
+                    summary = summary,
+                    payerAccountExists = accounts.any {
+                        it.name == UNSPECIFIED_PAYER_NAME && it.type == AccountType.PAYABLE
+                    },
+                    onCreatePayerAccount = onCreatePayerAccount,
+                )
             }
 
             if (summary.failures.isNotEmpty()) {
@@ -1573,13 +1582,17 @@ private fun ImportResultBlock(
  * from the committed file, never from a constant: on the reference export this is 50 笔 / 6,418.09
  * of 8,403.73, and on any other export it is whatever that export says.
  *
- * Two paths are offered because the cause has two shapes: 一木 wrote `无账户` or left the column
- * empty (the money moved, the payer was never recorded), or it wrote a real account name that
- * does not exist here yet. Telling the user to create a 应付债务 account when they actually have
- * that bank card under a different name would send them down the wrong path, so both are named.
+ * The button creates nothing on its own — it is the user's click, and only their click, that adds
+ * an account. What it removes is the ceremony: the alternative was telling someone to go to another
+ * screen, construct an account of a specific type with a specific name, and come back. That is four
+ * steps to fix a problem the import already understands completely.
  */
 @Composable
-private fun UnmatchedFeeNote(summary: BillImportCommitSummary) {
+private fun UnmatchedFeeNote(
+    summary: BillImportCommitSummary,
+    payerAccountExists: Boolean,
+    onCreatePayerAccount: () -> Unit,
+) {
     val cost = summary.payerlessCost() ?: return
     val feeText = Money(cost.feeScaled).format()
     val priced = cost.percentOfFee?.let { percent ->
@@ -1592,14 +1605,25 @@ private fun UnmatchedFeeNote(summary: BillImportCommitSummary) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (!payerAccountExists) {
+            Text(
+                text = "这些还款在一木里没记付款账户（写成「无账户」或空着）。建一个专门收它们的账户，" +
+                    "它们就能补进来：类型是「应付债务」，余额从 0 起算，那几笔会自己把欠款加上去。",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedButton(onClick = onCreatePayerAccount) {
+                Text("建一个「$UNSPECIFIED_PAYER_NAME」账户")
+            }
+        } else {
+            Text(
+                text = "「$UNSPECIFIED_PAYER_NAME」已经在你的账户里了，点上面那行「对应到已有账户」选它。",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Text(
-            text = "· 一木没记付款账户的（写成「无账户」或空着）：去「资产」页新建一个账户，" +
-                "类型选「应付债务」，名字填「未指定付款来源」，回来点上面的「对应到已有账户」选它。",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            text = "· 如果那张卡本来就有、只是名字不一样，直接在下面把它对应过去就行，不用新建。",
+            text = "如果那张卡本来就有、只是名字不一样，直接在下面把它对应过去就行，不用新建。",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

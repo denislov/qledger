@@ -16,11 +16,13 @@ import com.qmgrjx.ledger.core.capture.sync.WebDavBackupEngine
 import com.qmgrjx.ledger.core.datastore.UserPreferencesRepository
 import com.qmgrjx.ledger.core.domain.LedgerEngine
 import com.qmgrjx.ledger.core.model.Account
+import com.qmgrjx.ledger.core.model.AccountType
 import com.qmgrjx.ledger.core.model.AiConfig
 import com.qmgrjx.ledger.core.model.AutoCaptureRule
 import com.qmgrjx.ledger.core.model.BackupManifest
 import com.qmgrjx.ledger.core.model.Category
 import com.qmgrjx.ledger.core.model.FlowType
+import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.PendingDraft
 import com.qmgrjx.ledger.core.model.TransactionSource
 import com.qmgrjx.ledger.core.model.WebDavConfig
@@ -39,6 +41,18 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.inject.Inject
 import kotlin.coroutines.cancellation.CancellationException
+
+/**
+ * The stand-in account for repayment rows whose paying side the export never recorded.
+ *
+ * Named after what it means rather than after 一木's `无账户` sentinel: that string is data, and a
+ * renamed sentinel on the next export would silently stop matching. The user is shown this name
+ * and may point the rows somewhere else instead, so nothing depends on the two agreeing.
+ */
+internal const val UNSPECIFIED_PAYER_NAME = "未指定付款来源"
+
+/** Last in the list on purpose: a placeholder should not sit among the accounts used every day. */
+internal const val UNSPECIFIED_PAYER_SORT_ORDER = 999
 
 /**
  * The two halves of a 一木 export, and which one a file is.
@@ -593,6 +607,62 @@ class AutomationViewModel @Inject constructor(
     fun clearImportResult() { importResult.value = null }
 
     fun clearImportPreview() { importPreview.value = null }
+
+    /**
+     * How many rows the import is currently unable to attribute to a paying account.
+     *
+     * The point of the placeholder account: the *only* thing standing between the user and those
+     * rows is an account that does not exist yet. Nothing about the rows is wrong — the money did
+     * leave somewhere — so asking the user to go and construct an account by hand, with the right
+     * type and the right name, and then come back, is a lot of ceremony for one click.
+     */
+    fun createUnspecifiedPayerAccount() {
+        viewModelScope.launch {
+            val alreadyThere = uiState.value.accounts.firstOrNull {
+                it.name == UNSPECIFIED_PAYER_NAME && it.type == AccountType.PAYABLE
+            }
+            if (alreadyThere != null) {
+                statusMessage.value =
+                    "「$UNSPECIFIED_PAYER_NAME」已经有了，点上面那行的「对应到已有账户」选它就行"
+                return@launch
+            }
+
+            /*
+             * Balance starts at zero, not at the amount those rows will add up to. The rows apply
+             * their own delta when they are imported (`BalanceDeltaCalculator`: a repayment takes
+             * (amount + fee) out of the paying side), so seeding the total here as well would count
+             * it twice — the account would end at minus twice what was actually paid.
+             *
+             * ZERO is therefore not a placeholder value, it is the correct opening balance for an
+             * account whose entire history is about to be replayed from the file.
+             */
+            val createdId = runCatching {
+                ledgerEngine.saveAccount(
+                    Account(
+                        name = UNSPECIFIED_PAYER_NAME,
+                        type = AccountType.PAYABLE,
+                        balance = Money.ZERO,
+                        creditLimit = Money.ZERO,
+                        // Included in net worth on purpose: that money really is owed. Leaving it
+                        // out would hide a real debt just because we do not know which card paid.
+                        includeInNetWorth = true,
+                        icon = "payments",
+                        // The red from the account palette, so it does not look like a normal wallet.
+                        colorArgb = 0xFFC62828L,
+                        // Sorted last: a placeholder has no business appearing among the real
+                        // accounts the user scans every day.
+                        sortOrder = UNSPECIFIED_PAYER_SORT_ORDER,
+                    ),
+                )
+            }.getOrNull()
+
+            statusMessage.value = if (createdId != null && createdId > 0L) {
+                "建好了。点上面那行「对应到已有账户」，选「$UNSPECIFIED_PAYER_NAME」，那些还款就会补进来"
+            } else {
+                "这个账户没建成，稍后再试一次"
+            }
+        }
+    }
 
     /** Returns null when the export could not be produced, so the screen can explain it. */
     suspend fun exportCsvBytes(): ByteArray? =
