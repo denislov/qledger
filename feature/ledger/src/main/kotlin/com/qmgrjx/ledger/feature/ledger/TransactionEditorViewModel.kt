@@ -54,6 +54,7 @@ data class TransactionEditorState(
     val availableAccounts: List<Account> = emptyList(),
     val allTags: List<Tag> = emptyList(),
     val fxRates: List<FxRate> = emptyList(),
+    val hideAmounts: Boolean = false,
     val errorMessage: String? = null,
     val savedSuccessfully: Boolean = false,
 ) {
@@ -96,8 +97,12 @@ class TransactionEditorViewModel @Inject constructor(
         engine.observeLedgers(),
         engine.observeAccounts(),
         engine.observeCategories(),
-        combine(engine.observeTags(), engine.observeFxRates()) { t, r -> t to r },
-    ) { state, ledgers, accounts, categories, (tags, fxRates) ->
+        combine(
+            engine.observeTags(),
+            engine.observeFxRates(),
+            prefsRepo.preferences,
+        ) { tags, rates, prefs -> Triple(tags, rates, prefs) },
+    ) { state, ledgers, accounts, categories, (tags, fxRates, prefs) ->
         val activeLedger = ledgers.firstOrNull { it.id == state.ledgerId } ?: ledgers.firstOrNull()
         val scopedAccounts = if (activeLedger?.isIsolatedAssets == true) {
             accounts.filter { it.scopeLedgerId == activeLedger.id }
@@ -139,6 +144,7 @@ class TransactionEditorViewModel @Inject constructor(
             selectedRootCategoryId = resolvedRootId,
             allTags = tags,
             fxRates = fxRates,
+            hideAmounts = prefs.hideAmounts,
         )
     }.stateIn(
         scope = viewModelScope,

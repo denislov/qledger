@@ -37,11 +37,23 @@ data class LedgerUiState(
     val yearMonth: YearMonth = YearMonth.now(),
     val summary: PeriodSummary = PeriodSummary("CNY", Money.ZERO, Money.ZERO),
     val dayGroups: List<DayTransactionGroup> = emptyList(),
+    /**
+     * Every day of the month, unaffected by the day the user picked. The calendar draws from
+     * this, so picking one day never blanks out the rest of the month's marks.
+     */
+    val calendarDayGroups: List<DayTransactionGroup> = emptyList(),
+    val selectedDayGroup: DayTransactionGroup? = null,
     val hideAmounts: Boolean = false,
     val searchQuery: String = "",
     val isCalendarView: Boolean = false,
     val selectedCalendarDay: Int? = null,
-)
+) {
+    val isSearching: Boolean get() = searchQuery.isNotBlank()
+
+    val recordCount: Int get() = dayGroups.sumOf { it.items.size }
+
+    val monthRecordCount: Int get() = calendarDayGroups.sumOf { it.items.size }
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
@@ -71,7 +83,7 @@ class LedgerViewModel @Inject constructor(
         Triple(active?.id ?: 1L, month, query.trim())
     }.flatMapLatest { (ledgerId, month, query) ->
         if (query.isNotEmpty()) {
-            // Cross-month full-ledger FTS4 search when user types a search query
+            // A search looks through the whole ledger, not only the month on screen.
             engine.searchTransactionsFts(ledgerId, query)
         } else {
             val zone = ZoneId.systemDefault()
@@ -92,6 +104,24 @@ class LedgerViewModel @Inject constructor(
         val currency = activeLedger?.defaultCurrency ?: prefs.baseCurrency
         val zone = ZoneId.systemDefault()
 
+        fun groupByDay(source: List<TransactionDetail>): List<DayTransactionGroup> =
+            source.groupBy { detail ->
+                Instant.ofEpochMilli(detail.transaction.occurredAtEpochMs).atZone(zone).toLocalDate()
+            }.entries
+                .sortedByDescending { it.key }
+                .map { (date, items) ->
+                    // Day subtotals reuse the monthly rule, so the rows always add up to the header.
+                    val daySummary = AnalyticsCalculator.computePeriodSummary(items, currency, fxRates)
+                    DayTransactionGroup(
+                        date = date,
+                        expenseTotal = daySummary.totalExpense,
+                        incomeTotal = daySummary.totalIncome,
+                        items = items,
+                    )
+                }
+
+        val allGroups = groupByDay(transactions)
+
         val filtered = transactions.filter { detail ->
             val matchesQuery = query.isBlank() || listOf(
                 detail.category?.name.orEmpty(),
@@ -105,38 +135,36 @@ class LedgerViewModel @Inject constructor(
                 detail.tags.joinToString(" ") { it.name },
             ).any { it.contains(query, ignoreCase = true) }
 
-            val matchesDay = !calendarMode || selectedDay == null ||
+            // A search spans months, so a leftover calendar day must not silently narrow it.
+            val matchesDay = query.isNotBlank() || !calendarMode || selectedDay == null ||
                 Instant.ofEpochMilli(detail.transaction.occurredAtEpochMs).atZone(zone).dayOfMonth == selectedDay
 
             matchesQuery && matchesDay
         }
 
-        val summary = AnalyticsCalculator.computePeriodSummary(transactions, currency, fxRates)
+        // Month view: the header keeps describing the whole month even when the calendar has
+        // narrowed the list to one day. Search view: the header must agree with the visible
+        // matches, so it is computed from the same filtered set the count comes from.
+        val summary = AnalyticsCalculator.computePeriodSummary(
+            if (query.isBlank()) transactions else filtered,
+            currency,
+            fxRates,
+        )
 
-        // Day subtotals must use the exact same rule as the monthly summary, otherwise the
-        // rows cannot add up to the header. Reuse computePeriodSummary per day.
-        val byDay = filtered.groupBy { detail ->
-            Instant.ofEpochMilli(detail.transaction.occurredAtEpochMs).atZone(zone).toLocalDate()
+        val selectedGroup = if (calendarMode && selectedDay != null) {
+            allGroups.firstOrNull { it.date.dayOfMonth == selectedDay }
+        } else {
+            null
         }
-
-        val groups = byDay.entries
-            .sortedByDescending { it.key }
-            .map { (date, items) ->
-                val daySummary = AnalyticsCalculator.computePeriodSummary(items, currency, fxRates)
-                DayTransactionGroup(
-                    date = date,
-                    expenseTotal = daySummary.totalExpense,
-                    incomeTotal = daySummary.totalIncome,
-                    items = items,
-                )
-            }
 
         LedgerUiState(
             activeLedger = activeLedger,
             allLedgers = allLedgers,
             yearMonth = month,
             summary = summary,
-            dayGroups = groups,
+            dayGroups = groupByDay(filtered),
+            calendarDayGroups = allGroups,
+            selectedDayGroup = selectedGroup,
             hideAmounts = prefs.hideAmounts,
             searchQuery = query,
             isCalendarView = calendarMode,
@@ -172,6 +200,10 @@ class LedgerViewModel @Inject constructor(
         searchQuery.value = query
     }
 
+    fun clearSearch() {
+        searchQuery.value = ""
+    }
+
     fun toggleCalendarView() {
         isCalendarView.value = !isCalendarView.value
         if (!isCalendarView.value) selectedCalendarDay.value = null
@@ -179,6 +211,11 @@ class LedgerViewModel @Inject constructor(
 
     fun selectCalendarDay(day: Int?) {
         selectedCalendarDay.value = if (selectedCalendarDay.value == day) null else day
+    }
+
+    /** Back to the whole month without leaving the calendar. */
+    fun clearCalendarDay() {
+        selectedCalendarDay.value = null
     }
 
     fun deleteTransaction(id: Long) {

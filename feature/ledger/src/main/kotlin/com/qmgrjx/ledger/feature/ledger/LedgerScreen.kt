@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,7 +30,9 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
@@ -37,6 +41,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,6 +49,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -55,10 +61,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.qmgrjx.ledger.core.model.Money
@@ -73,7 +80,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun LedgerScreen(
     onEditTransaction: (Long) -> Unit,
@@ -84,6 +91,8 @@ fun LedgerScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var showLedgerMenu by remember { mutableStateOf(false) }
     var showSearchBar by remember { mutableStateOf(false) }
+
+    val hasAnything = state.dayGroups.isNotEmpty()
 
     Column(modifier = modifier.fillMaxSize()) {
         TopAppBar(
@@ -102,6 +111,8 @@ fun LedgerScreen(
                                 text = state.activeLedger?.name ?: "日常账本",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                             if (state.activeLedger?.isIsolatedAssets == true) {
                                 Spacer(Modifier.width(6.dp))
@@ -131,7 +142,7 @@ fun LedgerScreen(
                             DropdownMenuItem(
                                 text = {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(ledger.name)
+                                        Text(ledger.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         if (ledger.isIsolatedAssets) {
                                             Spacer(Modifier.width(8.dp))
                                             Text(
@@ -154,38 +165,37 @@ fun LedgerScreen(
             actions = {
                 IconButton(onClick = {
                     showSearchBar = !showSearchBar
-                    if (!showSearchBar) viewModel.updateSearchQuery("")
+                    if (!showSearchBar) viewModel.clearSearch()
                 }) {
                     Icon(
                         imageVector = if (showSearchBar) Icons.Rounded.Close else Icons.Rounded.Search,
-                        contentDescription = "搜索",
+                        contentDescription = if (showSearchBar) "关闭搜索" else "搜索",
                     )
                 }
                 IconButton(onClick = viewModel::toggleCalendarView) {
                     Icon(
                         imageVector = if (state.isCalendarView) Icons.AutoMirrored.Rounded.FormatListBulleted else Icons.Rounded.CalendarMonth,
-                        contentDescription = "切换日历视图",
+                        contentDescription = if (state.isCalendarView) "切成列表" else "日历视图",
                     )
                 }
                 IconButton(onClick = viewModel::toggleHideAmounts) {
                     Icon(
                         imageVector = if (state.hideAmounts) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                        contentDescription = "隐藏金额",
+                        contentDescription = if (state.hideAmounts) "显示金额" else "隐藏金额",
                     )
                 }
             },
         )
 
         if (showSearchBar) {
-            OutlinedTextField(
+            SearchBarRow(
                 value = state.searchQuery,
                 onValueChange = viewModel::updateSearchQuery,
-                placeholder = { Text("搜索分类、商家、备注、标签或成员...") },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                onClear = viewModel::clearSearch,
+                onClose = {
+                    viewModel.clearSearch()
+                    showSearchBar = false
+                },
             )
         }
 
@@ -194,63 +204,79 @@ fun LedgerScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item(key = "hero_summary") {
-                MonthSummaryCard(
-                    yearMonth = state.yearMonth,
-                    summary = state.summary,
-                    hideAmounts = state.hideAmounts,
-                    onPreviousMonth = viewModel::previousMonth,
-                    onNextMonth = viewModel::nextMonth,
-                )
-            }
-
-            item(key = "quick_add_bar") {
-                Button(
-                    onClick = onAddTransaction,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("添加一条新记账", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                }
-            }
-
-            if (state.isCalendarView) {
-                item(key = "calendar_grid") {
-                    MonthCalendarCard(
-                        yearMonth = state.yearMonth,
-                        dayGroups = state.dayGroups,
-                        selectedDay = state.selectedCalendarDay,
+            if (state.isSearching) {
+                item(key = "search_summary") {
+                    SearchSummaryCard(
+                        query = state.searchQuery,
+                        matchCount = state.recordCount,
+                        summary = state.summary,
                         hideAmounts = state.hideAmounts,
-                        onSelectDay = viewModel::selectCalendarDay,
+                        onClear = viewModel::clearSearch,
                     )
                 }
-            }
+            } else {
+                item(key = "hero_summary") {
+                    MonthSummaryCard(
+                        yearMonth = state.yearMonth,
+                        summary = state.summary,
+                        recordCount = state.monthRecordCount,
+                        hideAmounts = state.hideAmounts,
+                        onPreviousMonth = viewModel::previousMonth,
+                        onNextMonth = viewModel::nextMonth,
+                    )
+                }
 
-            if (state.dayGroups.isEmpty()) {
-                item(key = "empty") {
-                    Box(
+                item(key = "quick_add_bar") {
+                    Button(
+                        onClick = onAddTransaction,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 48.dp),
-                        contentAlignment = Alignment.Center,
+                            .height(48.dp),
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = "本月还没有记账记录",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = "点击右下角 + 按钮，3 秒记一笔",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.outline,
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("记一笔", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
+                if (state.isCalendarView) {
+                    item(key = "calendar_grid") {
+                        MonthCalendarCard(
+                            yearMonth = state.yearMonth,
+                            dayGroups = state.calendarDayGroups,
+                            selectedDay = state.selectedCalendarDay,
+                            hideAmounts = state.hideAmounts,
+                            onSelectDay = viewModel::selectCalendarDay,
+                        )
+                    }
+                    state.selectedDayGroup?.let { group ->
+                        item(key = "selected_day_${group.date.dayOfMonth}") {
+                            SelectedDayBar(
+                                path = "${group.date.monthValue}月${group.date.dayOfMonth}日",
+                                count = group.items.size,
+                                onShowWholeMonth = viewModel::clearCalendarDay,
                             )
                         }
+                    }
+                }
+            }
+
+            if (!hasAnything) {
+                item(key = "empty") {
+                    if (state.isSearching) {
+                        SearchEmptyState(
+                            query = state.searchQuery,
+                            onClearSearch = viewModel::clearSearch,
+                            onAddTransaction = onAddTransaction,
+                        )
+                    } else {
+                        MonthEmptyState(
+                            yearMonth = state.yearMonth,
+                            isCalendarView = state.isCalendarView && state.selectedCalendarDay != null,
+                            onAddTransaction = onAddTransaction,
+                            onShowWholeMonth = viewModel::clearCalendarDay,
+                        )
                     }
                 }
             } else {
@@ -265,6 +291,115 @@ fun LedgerScreen(
                         onClickItem = onEditTransaction,
                     )
                 }
+
+                // A month with one or two records leaves a lot of blank space that reads as a
+                // rendering fault. Fill it with something worth saying instead. Never during a
+                // search, where a low count means "few matches", not "few records".
+                if (!state.isSearching && state.recordCount in 1..4) {
+                    item(key = "thin_month_hint") {
+                        ThinMonthHint(
+                            count = state.recordCount,
+                            onAddTransaction = onAddTransaction,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchBarRow(
+    value: String,
+    onValueChange: (String) -> Unit,
+    onClear: () -> Unit,
+    onClose: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 8.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            placeholder = { Text("搜分类、商家、备注或标签", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            leadingIcon = {
+                Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+            },
+            trailingIcon = {
+                if (value.isNotEmpty()) {
+                    IconButton(onClick = onClear) {
+                        Icon(Icons.Rounded.Close, contentDescription = "清空关键词", modifier = Modifier.size(18.dp))
+                    }
+                }
+            },
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = onClose) {
+            Text("取消")
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SearchSummaryCard(
+    query: String,
+    matchCount: Int,
+    summary: com.qmgrjx.ledger.core.model.PeriodSummary,
+    hideAmounts: Boolean,
+    onClear: () -> Unit,
+) {
+    val financeColors = LocalFinanceColors.current
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = if (matchCount > 0) "「$query」找到 $matchCount 笔" else "「$query」没有找到",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = if (matchCount > 0) "结果包含所有月份的记录，点任意一条可以修改。" else "换一个词试试，比如商店名或分类名。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (matchCount > 0) {
+                Spacer(Modifier.height(10.dp))
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "收入合计 ${summary.totalIncome.format(summary.currencyCode, hideAmount = hideAmounts)}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = financeColors.income,
+                    )
+                    Text(
+                        text = "支出合计 ${summary.totalExpense.format(summary.currencyCode, hideAmount = hideAmounts)}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = financeColors.expense,
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            FilledTonalButton(
+                onClick = onClear,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(if (matchCount > 0) "退出搜索，看本月明细" else "清除关键词")
             }
         }
     }
@@ -274,6 +409,7 @@ fun LedgerScreen(
 private fun MonthSummaryCard(
     yearMonth: YearMonth,
     summary: com.qmgrjx.ledger.core.model.PeriodSummary,
+    recordCount: Int,
     hideAmounts: Boolean,
     onPreviousMonth: () -> Unit,
     onNextMonth: () -> Unit,
@@ -294,49 +430,37 @@ private fun MonthSummaryCard(
             .padding(horizontal = 18.dp, vertical = 16.dp),
     ) {
         Column {
+            // Month stepper gets its own line so nothing is squeezed at larger text sizes.
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("本月收入", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = summary.totalIncome.format(summary.currencyCode, showSymbol = false, hideAmount = hideAmounts),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = financeColors.income,
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("本月结余", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = summary.netFlow.format(summary.currencyCode, showSign = true, showSymbol = false, hideAmount = hideAmounts),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onPreviousMonth, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "上月", modifier = Modifier.size(18.dp))
+                    IconButton(onClick = onPreviousMonth, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "上月", modifier = Modifier.size(20.dp))
                     }
                     Text(
-                        text = "${yearMonth.monthValue}月",
+                        text = "${yearMonth.year}年${yearMonth.monthValue}月",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
                     )
-                    IconButton(onClick = onNextMonth, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "下月", modifier = Modifier.size(18.dp))
+                    IconButton(onClick = onNextMonth, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "下月", modifier = Modifier.size(20.dp))
                     }
                 }
+                Text(
+                    text = if (recordCount > 0) "共 $recordCount 笔" else "还没有记录",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(8.dp))
             Text(
-                text = "本月支出(${summary.currencyCode})",
+                text = "本月支出",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -345,8 +469,65 @@ private fun MonthSummaryCard(
                 text = summary.totalExpense.format(summary.currencyCode, hideAmount = hideAmounts),
                 style = MaterialTheme.typography.displaySmall,
                 color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+            Spacer(Modifier.height(12.dp))
+            // Stacked rather than side-by-side: two long numbers in two columns cannot both
+            // fit at font_scale 1.3 without one of them being clipped.
+            StatLine(
+                label = "本月收入",
+                value = summary.totalIncome.format(summary.currencyCode, hideAmount = hideAmounts),
+                valueColor = financeColors.income,
+            )
+            Spacer(Modifier.height(6.dp))
+            StatLine(
+                label = "本月结余",
+                value = summary.netFlow.format(summary.currencyCode, showSign = true, hideAmount = hideAmounts),
+                valueColor = MaterialTheme.colorScheme.onSurface,
             )
         }
+    }
+}
+
+@Composable
+private fun Dot(color: Color) {
+    Box(
+        modifier = Modifier
+            .size(4.dp)
+            .clip(CircleShape)
+            .background(color),
+    )
+}
+
+@Composable
+private fun StatLine(
+    label: String,
+    value: String,
+    valueColor: Color,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = valueColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 
@@ -362,6 +543,10 @@ private fun MonthCalendarCard(
     val firstDayOfWeek = yearMonth.atDay(1).dayOfWeek.value % 7 // Sun = 0
     val daysInMonth = yearMonth.lengthOfMonth()
     val financeColors = LocalFinanceColors.current
+    val today = remember(yearMonth) {
+        val now = java.time.LocalDate.now()
+        if (YearMonth.from(now) == yearMonth) now.dayOfMonth else null
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -369,6 +554,12 @@ private fun MonthCalendarCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
+            Text(
+                text = if (selectedDay == null) "点一天，只看那一天的账" else "正在看 $selectedDay 日 · 再点一下取消",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 4.dp, bottom = 6.dp),
+            )
             Row(modifier = Modifier.fillMaxWidth()) {
                 listOf("日", "一", "二", "三", "四", "五", "六").forEach { d ->
                     Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
@@ -392,6 +583,7 @@ private fun MonthCalendarCard(
                         if (day in 1..daysInMonth) {
                             val group = byDay[day]
                             val isSelected = selectedDay == day
+                            val hasRecords = group != null
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
@@ -399,40 +591,51 @@ private fun MonthCalendarCard(
                                     .padding(2.dp)
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(
-                                        if (isSelected) MaterialTheme.colorScheme.primaryContainer
-                                        else Color.Transparent,
+                                        when {
+                                            isSelected -> MaterialTheme.colorScheme.primaryContainer
+                                            hasRecords -> MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f)
+                                            else -> Color.Transparent
+                                        },
                                     )
                                     .border(
-                                        width = if (isSelected) 1.dp else 0.dp,
-                                        color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                        width = if (isSelected) 1.5.dp else if (day == today) 1.dp else 0.dp,
+                                        color = when {
+                                            isSelected -> MaterialTheme.colorScheme.primary
+                                            day == today -> MaterialTheme.colorScheme.outline
+                                            else -> Color.Transparent
+                                        },
                                         shape = RoundedCornerShape(10.dp),
                                     )
                                     .clickable { onSelectDay(day) },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
+                                ) {
                                     Text(
                                         text = day.toString(),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (group != null) FontWeight.Bold else FontWeight.Normal,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (hasRecords || isSelected) FontWeight.Bold else FontWeight.Normal,
+                                        maxLines = 1,
+                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.onSurface,
                                     )
-                                    if (group != null && group.expenseTotal.isPositive) {
-                                        Text(
-                                            text = if (hideAmounts) "**" else "-${group.expenseTotal.formatPlain(0)}",
-                                            fontSize = 9.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Clip,
-                                            color = financeColors.expense,
-                                        )
-                                    }
-                                    if (group != null && group.incomeTotal.isPositive) {
-                                        Text(
-                                            text = if (hideAmounts) "**" else "+${group.incomeTotal.formatPlain(0)}",
-                                            fontSize = 9.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Clip,
-                                            color = financeColors.income,
-                                        )
+                                    // Dots instead of tiny amounts: a number inside a cell this
+                                    // small is unreadable, and at larger text sizes it clips.
+                                    if (group != null) {
+                                        Spacer(Modifier.height(3.dp))
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            if (group.expenseTotal.isPositive) {
+                                                Dot(if (hideAmounts) MaterialTheme.colorScheme.outline else financeColors.expense)
+                                            }
+                                            if (group.incomeTotal.isPositive) {
+                                                Dot(if (hideAmounts) MaterialTheme.colorScheme.outline else financeColors.income)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -447,6 +650,192 @@ private fun MonthCalendarCard(
 }
 
 @Composable
+private fun SelectedDayBar(
+    path: String,
+    count: Int,
+    onShowWholeMonth: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.CalendarMonth,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = if (count > 0) "只看 $path · $count 笔" else "只看 $path",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            TextButton(onClick = onShowWholeMonth) {
+                Text("看整月")
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonthEmptyState(
+    yearMonth: YearMonth,
+    isCalendarView: Boolean,
+    onAddTransaction: () -> Unit,
+    onShowWholeMonth: () -> Unit,
+) {
+    EmptyStateContainer(
+        icon = Icons.AutoMirrored.Rounded.ReceiptLong,
+        title = if (isCalendarView) "这一天还没有账" else "${yearMonth.monthValue}月还没有账",
+        body = if (isCalendarView) {
+            "换一天看看，或者把这一天的花销记下来。"
+        } else {
+            "第一次记账只要三步：填金额、选分类、点保存。"
+        },
+        primaryLabel = "记一笔",
+        onPrimary = onAddTransaction,
+        secondaryLabel = if (isCalendarView) "看整月" else null,
+        onSecondary = onShowWholeMonth,
+    )
+}
+
+@Composable
+private fun SearchEmptyState(
+    query: String,
+    onClearSearch: () -> Unit,
+    onAddTransaction: () -> Unit,
+) {
+    EmptyStateContainer(
+        icon = Icons.Rounded.SearchOff,
+        title = "没有找到「$query」",
+        body = "可能拼写不一样，或者在别的账本里。试试少输几个字，比如只输商店名。",
+        primaryLabel = "清除关键词，看本月明细",
+        onPrimary = onClearSearch,
+        secondaryLabel = "记一笔新的",
+        onSecondary = onAddTransaction,
+    )
+}
+
+@Composable
+private fun EmptyStateContainer(
+    icon: ImageVector,
+    title: String,
+    body: String,
+    primaryLabel: String,
+    onPrimary: () -> Unit,
+    secondaryLabel: String? = null,
+    onSecondary: (() -> Unit)? = null,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(16.dp))
+            Button(
+                onClick = onPrimary,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp),
+            ) {
+                Text(primaryLabel, fontWeight = FontWeight.SemiBold)
+            }
+            if (secondaryLabel != null && onSecondary != null) {
+                Spacer(Modifier.height(4.dp))
+                TextButton(onClick = onSecondary, modifier = Modifier.fillMaxWidth()) {
+                    Text(secondaryLabel)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThinMonthHint(
+    count: Int,
+    onAddTransaction: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        ),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 20.dp)) {
+            Text(
+                text = if (count == 1) "这个月只记了 1 笔" else "这个月只记了 $count 笔",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "不是每个月都花得多，漏记也正常。补上一两笔，这个月的数字就更准了。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(12.dp))
+            FilledTonalButton(
+                onClick = onAddTransaction,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("补记一笔")
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun DayTransactionCard(
     group: DayTransactionGroup,
     currencyCode: String,
@@ -460,12 +849,12 @@ private fun DayTransactionCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
         Column(modifier = Modifier.padding(vertical = 8.dp)) {
-            Row(
+            FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
                     text = "${group.date.monthValue}月${group.date.dayOfMonth}日 $weekLabel",
@@ -473,21 +862,19 @@ private fun DayTransactionCard(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (group.expenseTotal.isPositive) {
-                        Text(
-                            text = "支 ${group.expenseTotal.format(currencyCode, hideAmount = hideAmounts)}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (group.incomeTotal.isPositive) {
-                        Text(
-                            text = "收 ${group.incomeTotal.format(currencyCode, hideAmount = hideAmounts)}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                if (group.expenseTotal.isPositive) {
+                    Text(
+                        text = "支 ${group.expenseTotal.format(currencyCode, hideAmount = hideAmounts)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (group.incomeTotal.isPositive) {
+                    Text(
+                        text = "收 ${group.incomeTotal.format(currencyCode, hideAmount = hideAmounts)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
 
