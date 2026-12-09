@@ -70,8 +70,8 @@ enum class SettingsSubPage {
  * Level-1 "我的" screen.
  *
  * Every row here is named after the thing the user is trying to do ("云端备份", "币种与汇率"),
- * not after the technology behind it. Where a technical name is still worth keeping for power
- * users (WebDAV, AES), it appears as a quiet third line instead of the headline.
+ * not after the technology behind it. No product or protocol name appears on this page at all:
+ * a household user does not know what a WebDAV endpoint is, and does not need to.
  */
 @Composable
 fun SettingsScreen(
@@ -244,7 +244,7 @@ fun SettingsScreen(
                     } else {
                         "网盘同步 · 备份到坚果云 / Nextcloud / 自家 NAS"
                     },
-                    techNote = "WebDAV 加密同步",
+                    techNote = "备份文件在网盘里也是加了密码的，别人打不开",
                     trailingText = if (backupConfigured) "已开启" else "未开启",
                     onClick = { onOpenAutomation(3) },
                 )
@@ -253,7 +253,7 @@ fun SettingsScreen(
                     icon = Icons.Rounded.Backup,
                     title = "换机备份",
                     subtitle = "导出一个加密文件，换手机时原样还原",
-                    techNote = "本地加密备份",
+                    techNote = "文件加了密码，只有你能打开",
                     onClick = { onOpenAutomation(3) },
                 )
                 MenuDivider()
@@ -329,7 +329,7 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        "备份可选：导出加密文件到手机，或经 WebDAV 同步到自己的网盘。",
+                        "备份可选：导出一份加密文件放在手机上，或同步到你自己的网盘。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -405,8 +405,8 @@ private fun MenuGroupCard(
 }
 
 /**
- * One navigable row. [techNote] is the optional technical name shown quietly under the plain
- * description, so a power user can still find "WebDAV" without it being the headline.
+ * One navigable row. [techNote] is an optional second description line for a benefit that does
+ * not fit in [subtitle]; it carries plain wording only, never a protocol or product name.
  */
 @Composable
 private fun MenuRowItem(
