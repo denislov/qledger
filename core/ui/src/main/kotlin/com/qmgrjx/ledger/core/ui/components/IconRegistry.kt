@@ -91,8 +91,6 @@ object IconRegistry {
         "loan" -> Icons.Rounded.RequestQuote
         "mortgage" -> Icons.Rounded.Apartment
         "prepaid" -> Icons.Rounded.CardMembership
-        "provident_fund" -> Icons.Rounded.Savings
-        "social_security" -> Icons.Rounded.HealthAndSafety
         "valuable" -> Icons.Rounded.Devices
         "chat_wallet" -> Icons.AutoMirrored.Rounded.Chat
         "pay_wallet" -> Icons.Rounded.AccountBalanceWallet

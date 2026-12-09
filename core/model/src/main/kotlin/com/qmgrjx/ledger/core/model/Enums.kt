@@ -17,9 +17,7 @@ enum class AccountType(
     RECEIVABLE("应收债权", "债权债务", false),
     PAYABLE("应付债务", "债权债务", true),
     FIXED_ASSET("固定资产", "其他资产", false),
-    PROVIDENT_FUND("公积金", "其他资产", false),
-    SOCIAL_SECURITY("社保医保", "其他资产", false),
-    VALUABLE("物品资产", "其他资产", false),
+    VALUABLE("二手货物", "其他资产", false),
 }
 
 enum class TransactionType(val displayNameZh: String) {

@@ -342,8 +342,6 @@ class AssetsViewModel @Inject constructor(
             AccountType.RECEIVABLE -> "savings"
             AccountType.PAYABLE -> "payments"
             AccountType.FIXED_ASSET -> "home"
-            AccountType.PROVIDENT_FUND -> "provident_fund"
-            AccountType.SOCIAL_SECURITY -> "social_security"
             AccountType.VALUABLE -> "valuable"
         }
 
@@ -360,8 +358,6 @@ class AssetsViewModel @Inject constructor(
             AccountType.RECEIVABLE -> 0xFF00838FL
             AccountType.PAYABLE -> 0xFFC62828L
             AccountType.FIXED_ASSET -> 0xFF546E7AL
-            AccountType.PROVIDENT_FUND -> 0xFF558B2FL
-            AccountType.SOCIAL_SECURITY -> 0xFF2E7D32L
             AccountType.VALUABLE -> 0xFF9E7C2AL
         }
     }

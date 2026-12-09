@@ -1341,13 +1341,13 @@ private val LIMITED_TYPES = setOf(
 )
 
 /**
- * One chip per distinct picture. `wallet`/`cash`/`pay_wallet` all draw the same wallet, so only
- * one of them is offered — three identical chips would be a choice that isn't one.
+ * One chip per *distinct picture*: `wallet`/`cash`/`pay_wallet` all draw the same wallet, so only
+ * one is offered. Labels are distinct too — two chips that look and read the same are not a choice.
  */
 private val ACCOUNT_ICON_KEYS = listOf(
     "bank", "credit_card", "credit_pay", "loan", "mortgage", "prepaid",
-    "wallet", "trending_up", "savings", "payments", "home",
-    "provident_fund", "social_security", "valuable", "favorite", "work",
+    "wallet", "trending_up", "savings", "payments", "home", "valuable",
+    "favorite", "work", "transfer", "chat_wallet",
 )
 
 private val ACCOUNT_COLORS = listOf(
@@ -1467,7 +1467,7 @@ private fun AccountEditorDialog(
                     }
                 }
                 Text(
-                    text = "选中的是「${type.groupNameZh}」",
+                    text = typeHintFor(type),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.outline,
                 )
@@ -1536,7 +1536,7 @@ private fun AccountEditorDialog(
                             billDayBad -> "请输入 1 到 31 之间的数字。"
                             billDayFolded ->
                                 "29–31 号这次先记成 28 号：账单周期按 28 号算，基本等于月末，只有跨月那几笔可能差一两天。存好后这里会显示 28。"
-                            else -> "每月 1–28 号。29–31 号出账单的卡也能直接填，填了会告诉你按几号记。"
+                            else -> "每月 1–28 号。29 号及以后会记成 28 号（约等于月末），不会报错。"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (billDayBad) {
@@ -1558,7 +1558,7 @@ private fun AccountEditorDialog(
                             repayDayBad -> "请输入 1 到 31 之间的数字。"
                             repayDayFolded ->
                                 "29–31 号这次先记成 28 号：还款提醒会在 28 号提前一点到，不会晚于你的宽限期。存好后这里会显示 28。"
-                            else -> "每月 1–28 号。还款日恰好在 29–31 号的，也能直接填。"
+                            else -> "每月 1–28 号。29 号及以后会记成 28 号（提醒提前一点点）。"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (repayDayBad) {
@@ -1760,6 +1760,27 @@ private fun draftSummary(
     return parts.joinToString(" · ")
 }
 
+/**
+ * What the chosen type actually means for this form. The group name alone ("流动资金") repeats
+ * for four different types, so it told the user nothing; this says what they will be able to do
+ * with the account once it exists.
+ */
+private fun typeHintFor(type: AccountType): String = when (type) {
+    AccountType.CASH -> "手上的现金，只有余额"
+    AccountType.BANK -> "银行卡、存折，只有余额"
+    AccountType.E_WALLET -> "微信、支付宝这类钱包，只有余额"
+    AccountType.PREPAID -> "饭卡、交通卡、会员卡，钱先充进去再花"
+    AccountType.CREDIT_CARD -> "银行信用卡，能填额度和每月账单日"
+    AccountType.CREDIT_PAY -> "花呗、白条、分付，有额度也出账单"
+    AccountType.LOAN -> "借呗、微粒贷这类借款，能填额度和还款日"
+    AccountType.MORTGAGE -> "房贷、车贷这类长期贷款"
+    AccountType.INVESTMENT -> "股票、基金、理财，只有余额"
+    AccountType.RECEIVABLE -> "别人欠你的钱，只有余额"
+    AccountType.PAYABLE -> "你欠别人的钱，只有余额"
+    AccountType.FIXED_ASSET -> "房、车这类固定资产，只有余额"
+    AccountType.VALUABLE -> "闲置的数码、家具等，按估值记"
+}
+
 private fun iconLabelFor(key: String): String = when (key) {
     "wallet" -> "钱包"
     "bank" -> "银行"
@@ -1772,11 +1793,11 @@ private fun iconLabelFor(key: String): String = when (key) {
     "savings" -> "储蓄"
     "payments" -> "债务"
     "home" -> "房"
-    "provident_fund" -> "公积金"
-    "social_security" -> "社保"
-    "valuable" -> "物品"
+    "valuable" -> "数码"
     "favorite" -> "常用"
     "work" -> "工作"
+    "transfer" -> "转账"
+    "chat_wallet" -> "聊天钱包"
     else -> "其他"
 }
 
