@@ -574,7 +574,21 @@ fun AutomationScreen(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
-                                    if (state.importCompanionMissing) {
+                                    /*
+                                     * The preview card keeps this job until a commit produces a
+                                     * result card that says the same thing more accurately. After a
+                                     * partial import the preview stays on screen, so without this
+                                     * gate a 788-row import with 786 failures drew two versions of
+                                     * "the other sheet is missing" a few lines apart.
+                                     */
+                                    if (shouldShowCompanionPrompt(
+                                            companionMissing = state.importCompanionMissing,
+                                            resultExplainsCompanion = resultExplainsCompanion(
+                                                hasResult = state.importResult != null,
+                                                committed = state.committedSheetKinds,
+                                            ),
+                                        )
+                                    ) {
                                         ImportCompanionPrompt(kind = state.importSheetKind)
                                     }
                                     preview.drafts.take(5).forEach { d ->

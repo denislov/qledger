@@ -242,4 +242,88 @@ class ImportWordingTest {
         assertEquals("账单", sheetName(BillSheetKind.BILLS))
         assertEquals("转账还款", sheetName(BillSheetKind.TRANSFERS))
     }
+
+    // ---- the preview card hands over to the result card ----------------------------------------
+
+    /**
+     * Both cards were saying it. A 788-row import that fails 786 rows keeps its preview on screen
+     * (`importPreview` is only cleared when nothing failed), so the preview card and the result card
+     * drew two versions of 「另一张表还没导」 a few lines apart — the app talking to itself.
+     */
+    @Test
+    fun thePreviewCardStopsSpeakingOnceTheResultCardCan() {
+        assertFalse(
+            shouldShowCompanionPrompt(companionMissing = true, resultExplainsCompanion = true),
+        )
+    }
+
+    /**
+     * But not before that: with no result card the preview card is the only thing on screen, and
+     * 「另一张表还没导」 is exactly what the user has to know before pressing confirm.
+     */
+    @Test
+    fun thePreviewCardKeepsSpeakingWhileThereIsNoResult() {
+        assertTrue(
+            shouldShowCompanionPrompt(companionMissing = true, resultExplainsCompanion = false),
+        )
+    }
+
+    /** And it stays quiet about a file that has no companion half at all. */
+    @Test
+    fun thePreviewCardNeverSpeaksAboutAFileWithNoCompanion() {
+        assertFalse(
+            shouldShowCompanionPrompt(companionMissing = false, resultExplainsCompanion = false),
+        )
+    }
+
+    /**
+     * The two cards must agree about who is speaking, so this predicate is derived from the very
+     * function the result card renders rather than from a separate condition that could drift.
+     */
+    @Test
+    fun theResultCardSpeaksOnlyExactlyWhenItHasASentenceToShow() {
+        assertFalse(resultExplainsCompanion(hasResult = false, committed = setOf(BillSheetKind.BILLS)))
+        assertFalse(
+            resultExplainsCompanion(
+                hasResult = true,
+                committed = setOf(BillSheetKind.BILLS, BillSheetKind.TRANSFERS),
+            ),
+        )
+        assertTrue(resultExplainsCompanion(hasResult = true, committed = setOf(BillSheetKind.BILLS)))
+    }
+
+    /**
+     * The situation that produced the duplicate sentence, asserted end to end: bills committed, a
+     * result on screen, the preview block still drawn — exactly one of the two cards may speak.
+     */
+    @Test
+    fun aPartialImportSaysItOnce() {
+        val committed = setOf(BillSheetKind.BILLS)
+        assertNotNull("the result card does have something to say", missingCompanionSentence(committed))
+        assertFalse(
+            shouldShowCompanionPrompt(
+                companionMissing = true, // the preview is still for the bill sheet
+                resultExplainsCompanion = resultExplainsCompanion(
+                    hasResult = true,
+                    committed = committed,
+                ),
+            ),
+        )
+    }
+
+    /** After a rollback nothing is committed, so the result card has no half to report. */
+    @Test
+    fun aRolledBackImportLeavesTheWarningWithThePreviewCard() {
+        val committed = emptySet<BillSheetKind>()
+        assertNull(missingCompanionSentence(committed))
+        assertTrue(
+            shouldShowCompanionPrompt(
+                companionMissing = true,
+                resultExplainsCompanion = resultExplainsCompanion(
+                    hasResult = true,
+                    committed = committed,
+                ),
+            ),
+        )
+    }
 }
