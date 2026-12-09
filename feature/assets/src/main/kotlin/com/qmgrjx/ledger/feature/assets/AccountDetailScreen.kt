@@ -381,74 +381,67 @@ fun AccountDetailScreen(
             }
 
             item(key = "month_controls") {
+                // The month stepper and the filter are stacked lines, but they are plain
+                // children of this Column - not one Row inside another. Nesting the
+                // filter inside a Row next to a fillMaxWidth() sibling left it with zero
+                // width, which wrapped it into a tall invisible block (the ~220px of
+                // blank space above the list) and hid the chips entirely.
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = viewModel::previousMonth, modifier = Modifier.size(32.dp)) {
-                                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "上一月")
-                                }
-                                Text(
-                                    text = "${state.yearMonth.year}年${state.yearMonth.monthValue}月",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                IconButton(
-                                    onClick = viewModel::nextMonth,
-                                    modifier = Modifier.size(32.dp),
-                                    enabled = state.canStepForward,
-                                ) {
-                                    Icon(
-                                        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                        contentDescription = "下一月",
-                                        tint = if (state.canStepForward) {
-                                            MaterialTheme.colorScheme.onSurface
-                                        } else {
-                                            MaterialTheme.colorScheme.outlineVariant
-                                        },
-                                    )
-                                }
-                            }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = viewModel::previousMonth, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "上一月")
                         }
-
-                        // The filter sits on its own line: at a larger text size it would
-                        // otherwise be pushed off the right edge by the month stepper.
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        Text(
+                            text = "${state.yearMonth.year}年${state.yearMonth.monthValue}月",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        IconButton(
+                            onClick = viewModel::nextMonth,
+                            modifier = Modifier.size(32.dp),
+                            enabled = state.canStepForward,
                         ) {
-                            FlowFilter.entries.forEach { filter ->
-                                val selected = state.flowFilter == filter
-                                Surface(
-                                    onClick = { viewModel.setFlowFilter(filter) },
-                                    shape = RoundedCornerShape(9.dp),
+                            Icon(
+                                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = "下一月",
+                                tint = if (state.canStepForward) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                },
+                            )
+                        }
+                    }
+
+                    // Wraps on its own line so a larger text size cannot push it off
+                    // the right edge or clip it.
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        FlowFilter.entries.forEach { filter ->
+                            val selected = state.flowFilter == filter
+                            Surface(
+                                onClick = { viewModel.setFlowFilter(filter) },
+                                shape = RoundedCornerShape(9.dp),
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                            ) {
+                                Text(
+                                    text = filter.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                     color = if (selected) {
-                                        MaterialTheme.colorScheme.primary
+                                        MaterialTheme.colorScheme.onPrimary
                                     } else {
-                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                        MaterialTheme.colorScheme.onSurfaceVariant
                                     },
-                                ) {
-                                    Text(
-                                        text = filter.label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (selected) {
-                                            MaterialTheme.colorScheme.onPrimary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                    )
-                                }
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                )
                             }
                         }
                     }
