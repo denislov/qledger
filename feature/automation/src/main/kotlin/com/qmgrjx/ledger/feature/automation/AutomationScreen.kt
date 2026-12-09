@@ -571,6 +571,9 @@ fun AutomationScreen(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
+                                    if (state.importCompanionMissing) {
+                                        ImportCompanionPrompt(kind = state.importSheetKind)
+                                    }
                                     preview.drafts.take(5).forEach { d ->
                                         Text(
                                             text = "· " +
@@ -1556,6 +1559,55 @@ private fun ImportResultBlock(
             }
 
             OutlinedButton(onClick = onDismiss) { Text("知道了") }
+        }
+    }
+}
+
+/**
+ * Says which half of a 一木 export is on screen, and what the other half is for.
+ *
+ * Not a blocking step: some people only ever record spending in 一木 and never use its repayment
+ * feature, and stopping them would be wrong. But staying silent is worse — importing only the bill
+ * sheet leaves every credit line's debt untouched, and the screen would still report success.
+ *
+ * The warning names what actually goes missing rather than saying "some records", because "81 笔还款
+ * 没导进来，欠款不会变成 0" is something a user can act on and "部分数据未导入" is not.
+ */
+@Composable
+private fun ImportCompanionPrompt(kind: BillSheetKind?) {
+    val (title, detail) = when (kind) {
+        BillSheetKind.BILLS -> "这只是账单，还差一张「转账还款」表" to
+            "一木把还款和转账单独导出成另一个文件。只导账单的话，消费都进来了，但还款和转账没有——" +
+            "信用卡和贷款的欠款不会跟着变成 0。"
+        BillSheetKind.TRANSFERS -> "这只是转账还款，还差一张「账单」表" to
+            "消费记录在另一个文件里。只导这一张的话，还款记上了，平日的消费一条都没有。"
+        else -> return
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "把另一张表也选进来，两张一起导才算完整。如果你在一木里从没用过还款，可以只导这张。",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

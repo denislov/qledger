@@ -41,6 +41,38 @@ import javax.inject.Inject
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
+ * The two halves of a 一木 export, and which one a file is.
+ *
+ * 一木 exports spending and repayments separately. Neither file alone is a migration: without the
+ * transfer sheet every repayment is missing and no credit line's debt ever moves, and without the
+ * bill sheet all the spending is missing. Both outcomes still look like a successful import, which
+ * is why the screen has to say which half it just read.
+ */
+enum class BillSheetKind {
+    BILLS,
+    TRANSFERS,
+    ;
+
+    /**
+     * The other half of the export.
+     *
+     * Computed rather than passed to the constructor: naming TRANSFERS from BILLS's own constructor
+     * is a forward reference, which Kotlin rejects as an uninitialised entry.
+     */
+    val companion: BillSheetKind
+        get() = if (this == BILLS) TRANSFERS else BILLS
+
+    companion object {
+        /** The kind of an already-parsed file, or null when it is not a 一木 sheet at all. */
+        fun of(formatLabel: String): BillSheetKind? = when (formatLabel) {
+            "一木记账导出的账单" -> BILLS
+            "一木记账导出的转账还款" -> TRANSFERS
+            else -> null
+        }
+    }
+}
+
+/**
  * Everything the screen draws. Every string here is written for the person using the app:
  * plain sentences, never a raw exception message or an error code. Detail that support may need
  * lives in [diagnostic], which the screen only shows inside a collapsed 详情 block.
@@ -57,6 +89,22 @@ data class AutomationUiState(
     val privilegedEnabled: Boolean = false,
     val privilegedEnv: PrivilegedEnvironmentStatus = PrivilegedEnvironmentStatus(),
     val importPreview: BillImportPreview? = null,
+    /**
+     * Which of 一木's two sheets the preview on screen came from, or null for a third-party file.
+     *
+     * 一木 splits its export: a bill sheet of ordinary spending, and a separate transfer sheet of
+     * repayments and transfers. Importing only one leaves the ledger half-migrated in a way that
+     * looks finished — with only the bill sheet every repayment is missing and no credit line's
+     * debt ever changes, while the result screen still says the import succeeded.
+     */
+    val importSheetKind: BillSheetKind? = null,
+    /**
+     * True when the previewed sheet is one of 一木's pair and the other one has not been imported.
+     *
+     * Derived from the sheets actually read rather than from what the user believes they own, so
+     * it clears by itself as soon as the companion file arrives.
+     */
+    val importCompanionMissing: Boolean = false,
     val remoteManifest: BackupManifest? = null,
     /** Plain sentence shown when the cloud backup list could not be read. */
     val remoteManifestError: String? = null,
@@ -91,6 +139,8 @@ class AutomationViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val importPreview = MutableStateFlow<BillImportPreview?>(null)
+    /** Sheets already seen this session, so the companion warning clears once both have arrived. */
+    private val seenSheetKinds = MutableStateFlow<Set<BillSheetKind>>(emptySet())
     private val remoteManifest = MutableStateFlow<BackupManifest?>(null)
     private val remoteManifestError = MutableStateFlow<String?>(null)
     private val privilegedEnv = MutableStateFlow(PrivilegedEnvironmentStatus())
@@ -134,7 +184,8 @@ class AutomationViewModel @Inject constructor(
     private val importStateFlow = combine(
         importProgress,
         importResult,
-    ) { progress, result -> progress to result }
+        seenSheetKinds,
+    ) { progress, result, sheets -> Triple(progress, result, sheets) }
 
     private val transientExtFlow = combine(
         transientFlow,
@@ -165,6 +216,9 @@ class AutomationViewModel @Inject constructor(
             isBusy = tr.state.busy,
             importProgress = importState.first,
             importResult = importState.second,
+            importSheetKind = tr.state.preview?.let { BillSheetKind.of(it.formatLabel) },
+            importCompanionMissing = tr.state.preview?.let { BillSheetKind.of(it.formatLabel) }
+                ?.let { kind -> kind.companion !in importState.third } == true,
             statusMessage = tr.state.msg,
             diagnostic = tr.diag,
         )
@@ -451,6 +505,8 @@ class AutomationViewModel @Inject constructor(
                 statusMessage.value = "这个文件打不开，换一个账单文件试试"
             } else {
                 importPreview.value = preview
+                val kind = BillSheetKind.of(preview.formatLabel)
+                if (kind != null) seenSheetKinds.value = seenSheetKinds.value + kind
                 statusMessage.value = when {
                     preview.drafts.isEmpty() -> "这个文件里没找到能记账的内容，换一个试试"
                     preview.skippedRows > 0 -> "读出 ${preview.drafts.size} 条记录，另有 ${preview.skippedRows} 行没看懂、已跳过"

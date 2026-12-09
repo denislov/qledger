@@ -662,14 +662,33 @@ class BillImportExportService @Inject constructor(
     private val json: Json,
 ) {
     suspend fun previewFile(bytes: ByteArray, fileName: String): BillImportPreview = withContext(Dispatchers.IO) {
-        val rows = if (fileName.lowercase().endsWith(".xlsx")) {
-            XlsxTableReader.readFirstSheet(bytes)
-        } else {
-            val text = BillImportParser.decodeTextSmart(bytes)
-            BillImportParser.parseCsvRows(text)
+        /*
+         * Dispatched on the file's own first bytes, never on its extension.
+         *
+         * 一木 exports OLE2 `.xls`, and the previous code sent everything that was not `.xlsx` to the
+         * CSV reader. A real export through that path decoded to 24,881 lines of garbage, matched no
+         * column, and reported zero rows — while the screen said "通用银行/表格账单", which reads like
+         * a problem with the file rather than with the reader.
+         *
+         * The name is still consulted when the bytes say nothing (an empty or truncated file), so a
+         * clear "cannot open" is better than a silent zero.
+         */
+        val rows = when {
+            Biff8Reader.isBiff8(bytes) -> Biff8Reader.readFirstSheet(bytes)
+            isZipContainer(bytes) -> XlsxTableReader.readFirstSheet(bytes)
+            fileName.lowercase().endsWith(".xlsx") -> XlsxTableReader.readFirstSheet(bytes)
+            else -> {
+                val text = BillImportParser.decodeTextSmart(bytes)
+                BillImportParser.parseCsvRows(text)
+            }
         }
         BillImportParser.parseTableRows(rows)
     }
+
+    /** A ZIP local-file header, which is what an `.xlsx` really is. */
+    private fun isZipContainer(bytes: ByteArray): Boolean =
+        bytes.size >= 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte() &&
+            bytes[2] == 0x03.toByte() && bytes[3] == 0x04.toByte()
 
     /**
      * Commits parsed bill rows.
