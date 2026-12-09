@@ -609,58 +609,68 @@ class AutomationViewModel @Inject constructor(
     fun clearImportPreview() { importPreview.value = null }
 
     /**
-     * How many rows the import is currently unable to attribute to a paying account.
+     * Creates the stand-in payer if it is missing, points every unresolved payer at it, and runs
+     * the import again — one click instead of four screens.
      *
-     * The point of the placeholder account: the *only* thing standing between the user and those
-     * rows is an account that does not exist yet. Nothing about the rows is wrong — the money did
-     * leave somewhere — so asking the user to go and construct an account by hand, with the right
-     * type and the right name, and then come back, is a lot of ceremony for one click.
+     * Creating the account alone would accomplish nothing: an account hint resolves by *name*
+     * (`resolveAccountId` prefers an explicit mapping, then an exact name, then a contained name),
+     * and 一木's `无账户` or a blank cell equals "未指定付款来源" under none of those rules. So the
+     * mapping is what actually lets those rows land; the account is just its destination.
+     *
+     * Only *payer-side* gaps are mapped. A missing receiving card has charged nothing yet, and
+     * quietly parking it would invent a destination the user never chose.
+     *
+     * Balance starts at zero on purpose. The rows replay their own delta when they land
+     * (`BalanceDeltaCalculator` takes amount + fee out of the paying side), so seeding the total
+     * here as well would count it twice. Verified against the transfer sheet: the 50 unnamed payers
+     * are 55,615.15 principal + 6,418.09 fee = exactly 62,033.24.
      */
     fun createUnspecifiedPayerAccount() {
         viewModelScope.launch {
-            val alreadyThere = uiState.value.accounts.firstOrNull {
+            val hints = importResult.value
+                ?.unmatchedAccounts
+                ?.filter { !it.isTargetSide }
+                ?.map { it.accountHint }
+                ?.distinct()
+                ?: emptyList()
+
+            val existing = uiState.value.accounts.firstOrNull {
                 it.name == UNSPECIFIED_PAYER_NAME && it.type == AccountType.PAYABLE
             }
-            if (alreadyThere != null) {
-                statusMessage.value =
-                    "「$UNSPECIFIED_PAYER_NAME」已经有了，点上面那行的「对应到已有账户」选它就行"
-                return@launch
-            }
-
-            /*
-             * Balance starts at zero, not at the amount those rows will add up to. The rows apply
-             * their own delta when they are imported (`BalanceDeltaCalculator`: a repayment takes
-             * (amount + fee) out of the paying side), so seeding the total here as well would count
-             * it twice — the account would end at minus twice what was actually paid.
-             *
-             * ZERO is therefore not a placeholder value, it is the correct opening balance for an
-             * account whose entire history is about to be replayed from the file.
-             */
-            val createdId = runCatching {
+            val payerId = existing?.id ?: runCatching {
                 ledgerEngine.saveAccount(
                     Account(
                         name = UNSPECIFIED_PAYER_NAME,
                         type = AccountType.PAYABLE,
                         balance = Money.ZERO,
                         creditLimit = Money.ZERO,
-                        // Included in net worth on purpose: that money really is owed. Leaving it
-                        // out would hide a real debt just because we do not know which card paid.
+                        // Counted in net worth: that money really is owed. Hiding it because the
+                        // paying card was not recorded would understate a real debt.
                         includeInNetWorth = true,
                         icon = "payments",
-                        // The red from the account palette, so it does not look like a normal wallet.
+                        // The red of the account palette, so it does not read as a normal wallet.
                         colorArgb = 0xFFC62828L,
-                        // Sorted last: a placeholder has no business appearing among the real
-                        // accounts the user scans every day.
+                        // Last in the list: a placeholder has no business among accounts used
+                        // every day.
                         sortOrder = UNSPECIFIED_PAYER_SORT_ORDER,
                     ),
                 )
             }.getOrNull()
 
-            statusMessage.value = if (createdId != null && createdId > 0L) {
-                "建好了。点上面那行「对应到已有账户」，选「$UNSPECIFIED_PAYER_NAME」，那些还款就会补进来"
-            } else {
-                "这个账户没建成，稍后再试一次"
+            if (payerId == null || payerId <= 0L) {
+                statusMessage.value = "这个账户没建成，稍后再试一次"
+                return@launch
             }
+
+            if (hints.isEmpty()) {
+                statusMessage.value =
+                    "「$UNSPECIFIED_PAYER_NAME」已经建好了，下次导入时没有写付款账户的那些会落到它里面"
+                return@launch
+            }
+
+            accountMapping.value = accountMapping.value + hints.associateWith { payerId }
+            statusMessage.value = "建好了，正在把那 ${hints.size} 组没有付款账户的还款补进来"
+            commitBillPreview()
         }
     }
 

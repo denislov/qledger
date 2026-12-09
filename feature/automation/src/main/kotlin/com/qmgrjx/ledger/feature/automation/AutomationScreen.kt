@@ -1582,10 +1582,10 @@ private fun ImportResultBlock(
  * from the committed file, never from a constant: on the reference export this is 50 笔 / 6,418.09
  * of 8,403.73, and on any other export it is whatever that export says.
  *
- * The button creates nothing on its own — it is the user's click, and only their click, that adds
- * an account. What it removes is the ceremony: the alternative was telling someone to go to another
- * screen, construct an account of a specific type with a specific name, and come back. That is four
- * steps to fix a problem the import already understands completely.
+ * The button creates the account only because the user pressed it, and then points every
+ * payer-side gap at it and re-runs the import. Creating the account alone would achieve nothing:
+ * an account hint resolves by name, and 一木's `无账户` equals "未指定付款来源" under no rule, so the
+ * mapping is what actually lets those rows land.
  */
 @Composable
 private fun UnmatchedFeeNote(
@@ -1607,20 +1607,24 @@ private fun UnmatchedFeeNote(
         )
         if (!payerAccountExists) {
             Text(
-                text = "这些还款在一木里没记付款账户（写成「无账户」或空着）。建一个专门收它们的账户，" +
-                    "它们就能补进来：类型是「应付债务」，余额从 0 起算，那几笔会自己把欠款加上去。",
+                text = "这些还款在一木里没记付款账户（写成「无账户」或空着）。" +
+                    "点下面这个按钮，会建一个「$UNSPECIFIED_PAYER_NAME」账户把这几笔记进去。",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             OutlinedButton(onClick = onCreatePayerAccount) {
-                Text("建一个「$UNSPECIFIED_PAYER_NAME」账户")
+                Text("建一个「$UNSPECIFIED_PAYER_NAME」并补进来")
             }
         } else {
             Text(
-                text = "「$UNSPECIFIED_PAYER_NAME」已经在你的账户里了，点上面那行「对应到已有账户」选它。",
+                text = "「$UNSPECIFIED_PAYER_NAME」已经在你的账户里了，" +
+                    "点上面那行「对应到已有账户」选它就行。",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            OutlinedButton(onClick = onCreatePayerAccount) {
+                Text("把这几笔补到「$UNSPECIFIED_PAYER_NAME」里")
+            }
         }
         Text(
             text = "如果那张卡本来就有、只是名字不一样，直接在下面把它对应过去就行，不用新建。",
