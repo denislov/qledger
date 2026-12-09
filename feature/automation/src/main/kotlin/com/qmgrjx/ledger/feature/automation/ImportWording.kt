@@ -1,6 +1,7 @@
 package com.qmgrjx.ledger.feature.automation
 
 import com.qmgrjx.ledger.core.model.Account
+import com.qmgrjx.ledger.core.model.Money
 
 /**
  * The sentences the import screen says, as plain functions.
@@ -213,5 +214,30 @@ internal fun resultExplainsCompanion(
     hasResult: Boolean,
     committed: Set<BillSheetKind>,
 ): Boolean = hasResult && missingCompanionSentence(committed) != null
+
+/**
+ * One line of the 「没能导入」 list: what the row was, never where it sat.
+ *
+ * It used to read 「第 N 行」, computed as `index + 1` among the drafts. That is not the line in the
+ * user's spreadsheet — the parser drops rows first, and on the reference export 54 dropped fee rows
+ * sit among the 788 kept ones, so the number was wrong for every single row, by up to 55. A row
+ * number that is off by a few is worse than no row number: the user checks one line in Excel, sees
+ * the wrong transaction, and stops believing the count as well as the row.
+ *
+ * The amount is what is left that can actually be searched for. A batch-level failure carries no
+ * amount (0), and then the line is the reason alone rather than 「¥0.00」.
+ */
+internal fun failedRowSentence(
+    amountScaled: Long,
+    reasonText: String,
+    detail: String = "",
+): String {
+    val tail = if (detail.isNotBlank() && detail != reasonText) "（$detail）" else ""
+    return if (amountScaled == 0L) {
+        "· $reasonText$tail"
+    } else {
+        "· ${Money(amountScaled).format()}：$reasonText$tail"
+    }
+}
 
 

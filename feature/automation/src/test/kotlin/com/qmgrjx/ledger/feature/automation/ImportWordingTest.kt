@@ -326,4 +326,51 @@ class ImportWordingTest {
             ),
         )
     }
+    /**
+     * The failure line names the amount, never a row number.
+     *
+     * It used to say 「第 N 行」 from `index + 1` among the drafts. On the reference export that number
+     * was wrong for all 788 rows, because 54 dropped fee rows sit among them (drift 1..55, never 0).
+     * A wrong row number is worse than none: it sends the user to a real, different transaction.
+     */
+    @Test
+    fun aFailedRowIsNamedByItsAmountNotByAPosition() {
+        val sentence = failedRowSentence(
+            // Money keeps four decimals, so 1_265_000 is 126.50 — the unit is not "cents".
+            amountScaled = 1_265_000,
+            reasonText = "账户在清账里不存在",
+            detail = "微信钱包-零钱",
+        )
+
+        assertTrue(sentence, sentence.contains("126.50"))
+        assertTrue(sentence, sentence.contains("账户在清账里不存在"))
+        assertTrue(sentence, sentence.contains("微信钱包-零钱"))
+        assertFalse("不能出现行号", sentence.contains("行"))
+    }
+
+    /** A batch-level failure has no amount, so the line is the reason rather than 「¥0.00」. */
+    @Test
+    fun aFailureWithNoAmountDoesNotPrintZero() {
+        val sentence = failedRowSentence(
+            amountScaled = 0L,
+            reasonText = "写入时出错",
+            detail = "有 2 行没有落进任何统计，已按没进来计",
+        )
+
+        assertFalse(sentence, sentence.contains("0.00"))
+        assertTrue(sentence, sentence.contains("写入时出错"))
+        assertTrue(sentence, sentence.contains("有 2 行没有落进任何统计"))
+    }
+
+    /** The detail is dropped when it merely repeats the reason, rather than printed twice. */
+    @Test
+    fun aDetailThatRepeatsTheReasonIsNotPrintedTwice() {
+        val sentence = failedRowSentence(
+            amountScaled = 100,
+            reasonText = "金额读不出来",
+            detail = "金额读不出来",
+        )
+
+        assertEquals("· ¥0.01：金额读不出来", sentence)
+    }
 }

@@ -1620,12 +1620,14 @@ private fun ImportResultBlock(
                 )
                 summary.failures.forEach { failure ->
                     Text(
-                        text = "· 第 ${failure.rowNumber} 行：${failure.reason.explainZh()}" +
-                            if (failure.detail.isNotBlank() && failure.detail != failure.reason.explainZh()) {
-                                "（${failure.detail}）"
-                            } else {
-                                ""
-                            },
+                        // Not 「第 N 行」: the number the engine can produce is the row's position
+                        // among the attempted drafts, and on the reference export that was wrong for
+                        // all 788 rows. The amount is the one thing the user can find in their file.
+                        text = failedRowSentence(
+                            amountScaled = failure.amountScaled,
+                            reasonText = failure.reason.explainZh(),
+                            detail = failure.detail,
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

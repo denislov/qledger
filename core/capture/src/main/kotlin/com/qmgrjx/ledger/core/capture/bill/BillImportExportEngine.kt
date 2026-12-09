@@ -52,11 +52,23 @@ data class BillImportPreview(
 /**
  * One row that did not make it into the ledger, and why.
  *
- * [rowNumber] is 1-based within the file that was imported, so it matches what the user counts
- * when they scroll the spreadsheet.
+ * [draftNumber] is 1-based among the rows this import *attempted* — not the line in the
+ * spreadsheet, and it cannot be. This class is filled in by [commitDrafts], which only ever sees
+ * drafts, after the parser has already dropped the rows it could not read and the 54 fee rows the
+ * transfer sheet also carries. On the reference export those dropped rows sit among the 788 kept
+ * ones, so the gap between a draft's position and its real file line reaches 55 — and for not one
+ * of the 788 does it happen to be zero. The old documentation here claimed the opposite, and the
+ * screen printed it as 「第 N 行」, sending the user to the wrong line of their own file.
+ *
+ * So the screen prints [amountScaled] instead: something the user can search their export for, and
+ * true regardless of whether any positions line up. [draftNumber] stays for support and
+ * diagnostics, and is never shown as a row.
  */
 data class BillImportFailure(
-    val rowNumber: Int,
+    /** Position among the attempted rows. Diagnostics only — it is not a spreadsheet row. */
+    val draftNumber: Int = 0,
+    /** The amount of the row that did not land, so the user has something to look for. */
+    val amountScaled: Long = 0L,
     val reason: CaptureFailureReason,
     val detail: String,
 )
@@ -984,7 +996,8 @@ class BillImportExportService @Inject constructor(
                             }
                             if (failures.size < BillImportCommitSummary.FAILURE_SAMPLE_LIMIT) {
                                 failures += BillImportFailure(
-                                    rowNumber = index + 1,
+                                    draftNumber = index + 1,
+                                    amountScaled = draft.amountScaled,
                                     reason = failure.reason,
                                     detail = failure.detail.ifBlank { failure.accountHint },
                                 )
@@ -1010,7 +1023,7 @@ class BillImportExportService @Inject constructor(
                 rolledBack = true,
                 failures = listOf(
                     BillImportFailure(
-                        rowNumber = failedRow ?: 0,
+                        draftNumber = failedRow ?: 0,
                         reason = CaptureFailureReason.STORAGE_ERROR,
                         detail = err::class.java.simpleName +
                             (err.message?.let { ": " + it } ?: ""),
@@ -1034,7 +1047,6 @@ class BillImportExportService @Inject constructor(
             failed += unaccounted
             if (failures.size < BillImportCommitSummary.FAILURE_SAMPLE_LIMIT) {
                 failures += BillImportFailure(
-                    rowNumber = 0,
                     reason = CaptureFailureReason.STORAGE_ERROR,
                     detail = "有 $unaccounted 行没有落进任何统计，已按没进来计",
                 )
