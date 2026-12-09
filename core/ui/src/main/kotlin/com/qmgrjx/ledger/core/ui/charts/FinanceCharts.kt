@@ -155,6 +155,13 @@ fun LeaderLineDonutChart(
     )
     val stepDownAmountStyle = calloutAmountStyle.copy(fontSize = 9.sp)
 
+    // Shared by the sizing above the canvas and the drawing inside it, so the gutter reserved for
+    // a label is exactly the gutter the label is drawn into.
+    val edgePadding = 12.dp
+    val textGap = 5.dp
+    val radialExtend = 7.dp
+    val horizontalTick = 8.dp
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
@@ -178,7 +185,7 @@ fun LeaderLineDonutChart(
             .coerceAtMost(maxHeight - 14.dp)
         // Everything a label needs beyond its own text: canvas gutter, the dot-to-text gap on
         // both sides of the tick, and the tick itself.
-        val labelFurniture = 12.dp + 5.dp * 2 + 8.dp
+        val labelFurniture = edgePadding + textGap * 2 + horizontalTick
         val minGutter = 40.dp
         val roomForRing = maxWidth / 2 - labelFurniture - minGutter
         val floorOuterRadius = specOuterRadius * 0.60f
@@ -189,10 +196,10 @@ fun LeaderLineDonutChart(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val center = Offset(size.width / 2f, size.height / 2f)
             val strokePx = strokeWidth.toPx()
-            val edgePadding = 12.dp.toPx()
-            val textGap = 5.dp.toPx()
-            val radialExtend = 7.dp.toPx()
-            val horizontalTick = 8.dp.toPx()
+            val edgePaddingPx = edgePadding.toPx()
+            val textGapPx = textGap.toPx()
+            val radialExtendPx = radialExtend.toPx()
+            val horizontalTickPx = horizontalTick.toPx()
             val twoLineGap = 1.dp.toPx()
             val outerRadiusPx = outerRadius.toPx()
             val arcRadiusPx = arcRadius.toPx()
@@ -355,20 +362,24 @@ fun LeaderLineDonutChart(
             // would have let two of them overlap.
             val placed = candidates.map { item ->
                 val cosA = cos(item.midAngleRad).toFloat()
-                val radialX = center.x + cosA * (outerRadiusPx + radialExtend)
+                val radialX = center.x + cosA * (outerRadiusPx + radialExtendPx)
                 // The elbow sits on the leader line, at whatever horizontal reach the slice's own
                 // angle gives it. A slice near the top or bottom reaches almost nowhere sideways,
                 // so its tick would land on top of the ring and the label would be drawn back
                 // across the arc. Clamp the tick to the ring's bounding box instead; the leader
                 // line just gets a little longer.
                 val kneeX = if (item.isRight) {
-                    maxOf(radialX, center.x + outerRadiusPx + textGap)
+                    maxOf(radialX, center.x + outerRadiusPx + textGapPx)
                 } else {
-                    minOf(radialX, center.x - outerRadiusPx - textGap)
+                    minOf(radialX, center.x - outerRadiusPx - textGapPx)
                 }
-                val endX = if (item.isRight) kneeX + horizontalTick else kneeX - horizontalTick
-                val textLeft = if (item.isRight) endX + textGap else edgePadding
-                val textRight = if (item.isRight) size.width - edgePadding else endX - textGap
+                val endX = if (item.isRight) {
+                    kneeX + horizontalTickPx
+                } else {
+                    kneeX - horizontalTickPx
+                }
+                val textLeft = if (item.isRight) endX + textGapPx else edgePaddingPx
+                val textRight = if (item.isRight) size.width - edgePaddingPx else endX - textGapPx
                 PlacedCallout(
                     item = item,
                     kneeX = kneeX,
@@ -459,8 +470,8 @@ fun LeaderLineDonutChart(
                 )
 
                 val text = placedItem.text
-                val textLeft = if (item.isRight) placedItem.endX + textGap else edgePadding
-                val textRight = if (item.isRight) size.width - edgePadding else placedItem.endX - textGap
+                val textLeft = if (item.isRight) placedItem.endX + textGapPx else edgePaddingPx
+                val textRight = if (item.isRight) size.width - edgePaddingPx else placedItem.endX - textGapPx
                 val blockTop = (placedItem.y - text.height / 2f)
                     .coerceIn(
                         2.dp.toPx(),
