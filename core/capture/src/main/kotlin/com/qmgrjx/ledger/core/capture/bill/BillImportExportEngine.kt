@@ -951,6 +951,15 @@ class BillImportExportService @Inject constructor(
                         throw err
                     }
 
+                    /*
+                     * Every outcome must add exactly one to exactly one counter.
+                     *
+                     * This is a *statement* over an enum, so a fifth `CaptureResult` added later
+                     * would compile silently and count nothing: the row would vanish from
+                     * imported/duplicate/failed while still occupying a slot in `drafts`, and the
+                     * three numbers on screen would stop adding up to the row count with nothing
+                     * anywhere to notice. [rowShortfall] is checked after the loop for that reason.
+                     */
                     when (attempt.result) {
                         CaptureResult.COMMITTED_AUTO, CaptureResult.SAVED_AS_DRAFT -> imported++
                         CaptureResult.SKIPPED_DUPLICATE -> duplicates++
@@ -1008,6 +1017,28 @@ class BillImportExportService @Inject constructor(
                     ),
                 ),
             )
+        }
+
+        /*
+         * 每一行都必须落进三个计数之一 —— imported + duplicates + failed == drafts.size。
+         *
+         * 这条不变式本轮用掉了三次：788 行导完屏幕上出现 `0 / 0 / 786`，三个数加起来比行数少
+         * 2，而三个地方（面板、按钮、summary）没有任何一个能说明那 2 行去了哪里。它是唯一能
+         * 发现「某行走了不计数分支」的判据 —— 一旦某行消失，屏幕上每个数单看都仍然像对的。
+         *
+         * 这里不抛异常：账已经写进去了，把成功的一批因为一句读数断言而报成失败会更糟。所以
+         * failedCount 兜住差额，宁可多报一行「没进来」，也不让差额凭空不见。
+         */
+        val unaccounted = rowShortfall(imported, duplicates, failed, drafts.size)
+        if (unaccounted != 0) {
+            failed += unaccounted
+            if (failures.size < BillImportCommitSummary.FAILURE_SAMPLE_LIMIT) {
+                failures += BillImportFailure(
+                    rowNumber = 0,
+                    reason = CaptureFailureReason.STORAGE_ERROR,
+                    detail = "有 $unaccounted 行没有落进任何统计，已按没进来计",
+                )
+            }
         }
 
         onProgress(drafts.size, drafts.size)
@@ -1100,3 +1131,29 @@ class BillImportExportService @Inject constructor(
         const val PROGRESS_INTERVAL: Int = 50
     }
 }
+
+/**
+ * How many rows of a batch did not land in any counter: `imported + duplicate + failed` versus the
+ * batch size. Zero for every healthy commit; non-zero means a row left the loop without being
+ * classified, which otherwise shows up only as three numbers on screen that do not add up.
+ *
+ * Pulled out as a pure function so the invariant can be asserted without a database: the loop that
+ * produces these counts needs Room, but the arithmetic that has to close does not.
+ */
+internal fun rowShortfall(
+    imported: Int,
+    duplicate: Int,
+    failed: Int,
+    total: Int,
+): Int = total - (imported + duplicate + failed)
+
+/**
+ * The same closure, asked of a finished summary: every row of the batch is in exactly one bucket.
+ *
+ * The screen shows these three numbers side by side — 「进账本 N 笔，之前就有、跳过 N 笔，没能导入
+ * N 笔」 — and a reader is entitled to add them up. When they did not add up (788 rows reading
+ * `0 + 0 + 786`), every individual number still looked right, which is why it took a board round to
+ * notice. Asserting it here means the next such slip fails a test instead.
+ */
+internal fun BillImportCommitSummary.accountsForEveryRow(total: Int): Boolean =
+    !rolledBack && importedCount + duplicateCount + failedCount == total
