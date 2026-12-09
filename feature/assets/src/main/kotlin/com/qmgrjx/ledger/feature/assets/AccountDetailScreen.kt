@@ -77,7 +77,6 @@ import com.qmgrjx.ledger.core.ui.components.IconRegistry
 import com.qmgrjx.ledger.core.ui.theme.LocalFinanceColors
 import java.time.format.TextStyle
 import java.util.Locale
-import kotlin.math.roundToInt
 
 /**
  * Yimu-inspired account sub-page:
@@ -261,37 +260,45 @@ fun AccountDetailScreen(
                         )
 
                         if (state.isCreditCard && account?.creditLimit?.isPositive == true) {
-                            val usedRatio = (
-                                state.outstandingDebt.scaled.toFloat() /
+                            // The bar reads 可用额度, not 已用额度: with nothing owed it is full,
+                            // which is the state a user wants confirmed at a glance. The used
+                            // ratio still drives the colour, so >80% used turns it red.
+                            val available = state.creditBill?.availableCredit
+                                ?: (account.creditLimit - state.outstandingDebt).let {
+                                    if (it.isNegative) Money.ZERO else it
+                                }
+                            val availableRatio = (
+                                available.scaled.toFloat() /
                                     account.creditLimit.scaled.toFloat()
                                 ).coerceIn(0f, 1f)
-                            if (usedRatio > 0f) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Text(
-                                        text = "已用额度",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Text(
-                                        text = "${(usedRatio * 100f).roundToInt()}%",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Medium,
-                                        color = if (usedRatio > 0.8f) financeColors.expense else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                LinearProgressIndicator(
-                                    progress = { usedRatio },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(6.dp)
-                                        .clip(RoundedCornerShape(4.dp)),
-                                    color = if (usedRatio > 0.8f) financeColors.expense else accent,
-                                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            val usedRatio = 1f - availableRatio
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "可用额度",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = available.format(state.currencyCode, hideAmount = state.hideAmounts),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (usedRatio > 0.8f) financeColors.expense else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
                                 )
                             }
+                            LinearProgressIndicator(
+                                progress = { availableRatio },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(4.dp)),
+                                color = if (usedRatio > 0.8f) financeColors.expense else accent,
+                                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            )
                         }
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
@@ -361,17 +368,29 @@ fun AccountDetailScreen(
                                     modifier = Modifier.weight(1f),
                                 )
                                 Text(
+                                    // Two states only: 本期已还清 when nothing is billed, otherwise
+                                    // the countdown and the amount still to pay, which is what a
+                                    // person actually opens this page to find out.
                                     text = when {
-                                        bill.daysUntilDue > 0 -> "距还款 ${bill.daysUntilDue} 天"
-                                        bill.daysUntilDue == 0L -> "今天该还款"
-                                        else -> "还款日已过 ${-bill.daysUntilDue} 天"
+                                        bill.billedDueAmount.isZero -> "本期已还清"
+                                        bill.daysUntilDue > 0 ->
+                                            "${bill.daysUntilDue} 天后待还 " +
+                                                bill.billedDueAmount.format(state.currencyCode, hideAmount = state.hideAmounts)
+                                        bill.daysUntilDue == 0L ->
+                                            "今天待还 " + bill.billedDueAmount.format(state.currencyCode, hideAmount = state.hideAmounts)
+                                        else ->
+                                            "还款日已过 ${-bill.daysUntilDue} 天，待还 " +
+                                                bill.billedDueAmount.format(state.currencyCode, hideAmount = state.hideAmounts)
                                     },
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = if (bill.daysUntilDue <= 0L) {
+                                    color = if (bill.billedDueAmount.isZero) {
+                                        financeColors.income
+                                    } else if (bill.daysUntilDue <= 0L) {
                                         financeColors.expense
                                     } else {
                                         MaterialTheme.colorScheme.primary
                                     },
+                                    maxLines = 2,
                                 )
                             }
                             BillRow(
@@ -981,7 +1000,7 @@ private fun RepayDialog(
                 if (payableFrom.isEmpty()) {
                     Text(
                         text = if (account.scopeLedgerId != null) {
-                            "这个账户属于独立账本，只能和同一账本里的账户互相还款。先去那个账本里加一个扣款账户。"
+                            "这个账户在独立账本里。还款只会记在本账本，所以只能选本账本的账户——先去那个账本加一个扣款账户。"
                         } else {
                             "还没有可以扣款的账户，先在「资产」里加一个储蓄卡或电子钱包。"
                         },
@@ -1093,7 +1112,7 @@ private fun TransferDialog(
                 if (candidates.isEmpty()) {
                     Text(
                         text = if (account.scopeLedgerId != null) {
-                            "这个账户属于独立账本，只能转给同一账本里的账户。"
+                            "这个账户在独立账本里。转账只会记在本账本，所以只能选本账本的账户。"
                         } else {
                             "还没有其他账户可以转入，先去「资产」里加一个。"
                         },
