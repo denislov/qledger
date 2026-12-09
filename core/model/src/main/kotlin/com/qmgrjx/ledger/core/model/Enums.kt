@@ -104,6 +104,50 @@ private val REVOLVING_LIMIT_TYPES: Set<AccountType> = setOf(
     AccountType.CREDIT_PAY,
 )
 
+/**
+ * The numbers under an account that has an amount worth drawing a bar for.
+ *
+ * [spent] and [total] are built from the same two stored values for every type, but they say
+ * opposite things: on a card [spent] is 已用 and a fuller bar is worse; on a loan it is 已还 and a
+ * fuller bar means nearly done.
+ */
+data class LimitUsage(
+    val spent: Money,
+    val total: Money,
+    val isRevolving: Boolean,
+) {
+    /** 0..1. A card may be over its limit and a loan may owe more than it borrowed; neither may
+     * draw a bar past its end, and neither may draw a negative one. */
+    val ratio: Float
+        get() = if (total.isPositive) {
+            (spent.scaled.toFloat() / total.scaled.toFloat()).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+
+    /** Only a card has this. A loan's remainder is 还欠, which the row already shows as its balance. */
+    val leftToSpend: Money?
+        get() = if (!isRevolving) null else (total - spent).let { if (it.isNegative) Money.ZERO else it }
+}
+
+/**
+ * Null when there is no bar to draw: not a type with a bill, or no amount stored.
+ *
+ * For a loan, [LimitUsage.spent] is borrowed minus still-owed, i.e. how much has been repaid. A
+ * 网贷 entered on the day the money arrived has repaid 0 of 50,000 — it has not gained 50,000 of
+ * spending room, which is what the row used to say.
+ */
+fun AccountType.limitUsage(balance: Money, limit: Money): LimitUsage? {
+    if (!hasStatementCycle || !limit.isPositive) return null
+    val owed = if (balance.isNegative) balance.abs() else Money.ZERO
+    return if (hasRevolvingLimit) {
+        LimitUsage(spent = owed, total = limit, isRevolving = true)
+    } else {
+        val repaid = (limit - owed).let { if (it.isNegative) Money.ZERO else it }
+        LimitUsage(spent = repaid, total = limit, isRevolving = false)
+    }
+}
+
 enum class TransactionType(val displayNameZh: String) {
     EXPENSE("支出"),
     INCOME("收入"),

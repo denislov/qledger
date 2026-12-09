@@ -80,6 +80,7 @@ import com.qmgrjx.ledger.core.model.DebtStatus
 import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.TransactionDetail
 import com.qmgrjx.ledger.core.model.hasStatementCycle
+import com.qmgrjx.ledger.core.model.limitUsage
 import com.qmgrjx.ledger.core.model.suggestedBillingDay
 import com.qmgrjx.ledger.core.model.suggestedRepaymentDay
 import com.qmgrjx.ledger.core.ui.components.IconRegistry
@@ -1272,18 +1273,26 @@ private fun AccountRowCompact(
         // A card has to answer two questions at a glance: how much is left to spend, and how
         // much is due next. Both are derived from the balance and the limit that are already
         // stored; nothing here re-derives the statement.
-        if (account.type.hasStatementCycle && account.creditLimit.isPositive) {
-            val used = if (account.balance.isNegative) account.balance.abs() else Money.ZERO
-            val available = (account.creditLimit - used).let { if (it.isNegative) Money.ZERO else it }
-            val ratio = (used.scaled.toFloat() / account.creditLimit.scaled.toFloat()).coerceIn(0f, 1f)
+        //
+        // A loan has the same two stored numbers but they mean something else: there is no limit
+        // left to spend, only 借了多少 and 还了多少. Drawing 可用 ¥50,000 for a 网贷 that owes
+        // nothing states money that does not exist, so the two cases are built apart.
+        val usage = account.type.limitUsage(account.balance, account.creditLimit)
+        if (usage != null) {
             Spacer(Modifier.height(8.dp))
             LinearProgressIndicator(
-                progress = { ratio },
+                progress = { usage.ratio },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(5.dp)
                     .clip(RoundedCornerShape(4.dp)),
-                color = if (ratio > 0.8f) financeColors.expense else MaterialTheme.colorScheme.primary,
+                // Opposite directions on purpose: a card's bar filling up is bad news, a loan's
+                // filling up means it is nearly repaid.
+                color = when {
+                    usage.isRevolving && usage.ratio > 0.8f -> financeColors.expense
+                    !usage.isRevolving && usage.ratio >= 0.999f -> financeColors.income
+                    else -> MaterialTheme.colorScheme.primary
+                },
             )
             Spacer(Modifier.height(4.dp))
             FlowRow(
@@ -1291,17 +1300,31 @@ private fun AccountRowCompact(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
+                usage.leftToSpend?.let { left ->
+                    Text(
+                        text = "可用 ${left.format(account.currencyCode, hideAmount = hideAmounts)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Text(
-                    text = "可用 ${available.format(account.currencyCode, hideAmount = hideAmounts)}",
+                    text = if (usage.isRevolving) {
+                        "已用 ${usage.spent.format(account.currencyCode, hideAmount = hideAmounts)}" +
+                            " / ${usage.total.format(account.currencyCode, hideAmount = hideAmounts)}"
+                    } else {
+                        "已还 ${usage.spent.format(account.currencyCode, hideAmount = hideAmounts)}"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Text(
-                    text = "已用 ${used.format(account.currencyCode, hideAmount = hideAmounts)}" +
-                        " / ${account.creditLimit.format(account.currencyCode, hideAmount = hideAmounts)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                if (!usage.isRevolving) {
+                    Text(
+                        text = "${limitLabelShortFor(account.type)} " +
+                            usage.total.format(account.currencyCode, hideAmount = hideAmounts),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 if (creditBill != null) {
                     val phase = phaseOf(creditBill)
                     Text(
