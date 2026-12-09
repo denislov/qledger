@@ -471,6 +471,40 @@ class BillImportReferenceExportTest {
         )
     }
 
+    /**
+     * What the stand-in payer holds once every unresolved row has been pointed at it.
+     *
+     * 62,033.24 of repayments (principal + fee) is the number that comes to mind, and it is 118.00
+     * short. The two bill-sheet rows whose account cell is blank are ordinary spending with no fee,
+     * and a blank hint is mappable on purpose, so they land on the same account. Nothing else moves:
+     * those two rows were already inside the 842, which is why a balance anchor off by 118.00 still
+     * closes every total — the one error this test exists to catch.
+     */
+    @Test
+    fun theStandInPayerCarriesTheTwoBlankAccountRowsTooNotJustTheRepayments() {
+        val transfer = parseFixture("yimu-transfers-desensitized.csv").drafts
+        val bill = parseFixture("yimu-bills-desensitized.csv").drafts
+
+        val payerless = transfer.filter { it.suggestedAccountHint.trim() == "无账户" }
+        val repaymentOut = payerless.sumOf { it.amountScaled + it.feeScaled }
+        assertEquals("50 笔还款的本金 + 手续费", Money.parse("62033.24")!!.scaled, repaymentOut)
+
+        val blankExpense = bill.filter { it.suggestedAccountHint.isBlank() }
+        assertEquals("账单表里账户为空的那 2 行", 2, blankExpense.size)
+        assertEquals(
+            "两笔都是普通支出，没有手续费",
+            0L,
+            blankExpense.sumOf { it.feeScaled },
+        )
+        assertEquals(Money.parse("118.00")!!.scaled, blankExpense.sumOf { it.amountScaled })
+
+        assertEquals(
+            "承接账户余额 = −(62,033.24 + 118.00)",
+            Money.parse("-62151.24")!!.scaled,
+            -(repaymentOut + blankExpense.sumOf { it.amountScaled }),
+        )
+    }
+
     /** Nothing that reaches a draft is allowed to carry a negative magnitude. */
     @Test
     fun noStoredMagnitudeIsNegative() {
