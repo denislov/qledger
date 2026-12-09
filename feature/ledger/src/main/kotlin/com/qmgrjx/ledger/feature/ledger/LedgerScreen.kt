@@ -226,19 +226,10 @@ fun LedgerScreen(
                     )
                 }
 
-                item(key = "quick_add_bar") {
-                    Button(
-                        onClick = onAddTransaction,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp),
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("记一笔", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    }
-                }
+                // No add button here on purpose: the app's bottom bar carries one 记一笔 slot
+                // on every tab, and a second identical primary button above the list was pure
+                // duplication that cost 48dp of the space the records need. When the month is
+                // empty the empty-state card below still offers the action in context.
 
                 if (state.isCalendarView) {
                     item(key = "calendar_grid") {
