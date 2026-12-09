@@ -103,7 +103,7 @@ import javax.inject.Inject
 
 // Routes are unchanged on purpose: editor?txId=, investment, automation?tab=, settings_sub/{page}
 // and account/{accountId} are reachable from widgets, shortcuts and notification taps.
-private const val ROUTE_EDITOR = "editor?txId={txId}"
+private const val ROUTE_EDITOR = "editor?txId={txId}&accountId={accountId}"
 private const val ROUTE_INVESTMENT = "investment"
 private const val ROUTE_AUTOMATION = "automation?tab={tab}"
 private const val ROUTE_SETTINGS_SUB = "settings_sub/{page}"
@@ -516,6 +516,11 @@ private fun QLedgerRoot(
     val showBottomChrome = currentTab != null
 
     val openEditor: () -> Unit = { navController.navigate("editor?txId=-1") }
+    // Same editor, but started on a specific account: 记一笔 from an account's own page has to
+    // book against that account, not against whichever one happens to sort first.
+    val openEditorFor: (Long) -> Unit = { accountId ->
+        navController.navigate("editor?txId=-1&accountId=$accountId")
+    }
 
     LaunchedEffect(pendingRoute) {
         when (pendingRoute) {
@@ -602,7 +607,7 @@ private fun QLedgerRoot(
                     onEditTransaction = { txId -> navController.navigate("editor?txId=$txId") },
                     // Explicit rather than relying on the parameter's default, which falls
                     // back to onEditTransaction(-1L).
-                    onAddTransaction = openEditor,
+                    onAddTransaction = { accountId -> openEditorFor(accountId) },
                 )
             }
             composable(
@@ -666,6 +671,10 @@ private fun QLedgerRoot(
                         type = NavType.LongType
                         defaultValue = -1L
                     },
+                    navArgument("accountId") {
+                        type = NavType.LongType
+                        defaultValue = 0L
+                    },
                 ),
                 // The editor rises from the bottom: it is a modal task over the list, not a
                 // page further into it, and it is dismissed rather than popped.
@@ -681,9 +690,11 @@ private fun QLedgerRoot(
                 },
             ) { entry ->
                 val rawId = entry.arguments?.getLong("txId") ?: -1L
+                val initialAccountId = entry.arguments?.getLong("accountId") ?: 0L
                 TransactionEditorScreen(
                     transactionId = rawId.takeIf { it > 0L },
                     onDismiss = { navController.popBackStack() },
+                    initialAccountId = initialAccountId.takeIf { it > 0L },
                 )
             }
         }
