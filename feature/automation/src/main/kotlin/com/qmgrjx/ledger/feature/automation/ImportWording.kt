@@ -256,7 +256,29 @@ internal fun commitOutcomeFor(hasPreview: Boolean, isActive: Boolean): CommitOut
  * number that is off by a few is worse than no row number: the user checks one line in Excel, sees
  * the wrong transaction, and stops believing the count as well as the row.
  *
- * The amount is what is left that can actually be searched for.
+ * The amount is what is left, and it is a clue rather than a key.
+ *
+ * Numbers below are from the 788 kept rows of the reference export, and the sign convention matters
+ * enough to state: the same file yields 224, 226 or 241 unique amounts depending on whether `abs()`
+ * is applied to every row or only to the rows the parser actually unsigns. A percentage quoted
+ * without that convention is not reproducible, and this comment exists because two of us produced
+ * two different answers on the same file and both were "right".
+ *
+ * Counting what the screen really prints — magnitude for ordinary rows, sign kept for a balance
+ * correction, because that is what `BillImportExportEngine` stores — of the 788 rows the amount
+ * alone narrows the file to one row for 226 (29%), and amount plus account name, which the detail
+ * already carries, reaches 305 (39%). The rest repeat: 53 rows at ¥0.05, 48 at ¥10.00.
+ *
+ * The other conventions, for anyone re-measuring:
+ *
+ *     abs() on every row, corrections included   224 unique (28%), 305 with account, 2.60/amount
+ *     sign kept on every row                     241 unique (31%), 317 with account, 2.48/amount
+ *     as stored (this comment's numbers)         226 unique (29%), 305 with account, 2.59/amount
+ *
+ * None of this makes it worse than what it replaced.「第 N 行」 was wrong for every single row and
+ * looked exact, so it sent the user to a real but unrelated transaction; this points into the right
+ * neighbourhood and is honest about being a neighbourhood. But it is a starting point for the eye,
+ * not a search that returns one hit, and the KDoc must not promise otherwise.
  *
  * [hideAmount] is passed to [Money.format] rather than masking here, so 「隐藏金额」 behaves exactly
  * as it does everywhere else in the app instead of growing a second definition of "hidden". It
