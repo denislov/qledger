@@ -316,7 +316,8 @@ private fun AppLockGate(
                                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 )
                                 Spacer(Modifier.width(10.dp))
-                                Text("正在等待指纹或面容确认")                            } else {
+                                Text("正在等待指纹或面容确认")
+                            } else {
                                 Icon(Icons.Rounded.Fingerprint, contentDescription = null)
                                 Spacer(Modifier.width(8.dp))
                                 Text(
@@ -343,13 +344,23 @@ private fun AppLockGate(
                     }
 
                     showPinEntry -> {
+                        // The label sits above the box rather than floating inside it. With a floating
+                        // label the single line is pushed to the bottom of the field, and at
+                        // font_scale 1.3 the caret's text-selection handle then drew on top of the
+                        // bottom border. Holding the text in the middle of a taller box leaves room
+                        // for the handle underneath it at any font scale.
+                        Text(
+                            text = "PIN 码",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(6.dp))
                         OutlinedTextField(
                             value = pinInput,
                             onValueChange = {
                                 pinInput = it.filter(Char::isDigit).take(8)
                                 errorText = null
                             },
-                            label = { Text("PIN 码") },
                             placeholder = { Text("输入 4 到 8 位数字") },
                             isError = errorText != null,
                             visualTransformation = PasswordVisualTransformation(),
@@ -373,6 +384,7 @@ private fun AppLockGate(
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 76.dp)
                                 .focusRequester(pinFocus),
                         )
                         Button(
