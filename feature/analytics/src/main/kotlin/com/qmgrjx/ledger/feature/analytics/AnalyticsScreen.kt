@@ -655,9 +655,10 @@ fun AnalyticsScreen(
                                 centerLabel = centerLabel,
                                 centerSubLabel = centerTotalText,
                                 onCenterClick = { donutShowPercent = !donutShowPercent },
-                                // Inset the canvas so the outermost leader label keeps a real margin
-                                // from the card edge instead of sitting on it.
-                                modifier = Modifier.padding(horizontal = 10.dp),
+                                // Modest inset so the outermost leader label never lands on the card
+                                // edge. The chart's own clamp (edgePadding) does the real work; this adds
+                                // a little and needs to stay small so the two do not over-indent the labels.
+                                modifier = Modifier.padding(horizontal = 4.dp),
                                 chartHeight = 232.dp,
                                 donutDiameter = 128.dp,
                                 strokeWidth = 24.dp,
