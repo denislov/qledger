@@ -360,7 +360,7 @@ fun AssetsScreen(
                 item(key = "no_accounts") {
                     if (state.archivedAccounts.isNotEmpty()) {
                         EmptyPanel(
-                            title = "账户都收起来了",
+                            title = "账户都归档了",
                             body = "你现在有 ${state.archivedAccounts.size} 个已归档的账户，净资产里暂时什么都没有。" +
                                 "在下面的「已归档账户」里恢复，或者新建一个账户。",
                             actionLabel = "添加账户",
@@ -509,7 +509,7 @@ fun AssetsScreen(
                                     fontWeight = FontWeight.Medium,
                                 )
                                 Text(
-                                    text = "已收起的账户不参与净资产，可随时恢复",
+                                    text = "归档的账户不参与净资产，可随时恢复",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -1515,6 +1515,16 @@ private fun AccountEditorDialog(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                // Only when the account does not exist yet. Editing an existing account and
+                // changing its balance is deliberate, so the warning would just be noise there.
+                if (initial == null) {
+                    Text(
+                        text = "如果之后要导入历史流水，这里填 0 —— 导入会把这些流水一笔笔加上去，" +
+                            "先填了余额就会算两遍。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
             }
 
             // --- 额度与账单 ---
@@ -1693,7 +1703,7 @@ private fun AccountEditorDialog(
             ) {
                 if (onArchive != null) {
                     TextButton(onClick = onArchive) {
-                        Text("先收起来", color = MaterialTheme.colorScheme.error)
+                        Text("归档", color = MaterialTheme.colorScheme.error)
                     }
                 }
                 TextButton(onClick = onDismiss) { Text("取消") }
