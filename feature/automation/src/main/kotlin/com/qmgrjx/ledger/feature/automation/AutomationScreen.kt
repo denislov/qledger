@@ -1525,7 +1525,7 @@ private fun ImportResultBlock(
                     fontWeight = FontWeight.Medium,
                 )
                 val creatable = summary.unmatchedAccounts
-                    .filter { !it.isTargetSide && it.accountHint.isNotBlank() }
+                    .filter { !it.isTargetSide && !it.payerNotRecorded }
                 if (creatable.size > 1) {
                     // One press for the whole list. Eighteen separate presses would each re-run the
                     // file, which means eighteen passes over 869 rows before anything looks done.
@@ -1595,17 +1595,29 @@ private fun ImportResultBlock(
 }
 
 /**
- * What to do about repayment rows whose paying account could not be identified, priced.
+ * What to do about the rows 一木 never recorded a payer for, priced.
  *
- * A row count alone reads as a rounding error — "50 笔而已" — while the same rows carry most of
- * the fee, because the unnamed ones are exactly the large monthly repayments. Both numbers come
- * from the committed file, never from a constant: on the reference export this is 50 笔 / 6,418.09
- * of 8,403.73, and on any other export it is whatever that export says.
+ * Only the rows the export wrote nothing for belong here — its `无账户` sentinel or a blank cell.
+ * A name the file *did* write (`花呗`, `工商银行7232`) is an account this ledger lacks, not an
+ * unrecorded payer: that row gets its own 「新建」 button, and offering to fold it in here is how one
+ * press once mapped all 869 rows of the reference export onto a single placeholder and reported
+ * success.
+ *
+ * A row count alone reads as a rounding error — "50 笔而已" — while the same rows carry most of the
+ * fee, because the unrecorded ones are exactly the large monthly repayments. Both numbers come from
+ * the committed file, never from a constant: on the reference export's transfer sheet the fifty
+ * `无账户` rows carry 6,418.09 of the 8,403.73 fee, and on any other export it is whatever that
+ * export says.
+ *
+ * The copy never says 「上面」. The list above is truncated at five groups, and 无账户 sorts sixth by
+ * row count alone, so "the ones above" pointed at rows that were not on the screen. The sentence
+ * names what the file wrote instead, and both counts come from [payerlessGroups].
  *
  * The button creates the account only because the user pressed it, and then points every
- * payer-side gap at it and re-runs the import. Creating the account alone would achieve nothing:
- * an account hint resolves by name, and 一木's `无账户` equals "未指定付款来源" under no rule, so the
- * mapping is what actually lets those rows land.
+ * unrecorded-payer gap at it and re-runs the import. Creating the account alone would achieve
+ * nothing: an account hint resolves by *name* (`resolveAccountId` prefers an explicit mapping, then
+ * an exact name, then a contained name), and 一木's `无账户` equals 「$UNSPECIFIED_PAYER_NAME」 under no
+ * rule, so the mapping is what actually lets those rows land.
  */
 @Composable
 private fun UnmatchedFeeNote(
@@ -1613,27 +1625,32 @@ private fun UnmatchedFeeNote(
     payerAccountExists: Boolean,
     onCreatePayerAccount: () -> Unit,
 ) {
-    val cost = summary.payerlessCost() ?: return
-    // Every row that would land on the stand-in, which is more than [BillImportPayerlessCost.rowCount]:
-    // that one counts only the rows carrying a fee, while a bill-sheet expense with a blank account
-    // has none and still belongs here. Two different questions, two different numbers, both true.
-    val gapRows = summary.unmatchedAccounts.filter { !it.isTargetSide }.sumOf { it.rowCount }
-    val feeText = Money(cost.feeScaled).format()
-    val priced = cost.percentOfFee?.let { percent ->
-        "$feeText，占这次手续费的 $percent%"
-    } ?: feeText
+    val groups = summary.payerlessGroups()
+    if (groups.isEmpty()) return
+    // Two counts, both true, answering different questions: every row the stand-in would take, and
+    // the subset that carries a fee — only those are repayments, and only those can be priced.
+    val standInRows = groups.sumOf { it.rowCount }
+    val cost = summary.payerlessCost()
+    val priced = cost?.let { pricedFee(it.feeScaled, it.percentOfFee) }
 
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
-            text = "上面有 ${cost.rowCount} 笔还款的手续费合计 $priced，这些钱确实花了，只是不知道从哪张卡出去的。",
+            text = if (cost == null || priced == null) {
+                // Real, and worth saying even with no fee attached: these rows cannot land until
+                // an account exists, and nothing else on the screen offers to make one.
+                "另外还有 $standInRows 笔记录，一木里没记是从哪个账户付的（写成「无账户」或空着），" +
+                    "现在还没有账户能接住它们。"
+            } else {
+                "一木没记付款账户的记录一共 $standInRows 笔，其中 ${cost.rowCount} 笔是还款，" +
+                    "手续费合计 $priced —— 这些钱确实花了，只是不知道从哪张卡出去的。"
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (!payerAccountExists) {
             Text(
-                text = "上面这些记录在一木里没记付款账户（写成「无账户」或空着）。" +
-                    "点下面这个按钮，会建一个「$UNSPECIFIED_PAYER_NAME」账户，把没写付款账户的 " +
-                    "${gapRows} 笔一起记进去。",
+                text = "点下面这个按钮，会建一个「$UNSPECIFIED_PAYER_NAME」账户，" +
+                    "把这 $standInRows 笔一起记进去。",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1643,20 +1660,26 @@ private fun UnmatchedFeeNote(
         } else {
             Text(
                 text = "「$UNSPECIFIED_PAYER_NAME」已经在你的账户里了，" +
-                    "点上面那行「对应到已有账户」选它就行。",
+                    "在列表里点「对应到已有账户」选它就行。",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             OutlinedButton(onClick = onCreatePayerAccount) {
-                Text("把这几笔补到「$UNSPECIFIED_PAYER_NAME」里")
+                Text("把这 $standInRows 笔补到「$UNSPECIFIED_PAYER_NAME」里")
             }
         }
         Text(
-            text = "如果那张卡本来就有、只是名字不一样，直接在下面把它对应过去就行，不用新建。",
+            text = "如果那张卡本来就有、只是名字不一样，直接在列表里把它对应过去就行，不用新建。",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+}
+
+/** "6,418.09，占这次手续费的 76%", or just the amount when there is no denominator. */
+private fun pricedFee(feeScaled: Long, percent: Int?): String {
+    val money = Money(feeScaled).format()
+    return percent?.let { "$money，占这次手续费的 $it%" } ?: money
 }
 
 /**
@@ -1855,10 +1878,11 @@ private fun UnmatchedAccountRow(
             if (candidates.isNotEmpty()) {
                 TextButton(onClick = { expanded = true }) { Text("对应到已有账户") }
             }
-            // Only for a name that actually exists in the file. A blank cell is not an account
-            // name, and creating one called nothing would be a bug wearing a label; that case has
-            // the stand-in payer below instead.
-            if (account.accountHint.isNotBlank()) {
+            // Only for a name the file actually wrote. 一木's `无账户` is its word for "nobody
+            // recorded the payer", not an account name — and a blank cell even less so. Both are
+            // the stand-in payer's job, and creating an account called 无账户 would be a bug with
+            // a label on it.
+            if (!account.payerNotRecorded) {
                 TextButton(onClick = onCreate) {
                     Text("新建「${account.accountHint.trim()}」")
                 }

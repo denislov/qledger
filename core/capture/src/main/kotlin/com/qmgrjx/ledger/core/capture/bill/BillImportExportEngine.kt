@@ -62,6 +62,32 @@ data class BillImportFailure(
 )
 
 /**
+ * 一木's word for "the user did not record which account paid".
+ *
+ * Data, not an account name: it is a value that appears in the account column of a transfer row. It
+ * is declared once, here, so exactly one place can be wrong if 一木 renames it — and so the rest of
+ * the import can keep treating account hints as opaque strings, which is what stops a renamed
+ * sentinel from being silently matched to a real account.
+ *
+ * Used for one decision only: whether a missing paying account is "nobody recorded it" (offer the
+ * stand-in payer) or "this is a real account we do not have" (offer to create it under that name).
+ * An account may not be created with this name — see [BillImportParser].
+ */
+const val UNNAMED_ACCOUNT_SENTINEL = "无账户"
+
+/**
+ * True when the hint does not name an account at all — blank, or 一木's own sentinel.
+ *
+ * The distinction decides what the import screen offers: a stand-in payer for these, and a new
+ * account under the exact name for anything else. Getting it backwards on a fresh install mapped
+ * all 869 rows of the reference export onto one placeholder account and reported success.
+ */
+fun isUnnamedAccountHint(hint: String): Boolean {
+    val trimmed = hint.trim()
+    return trimmed.isEmpty() || trimmed == UNNAMED_ACCOUNT_SENTINEL
+}
+
+/**
  * An account name that appears in the file but not in this ledger.
  *
  * Grouped by name because "3 rows failed" is useless next to "你的 3000 笔里，有 214 笔写着
@@ -79,6 +105,27 @@ data class BillImportUnmatchedAccount(
      * the 8,403.73 total fee. "50 笔" reads as a rounding error; "76% of the fees" does not.
      */
     val feeScaled: Long = 0L,
+    /**
+     * How many of these rows actually carry a fee.
+     *
+     * Not the same as [rowCount], and the difference is the whole reason this field exists. The
+     * group is keyed by account name only, so a name used by both sheets merges its bill-sheet
+     * spending into the repayment count: `微信钱包-零钱` is 205 bill rows plus 2 transfer rows, of
+     * which only the 2 have a fee. Reading "345 笔还款" off the merged count told the user that 266
+     * ordinary purchases were repayments.
+     */
+    val feeRowCount: Int = 0,
+    /**
+     * True when the file simply did not record a paying account for these rows, as opposed to
+     * naming one this ledger lacks.
+     *
+     * The two look identical in [accountHint] — 一木 writes `无账户`, which is a string like any
+     * other — but they need opposite offers. A stand-in payer answers the first; an account created
+     * under the exact name answers the second. This flag is what the import screen switches on, so
+     * a fresh install offers to create the eighteen accounts the file names instead of quietly
+     * offering to funnel all 869 rows into one placeholder.
+     */
+    val payerNotRecorded: Boolean = false,
 )
 
 data class BillImportCommitSummary(
@@ -113,12 +160,25 @@ data class BillImportCommitSummary(
  * unnamed payers are exactly the large monthly repayments. Both halves come from the committed
  * file, never from a constant, so the same sentence stays true on another export.
  *
+ * [rowCount] counts rows that carry a fee, not every row in the group. Groups are keyed by account
+ * name only, so `微信钱包-零钱` holds 205 bill-sheet purchases plus 2 transfer rows; counting all
+ * 207 and calling them "笔还款" told the user that 266 purchases were repayments.
+ *
+ * Only groups the file left *without* a payer are counted — see
+ * [BillImportUnmatchedAccount.payerNotRecorded]. A named account this ledger lacks (`花呗`) also
+ * loses its fee until it is created, but it is a different question with a different answer (create
+ * that account), and folding it into "no payer was recorded" is how one press used to map all 869
+ * rows of the reference export onto a single placeholder.
+ *
  * Null when nothing was lost on the paying side. Target-side gaps are excluded on purpose: when
  * the receiving card is unknown nothing has been charged yet, so there is no lost fee to warn
  * about and saying otherwise would be false.
  */
 data class BillImportPayerlessCost(
+    /** Rows carrying a fee — the ones that are genuinely unrecorded repayments. */
     val rowCount: Int,
+    /** How many distinct missing accounts those rows span. */
+    val accountCount: Int,
     val feeScaled: Long,
     /** 0.0..1.0 against [BillImportCommitSummary.feeScaledTotal]; null when that total is 0. */
     val shareOfFee: Double?,
@@ -128,15 +188,43 @@ data class BillImportPayerlessCost(
 
 /** Fee actually lost because the *paying* account of those rows could not be resolved. */
 fun BillImportCommitSummary.payerlessCost(): BillImportPayerlessCost? {
-    val lost = unmatchedAccounts.filter { !it.isTargetSide && it.feeScaled > 0L }
+    val lost = payerlessGroups().filter { it.feeScaled > 0L }
     if (lost.isEmpty()) return null
     val fee = lost.sumOf { it.feeScaled }
     return BillImportPayerlessCost(
-        rowCount = lost.sumOf { it.rowCount },
+        rowCount = lost.sumOf { it.feeRowCount },
+        accountCount = lost.size,
         feeScaled = fee,
         shareOfFee = if (feeScaledTotal > 0L) fee.toDouble() / feeScaledTotal.toDouble() else null,
     )
 }
+
+/**
+ * The unmatched groups the stand-in payer would actually take: paying side, and the file wrote no
+ * account name for them at all.
+ *
+ * This is the whole set the import screen's stand-in button touches, so both halves of the copy
+ * ("N 笔" and the fee behind it) are derived from the same list and cannot disagree. It differs
+ * from [payerlessCost] in what it is asked: that one prices the fee, this one counts rows,
+ * including the ones with no fee.
+ */
+fun BillImportCommitSummary.payerlessGroups(): List<BillImportUnmatchedAccount> =
+    unmatchedAccounts.filter { !it.isTargetSide && it.payerNotRecorded }
+
+/**
+ * Which unmatched group the user should look at first.
+ *
+ * Fee-bearing payer-side groups lead, then the largest. Order matters because the screen shows the
+ * first five: sorted by row count alone, 无账户 (50 rows carrying 6,418.09 of the 8,403.73 fee, i.e.
+ * most of what the migration is actually losing) sat behind six groups of ordinary spending and was
+ * cut off the end of the list, while the note below it talked about exactly those rows. The
+ * costliest question goes first, so truncation can only ever hide the smaller ones.
+ */
+internal val UNMATCHED_ACCOUNT_ORDER: Comparator<BillImportUnmatchedAccount> =
+    compareBy(
+        { !(it.feeScaled > 0L && !it.isTargetSide) },
+        { -it.rowCount },
+    )
 
 /**
  * Pure parser for WeChat Pay CSV/XLSX, Alipay CSV/XLSX, and generic bank statements.
@@ -370,6 +458,22 @@ object BillImportParser {
                 CryptoBox.sha256Hex("bill-import|$contentKey|$occurrence".toByteArray())
             }
 
+            /*
+             * The hint as it will be written, which is not always the cell as it was read: a
+             * WeChat or Alipay export sometimes leaves its own wallet blank, and the wallet is
+             * known from the file itself. Deciding here, once, is what lets
+             * [payingAccountRecorded] keep the exact invariant `isUnnamedAccountHint(hint) ==
+             * !payingAccountRecorded` — a rule the import screen relies on when it chooses between
+             * offering the stand-in payer and offering to create the account the file named.
+             */
+            val payerHint = rawAcc.ifBlank {
+                when {
+                    isWeChat -> "微信零钱"
+                    isAlipay -> "支付宝"
+                    else -> ""
+                }
+            }
+
             drafts.add(
                 TransactionDraft(
                     typeName = txType.name,
@@ -378,11 +482,15 @@ object BillImportParser {
                     occurredAtEpochMs = occurredMs,
                     merchant = merchant,
                     note = combinedNote,
-                    suggestedAccountHint = rawAcc.ifBlank { if (isWeChat) "微信零钱" else if (isAlipay) "支付宝" else "" },
+                    suggestedAccountHint = payerHint,
                     suggestedCategoryHint = subCategory.ifBlank { rawCat }.ifBlank { merchant },
                     sourceName = TransactionSource.BILL_IMPORT.name,
                     dedupHash = dedupHash,
                     confidence = 0.95f,
+                    // A blank account cell is not "we do not know who paid" — it is "一木 did not
+                    // record it", which is the stand-in payer's job. A WeChat or Alipay wallet
+                    // inferred above is a recorded payer, because the hint says so.
+                    payingAccountRecorded = payerHint.isNotBlank(),
                 ),
             )
         }
@@ -536,6 +644,11 @@ object BillImportParser {
                     sourceName = TransactionSource.BILL_IMPORT.name,
                     dedupHash = CryptoBox.sha256Hex("bill-import-xfer|$contentKey|$occurrence".toByteArray()),
                     confidence = 0.95f,
+                    // `无账户` and a blank cell both mean the export never named a payer. Kept as
+                    // the hint so the row still reaches the unmatched list with its own label, but
+                    // flagged here so the UI offers the stand-in payer rather than offering to
+                    // create an account literally called 无账户.
+                    payingAccountRecorded = !isUnnamedAccountHint(from),
                 ),
             )
         }
@@ -773,8 +886,16 @@ class BillImportExportService @Inject constructor(
          */
         val unmatchedRows = linkedMapOf<Pair<String, Boolean>, Int>()
         val unmatchedFees = mutableMapOf<Pair<String, Boolean>, Long>()
+        val unmatchedFeeRows = mutableMapOf<Pair<String, Boolean>, Int>()
+        /** Groups where the file itself did not record a payer, keyed like the others. */
+        val unmatchedNotRecorded = mutableSetOf<Pair<String, Boolean>>()
 
-        fun noteUnmatched(hint: String, isTarget: Boolean, feeScaled: Long = 0L) {
+        fun noteUnmatched(
+            hint: String,
+            isTarget: Boolean,
+            feeScaled: Long = 0L,
+            payerNotRecorded: Boolean = false,
+        ) {
             /*
              * A blank hint is recorded too. "the source app left the account column empty" is a
              * real thing on migrated data — 2 of the 788 usable rows in the reference export are
@@ -784,6 +905,8 @@ class BillImportExportService @Inject constructor(
             val key = hint.trim() to isTarget
             unmatchedRows[key] = (unmatchedRows[key] ?: 0) + 1
             unmatchedFees[key] = (unmatchedFees[key] ?: 0L) + feeScaled
+            if (feeScaled != 0L) unmatchedFeeRows[key] = (unmatchedFeeRows[key] ?: 0) + 1
+            if (payerNotRecorded) unmatchedNotRecorded += key
         }
 
         try {
@@ -840,6 +963,7 @@ class BillImportExportService @Inject constructor(
                                     failure.accountHint,
                                     isTarget = false,
                                     feeScaled = draft.feeScaled,
+                                    payerNotRecorded = !draft.payingAccountRecorded,
                                 )
                             }
                             if (failure.reason == CaptureFailureReason.UNKNOWN_TARGET_ACCOUNT) {
@@ -902,9 +1026,11 @@ class BillImportExportService @Inject constructor(
                         rowCount = count,
                         isTargetSide = key.second,
                         feeScaled = unmatchedFees[key] ?: 0L,
+                        feeRowCount = unmatchedFeeRows[key] ?: 0,
+                        payerNotRecorded = key in unmatchedNotRecorded,
                     )
                 }
-                .sortedByDescending { it.rowCount },
+                .sortedWith(UNMATCHED_ACCOUNT_ORDER),
             feeScaledTotal = drafts.sumOf { it.feeScaled },
         )
     }

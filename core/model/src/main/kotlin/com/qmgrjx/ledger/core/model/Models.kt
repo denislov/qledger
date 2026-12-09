@@ -156,4 +156,19 @@ data class TransactionDraft(
     val targetAccountHint: String = "",
     /** Fee charged on top of a transfer/repayment, in the same fixed-point scale as [amountScaled]. */
     val feeScaled: Long = 0L,
+    /**
+     * False when the source file had no paying account for this row at all.
+     *
+     * Not the same as [suggestedAccountHint] being empty. 一木 writes the literal `无账户` for
+     * "the user never recorded which account paid", which is neither an account name nor an
+     * absence — and to anything that only looks at the hint string it is indistinguishable from an
+     * account that happens to be called that.
+     *
+     * The parser knows which of the two it saw, so it records the answer here and nothing
+     * downstream ever has to compare the text. That matters because the two cases need opposite
+     * offers: "nobody recorded it" wants a stand-in payer, "we do not have this account" wants one
+     * created under that exact name. Reading one as the other on a fresh install put all 869 rows
+     * of the reference export onto a single placeholder and reported success.
+     */
+    val payingAccountRecorded: Boolean = true,
 )

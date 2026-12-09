@@ -618,8 +618,11 @@ class AutomationViewModel @Inject constructor(
      * and 一木's `无账户` or a blank cell equals "未指定付款来源" under none of those rules. So the
      * mapping is what actually lets those rows land; the account is just its destination.
      *
-     * Only *payer-side* gaps are mapped. A missing receiving card has charged nothing yet, and
-     * quietly parking it would invent a destination the user never chose.
+     * Only *payer-side* gaps are mapped, and only the ones the file left blank: a missing
+     * receiving card has charged nothing yet, and quietly parking it would invent a destination the
+     * user never chose. Nor may a name the file *did* write end up here — `花呗` is an account this
+     * ledger lacks, not an unnamed payer, and folding it in is how 869 rows once became one
+     * placeholder on a fresh install.
      *
      * Balance starts at zero on purpose. The rows replay their own delta when they land
      * (`BalanceDeltaCalculator` takes amount + fee out of the paying side), so seeding the total
@@ -634,7 +637,7 @@ class AutomationViewModel @Inject constructor(
         viewModelScope.launch {
             val gaps = importResult.value
                 ?.unmatchedAccounts
-                ?.filter { !it.isTargetSide }
+                ?.filter { !it.isTargetSide && it.payerNotRecorded }
                 ?: emptyList()
             // A hint the user already pointed at an account keeps that destination: pressing this
             // button must not silently undo a choice made in the list above it.
@@ -748,8 +751,8 @@ class AutomationViewModel @Inject constructor(
      * finished. This does the same work with one import at the end.
      *
      * Same rules as [createAccountForHint], applied to each name: verbatim name, zero balance,
-     * guessed type, skipped if the account already exists. A blank hint is left out — that is
-     * "no paying account", not an account name, and the stand-in payer covers it.
+     * guessed type, skipped if the account already exists. Groups with no recorded payer are left
+     * out — 一木 writing `无账户` is not a name to create, and the stand-in payer covers those rows.
      *
      * Nothing is created that the user did not click for: they are looking at a list of the exact
      * names and row counts when they press this.
@@ -759,7 +762,7 @@ class AutomationViewModel @Inject constructor(
         viewModelScope.launch {
             val pending = importResult.value
                 ?.unmatchedAccounts
-                ?.filter { !it.isTargetSide && it.accountHint.isNotBlank() }
+                ?.filter { !it.isTargetSide && !it.payerNotRecorded && it.accountHint.isNotBlank() }
                 ?.filterNot { accountMapping.value.containsKey(it.accountHint) }
                 ?.distinctBy { it.accountHint }
                 ?: emptyList()
