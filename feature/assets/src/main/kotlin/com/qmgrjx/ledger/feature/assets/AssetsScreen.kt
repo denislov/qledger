@@ -1199,7 +1199,21 @@ private fun AccountRowCompact(
                         account.billingDay != null && account.repaymentDay != null
                     if (hasStatement) {
                         add("账单${account.billingDay}日 · 还款${account.repaymentDay}日")
-                        creditBill?.let { add("距还款${it.daysUntilDue}天") }
+                        // Only when something is actually owed. A countdown on a card with
+                        // nothing due reads as "overdue", and a negative day count printed raw
+                        // ("距还款-17天") means nothing to anyone.
+                        creditBill?.let { bill ->
+                            if (bill.billedDueAmount.isPositive) {
+                                val days = bill.daysUntilDue
+                                add(
+                                    when {
+                                        days < 0 -> "已逾期 ${-days} 天"
+                                        days == 0L -> "今天到期"
+                                        else -> "$days 天后还款"
+                                    },
+                                )
+                            }
+                        }
                     } else if (!account.currencyCode.equals(baseCurrency, ignoreCase = true)) {
                         add("${account.currencyCode} · 折合 ${convertedBalance.format(baseCurrency, hideAmount = hideAmounts)}")
                     }
