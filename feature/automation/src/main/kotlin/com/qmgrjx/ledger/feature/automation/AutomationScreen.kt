@@ -801,21 +801,14 @@ fun AutomationScreen(
                                 }
 
                                 Text(
-                                    text = "高级选项：用哪种授权方式",
+                                    text = "授权方式：" + when (state.privilegedMode) {
+                                        PrivilegedMode.AUTO -> "自动挑选（哪种能用就用哪种）"
+                                        PrivilegedMode.SHIZUKU -> "你指定了授权工具一"
+                                        PrivilegedMode.ROOT -> "你指定了授权工具二"
+                                    },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                FlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(0.dp),
-                                ) {
-                                    PrivilegedModeChip(
-                                        label = "自动选择",
-                                        selected = state.privilegedMode == PrivilegedMode.AUTO,
-                                        onClick = { viewModel.setPrivilegedMode(PrivilegedMode.AUTO) },
-                                    )
-                                }
                                 Disclosure(collapsedLabel = "想自己指定授权方式？点开看看") {
                                     Text(
                                         text = "手机上有两种常见的授权方式（Shizuku、Root）。不确定就选自动，" +
@@ -828,6 +821,11 @@ fun AutomationScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         verticalArrangement = Arrangement.spacedBy(0.dp),
                                     ) {
+                                        PrivilegedModeChip(
+                                            label = "自动选择",
+                                            selected = state.privilegedMode == PrivilegedMode.AUTO,
+                                            onClick = { viewModel.setPrivilegedMode(PrivilegedMode.AUTO) },
+                                        )
                                         PrivilegedModeChip(
                                             label = "Shizuku",
                                             selected = state.privilegedMode == PrivilegedMode.SHIZUKU,
@@ -1030,7 +1028,13 @@ fun AutomationScreen(
                         }
                     }
                     Text(
-                        text = "不知道挑哪个就选第一个。",
+                        text = if (baseUrl.isBlank() || baseUrl == "https://api.deepseek.com/v1" ||
+                            baseUrl == "https://dashscope.aliyuncs.com/compatible-mode/v1"
+                        ) {
+                            "不知道挑哪个就选第一个。"
+                        } else {
+                            "当前用的是「其他服务商」，地址填在最下面那一栏。"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
