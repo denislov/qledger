@@ -19,30 +19,27 @@ import java.io.File
 /**
  * The reference export, parsed for real.
  *
- * Skipped rather than failed when the file is absent: it holds real financial data and is
- * deliberately not in the repository, so CI cannot have it. When it is present — on the machine
- * that built this — the numbers here are the ones the migration is judged against.
+ * 优先用仓库里的脱敏夹具（`src/test/resources/fixtures/`），所以 CI 也跑这 21 条。
+ * 只有当仓库里那份缺失时，才去找本机的原始导出 —— 那个含真实财务数据，永不入仓。
+ * 两者都找不到才跳过，而不是失败。
  */
 class BillImportReferenceExportTest {
 
     /**
-     * Looked up rather than assumed: the export holds real financial data and never enters the
-     * repository, so it lives wherever this machine keeps it.
+     * 第一候选是 classpath 上的脱敏夹具，它在仓库里，所以 CI 上也有。
      *
-     * Override with `-Dqledger.fixtures=<dir>` or `QLEDGER_FIXTURES=<dir>`; anywhere else the tests
-     * skip instead of failing, so CI stays green without the file.
+     * 后面几个候选是本机的原始导出（`-Dqledger.fixtures` / `QLEDGER_FIXTURES` / `~/.qledger-fixtures/`），
+     * 含真实财务数据、不入仓。**不要把它们放到前面**：原始导出一旦优先，本机和 CI 验的就不是同一份数据。
      */
     private fun referenceFile(name: String): File {
         val candidates = buildList {
+            // 仓库内脱敏夹具：这一个是 CI 唯一的依赖，也是解析逻辑真正的回归防线。
+            javaClass.classLoader?.getResource("fixtures/$name")?.let { url ->
+                runCatching { add(File(url.toURI())) }
+            }
             System.getProperty("qledger.fixtures")?.let { add(File(it, name)) }
             System.getenv("QLEDGER_FIXTURES")?.let { add(File(it, name)) }
             add(File(System.getProperty("user.home"), ".qledger-fixtures/$name"))
-            add(
-                File(
-                    "C:/Users/adrian/.gemini/antigravity-cli/brain/" +
-                        "659a9e03-0a63-4dc8-bff3-a90b4a412866/yimu-data-samples/fixture/$name",
-                ),
-            )
         }
         return candidates.firstOrNull { it.exists() } ?: candidates.last()
     }
