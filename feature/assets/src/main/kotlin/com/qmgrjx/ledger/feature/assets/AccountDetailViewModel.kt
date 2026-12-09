@@ -12,6 +12,7 @@ import com.qmgrjx.ledger.core.domain.TransactionClassifier
 import com.qmgrjx.ledger.core.model.Account
 import com.qmgrjx.ledger.core.model.AccountType
 import com.qmgrjx.ledger.core.model.CreditCardBillSummary
+import com.qmgrjx.ledger.core.model.DEFAULT_BILLING_DAY
 import com.qmgrjx.ledger.core.model.FxRate
 import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.Transaction
@@ -312,7 +313,7 @@ class AccountDetailViewModel @Inject constructor(
         allRecords: List<AccountRecord>,
         bill: CreditCardBillSummary?,
     ): List<AccountCycleGroup> {
-        val billDay = (account.billingDay ?: 1).coerceIn(1, 28)
+        val billDay = (account.billingDay ?: DEFAULT_BILLING_DAY).coerceIn(1, 28)
         val allByCycle = allRecords.groupBy { cycleEndFor(it.date, billDay) }
         val visibleByCycle = visible.groupBy { cycleEndFor(it.date, billDay) }
         val liveEnd = bill?.cycleEndDate

@@ -72,11 +72,15 @@ import com.qmgrjx.ledger.core.model.Account
 import com.qmgrjx.ledger.core.model.AccountType
 import com.qmgrjx.ledger.core.model.CreditCardBillSummary
 import com.qmgrjx.ledger.core.model.CurrencyCatalog
+import com.qmgrjx.ledger.core.model.DEFAULT_BILLING_DAY
+import com.qmgrjx.ledger.core.model.DEFAULT_REPAYMENT_DAY
 import com.qmgrjx.ledger.core.model.DebtDirection
 import com.qmgrjx.ledger.core.model.DebtRecord
 import com.qmgrjx.ledger.core.model.DebtStatus
 import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.TransactionDetail
+import com.qmgrjx.ledger.core.model.suggestedBillingDay
+import com.qmgrjx.ledger.core.model.suggestedRepaymentDay
 import com.qmgrjx.ledger.core.ui.components.IconRegistry
 import com.qmgrjx.ledger.core.ui.theme.LocalFinanceColors
 
@@ -1400,8 +1404,11 @@ private fun AccountEditorDialog(
     var limitStr by remember {
         mutableStateOf(initial?.creditLimit?.takeIf { it.isPositive }?.formatPlain(0) ?: "")
     }
-    var billDayStr by remember { mutableStateOf(initial?.billingDay?.toString() ?: "5") }
-    var repayDayStr by remember { mutableStateOf(initial?.repaymentDay?.toString() ?: "20") }
+    // Empty when the account has no day stored. A placeholder that reads "5" looks like a value
+    // the user already entered, and saving it would quietly move the card's cycle from the 1st
+    // (what the detail page and the calculator both use) to the 5th.
+    var billDayStr by remember { mutableStateOf(initial?.billingDay?.toString().orEmpty()) }
+    var repayDayStr by remember { mutableStateOf(initial?.repaymentDay?.toString().orEmpty()) }
     var includeNetWorth by remember {
         mutableStateOf(initial?.includeInNetWorth ?: (defaultScopeLedgerId == null))
     }
@@ -1469,8 +1476,10 @@ private fun AccountEditorDialog(
                                 type = option
                                 // Follow the new type's colour until the user chooses one.
                                 if (!colorPicked) colorArgb = AssetsViewModel.defaultColorFor(option)
-                                if (option in LIMITED_TYPES && billDayStr.isBlank()) billDayStr = "5"
-                                if (option in LIMITED_TYPES && repayDayStr.isBlank()) repayDayStr = "20"
+                                // Only into an empty box, and only for a type that actually has a
+                                // statement: the suggestion is a starting point, not a stored value.
+                                option.suggestedBillingDay?.let { if (billDayStr.isBlank()) billDayStr = it.toString() }
+                                option.suggestedRepaymentDay?.let { if (repayDayStr.isBlank()) repayDayStr = it.toString() }
                             },
                             label = { Text(option.displayNameZh) },
                         )
@@ -1550,6 +1559,7 @@ private fun AccountEditorDialog(
                         value = billDayStr,
                         onValueChange = { billDayStr = it },
                         label = { Text("账单日（每月几号出账单）") },
+                        placeholder = { Text("不填就按每月 $DEFAULT_BILLING_DAY 号") },
                         singleLine = true,
                         isError = billDayBad,
                         modifier = Modifier.fillMaxWidth(),
@@ -1557,6 +1567,7 @@ private fun AccountEditorDialog(
                     Text(
                         text = when {
                             billDayBad -> "账单日只能填 1 到 28 号。29 号及以后在这栏填不进来——账单周期本身也按 28 号算，填 29 会算出错的日期。"
+                            billDayStr.isBlank() -> "不填就按每月 $DEFAULT_BILLING_DAY 号算。知道实际出账日的话填上，账单才分在对的月份。"
                             else -> "每月 1–28 号。大多数卡出账在 25 号前后，按实际出账日填。"
                         },
                         style = MaterialTheme.typography.labelSmall,
@@ -1570,6 +1581,7 @@ private fun AccountEditorDialog(
                         value = repayDayStr,
                         onValueChange = { repayDayStr = it },
                         label = { Text("还款日（每月几号还款）") },
+                        placeholder = { Text("不填就按每月 $DEFAULT_REPAYMENT_DAY 号") },
                         singleLine = true,
                         isError = repayDayBad,
                         modifier = Modifier.fillMaxWidth(),
@@ -1577,6 +1589,7 @@ private fun AccountEditorDialog(
                     Text(
                         text = when {
                             repayDayBad -> "还款日只能填 1 到 28 号。29 号及以后在这栏填不进来——提醒按 28 号算，不会漏。"
+                            repayDayStr.isBlank() -> "不填就按每月 $DEFAULT_REPAYMENT_DAY 号算。银行宽限期之后的那天，知道就填上。"
                             else -> "每月 1–28 号。银行宽限期之后的那天，按实际还款日填。"
                         },
                         style = MaterialTheme.typography.labelSmall,

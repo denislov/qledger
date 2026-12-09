@@ -73,6 +73,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.qmgrjx.ledger.core.domain.FxConverter
 import com.qmgrjx.ledger.core.model.Account
 import com.qmgrjx.ledger.core.model.billTitleZh
+import com.qmgrjx.ledger.core.model.DEFAULT_BILLING_DAY
 import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.TransactionType
 import com.qmgrjx.ledger.core.ui.components.IconRegistry
@@ -489,7 +490,7 @@ fun AccountDetailScreen(
                             onSelect = viewModel::setFlowFilter,
                         )
                         Text(
-                            text = "这张卡每月 ${account?.billingDay ?: 1} 日结账，" +
+                            text = "这张卡每月 ${account?.billingDay ?: DEFAULT_BILLING_DAY} 日结账，" +
                                 "每组顶上是当期账单额和是否还清。",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.outline,

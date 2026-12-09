@@ -2,6 +2,8 @@ package com.qmgrjx.ledger.core.domain
 
 import com.qmgrjx.ledger.core.model.Account
 import com.qmgrjx.ledger.core.model.CreditCardBillSummary
+import com.qmgrjx.ledger.core.model.DEFAULT_BILLING_DAY
+import com.qmgrjx.ledger.core.model.DEFAULT_REPAYMENT_DAY
 import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.Transaction
 import com.qmgrjx.ledger.core.model.TransactionType
@@ -26,8 +28,8 @@ object CreditCardBillCalculator {
         today: LocalDate = LocalDate.now(),
         zoneId: ZoneId = ZoneId.systemDefault(),
     ): CreditCardBillSummary {
-        val billDay = (account.billingDay ?: 1).coerceIn(1, 28)
-        val repayDay = (account.repaymentDay ?: 20).coerceIn(1, 28)
+        val billDay = (account.billingDay ?: DEFAULT_BILLING_DAY).coerceIn(1, 28)
+        val repayDay = (account.repaymentDay ?: DEFAULT_REPAYMENT_DAY).coerceIn(1, 28)
 
         // Last closed statement date <= today
         val thisMonthBill = safeDate(today.year, today.monthValue, billDay)

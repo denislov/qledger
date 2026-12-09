@@ -52,6 +52,31 @@ val AccountType.billTitleZh: String
         else -> "本期账单"
     }
 
+/**
+ * Everything that talks about a statement day has to land on the same numbers, so they live here
+ * rather than as literals in the screen, the calculator and the detail header.
+ *
+ * [DEFAULT_BILLING_DAY] is what a card with no day stored is actually settled on. [SUGGESTED_*] is
+ * only what the form offers into an empty box when the user just chose a type with a statement
+ * cycle — it must never be written to the database on its own, because then a card that was never
+ * given a day would start moving to that day the first time somebody edits its icon.
+ */
+const val DEFAULT_BILLING_DAY: Int = 1
+const val DEFAULT_REPAYMENT_DAY: Int = 20
+
+const val SUGGESTED_BILLING_DAY: Int = 5
+const val SUGGESTED_REPAYMENT_DAY: Int = 20
+
+/**
+ * The day of the month to offer once a type with a statement cycle is chosen. Null for the other
+ * types: they have no statement, so the form must leave the fields alone instead of guessing.
+ */
+val AccountType.suggestedBillingDay: Int?
+    get() = if (hasStatementCycle) SUGGESTED_BILLING_DAY else null
+
+val AccountType.suggestedRepaymentDay: Int?
+    get() = if (hasStatementCycle) SUGGESTED_REPAYMENT_DAY else null
+
 enum class TransactionType(val displayNameZh: String) {
     EXPENSE("支出"),
     INCOME("收入"),
