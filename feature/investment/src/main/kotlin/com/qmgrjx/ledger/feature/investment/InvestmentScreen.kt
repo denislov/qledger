@@ -6,9 +6,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -153,13 +155,15 @@ fun InvestmentScreen(
                 )
             }
 
-            // The summary and the freshness bar describe holdings that are on screen; with
-            // nothing to show, the empty state below says the useful thing instead of a 0.00 card.
-            if (state.overview.holdings.isNotEmpty()) {
-                item(key = "portfolio_hero") {
-                    PortfolioHero(state = state)
-                }
+            // The summary stays put even with nothing to show: "how much do I have here" is a
+            // question the screen should answer with 0.00 rather than by vanishing, otherwise
+            // the user loses their sense of place. The freshness bar is the opposite case - it
+            // talks about prices that do not exist yet - so it only appears with holdings.
+            item(key = "portfolio_hero") {
+                PortfolioHero(state = state)
+            }
 
+            if (state.overview.holdings.isNotEmpty()) {
                 item(key = "quote_freshness") {
                     QuoteFreshnessBar(
                         latestUpdateMs = state.latestPriceUpdateMs,
@@ -343,7 +347,13 @@ private fun MarketTabStrip(
 private fun PortfolioHero(state: InvestmentUiState) {
     val financeColors = LocalFinanceColors.current
     val ov = state.overview
-    val pnlColor = pnlColorFor(ov.totalPnL, financeColors)
+    // Nothing gained or lost is not a loss: keep zero in plain text colour so an empty portfolio
+    // does not flash red at someone who has simply not recorded a holding yet.
+    val pnlColor = if (ov.totalPnL.isZero) {
+        MaterialTheme.colorScheme.onSurface
+    } else {
+        pnlColorFor(ov.totalPnL, financeColors)
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -369,12 +379,19 @@ private fun PortfolioHero(state: InvestmentUiState) {
                 style = MaterialTheme.typography.displaySmall,
             )
             Spacer(Modifier.height(12.dp))
+            // Height(IntrinsicSize.Max) makes the two tiles share the taller height. At font_scale
+            // 1.3 「总盈亏（含分红）」 wraps to two lines while 「投入成本」 stays on one, and two
+            // cards of different heights side by side look like a layout bug.
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Max),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Surface(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.85f),
                 ) {
@@ -404,7 +421,9 @@ private fun PortfolioHero(state: InvestmentUiState) {
                     }
                 }
                 Surface(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.85f),
                 ) {
@@ -1459,7 +1478,13 @@ private fun amountText(
     return if (showCode) "$formatted $currencyCode" else formatted
 }
 
-private fun percentText(value: Float): String = String.format(Locale.US, "%+.2f%%", value)
+private fun percentText(value: Float): String =
+    // A flat return is "0.00%", not "+0.00%": the plus sign would claim a gain.
+    if (value > -0.005f && value < 0.005f) {
+        "0.00%"
+    } else {
+        String.format(Locale.US, "%+.2f%%", value)
+    }
 
 /**
  * Unit prices need more than two decimals: a crypto price of 0.00042 must not read as 0.00.
