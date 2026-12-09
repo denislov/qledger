@@ -437,6 +437,40 @@ class BillImportReferenceExportTest {
         return dropped
     }
 
+    /**
+     * The rows that cannot land until the missing account exists, and the arithmetic that has to close.
+     *
+     * 869 = 817 landed + 52 reported. The 52 splits into 50 `无账户` rows on the transfer sheet plus
+     * 2 blank-account rows on the bill sheet, so the landed halves are 786 + 31. An earlier version
+     * of this figure said 738, which comes from subtracting the transfer sheet's 50 from the bill
+     * sheet's 788 — the two sheets' unmatched rows are easy to attribute to the wrong one, and the
+     * only thing that catches that is writing the sum down.
+     *
+     * Everything here is derived from the files, so it holds with no database and no device.
+     */
+    @Test
+    fun theUnmatchedRowsSplitFiftyOnTheTransferSheetAndTwoOnTheBillSheet() {
+        val bill = parseFixture("yimu-bills-desensitized.csv").drafts
+        val transfer = parseFixture("yimu-transfers-desensitized.csv").drafts
+
+        fun isUnmatched(hint: String): Boolean = hint.trim().isEmpty() || hint.trim() == "无账户"
+
+        val billUnmatched = bill.count { isUnmatched(it.suggestedAccountHint) }
+        val transferUnmatched = transfer.count { isUnmatched(it.suggestedAccountHint) }
+
+        assertEquals("账单表里的空账户行", 2, billUnmatched)
+        assertEquals("转账表里的「无账户」行", 50, transferUnmatched)
+        assertEquals(52, billUnmatched + transferUnmatched)
+
+        val landed = (bill.size - billUnmatched) + (transfer.size - transferUnmatched)
+        assertEquals("786 + 31", 817, landed)
+        assertEquals(
+            "landed + failed 必须回到总数，否则两表的未匹配行被记混了",
+            869,
+            landed + billUnmatched + transferUnmatched,
+        )
+    }
+
     /** Nothing that reaches a draft is allowed to carry a negative magnitude. */
     @Test
     fun noStoredMagnitudeIsNegative() {
