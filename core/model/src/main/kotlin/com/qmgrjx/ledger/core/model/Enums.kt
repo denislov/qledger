@@ -84,6 +84,26 @@ val AccountType.suggestedBillingDay: Int?
 val AccountType.suggestedRepaymentDay: Int?
     get() = if (hasStatementCycle) SUGGESTED_REPAYMENT_DAY else null
 
+/**
+ * Accounts whose amount is a limit you spend down and top back up: a card, or a wallet that lends
+ * you a balance (花呗 / 白条 / 分付).
+ *
+ * This is not the same question as [hasStatementCycle]. A loan and a mortgage have a statement and
+ * an amount, but they are drawn down once and repaid on a schedule — nothing tops them back up, so
+ * "how much of the limit is left to spend" has no meaning for them. Kept apart because one set
+ * answering both questions is how a 网贷 came to tell its owner they had ¥50,000 available.
+ *
+ * [PAYABLE] is not here: an IOU you keep by hand has no limit at all.
+ */
+val AccountType.hasRevolvingLimit: Boolean
+    get() = this in REVOLVING_LIMIT_TYPES
+
+/** The types [hasRevolvingLimit] is built from. Single source: do not copy this list elsewhere. */
+private val REVOLVING_LIMIT_TYPES: Set<AccountType> = setOf(
+    AccountType.CREDIT_CARD,
+    AccountType.CREDIT_PAY,
+)
+
 enum class TransactionType(val displayNameZh: String) {
     EXPENSE("支出"),
     INCOME("收入"),
