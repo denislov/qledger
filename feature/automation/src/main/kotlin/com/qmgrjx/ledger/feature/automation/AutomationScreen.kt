@@ -1540,6 +1540,8 @@ private fun ImportResultBlock(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                // Already ordered by UNMATCHED_ACCOUNT_ORDER in the engine: the groups that cost
+                // the user something first, then by size. Truncation can only hide the small ones.
                 summary.unmatchedAccounts.take(5).forEach { acc ->
                     UnmatchedAccountRow(
                         account = acc,
@@ -1629,7 +1631,9 @@ private fun UnmatchedFeeNote(
     val groups = summary.payerlessGroups()
     if (groups.isEmpty()) return
     // Two counts, both true, answering different questions: every row the stand-in would take, and
-    // the subset that carries a fee — only those are repayments, and only those can be priced.
+    // the subset that carries a fee — only those can be priced, and on the reference export only 39
+    // of the 50 named-repayment rows do. Saying "其中 N 笔是还款" from the fee count would have
+    // understated the repayments by eleven.
     val standInRows = groups.sumOf { it.rowCount }
     val cost = summary.payerlessCost()
     val priced = cost?.let { pricedFee(it.feeScaled, it.percentOfFee) }
@@ -1642,8 +1646,8 @@ private fun UnmatchedFeeNote(
                 "另外还有 $standInRows 笔记录，一木里没记是从哪个账户付的（写成「无账户」或空着），" +
                     "现在还没有账户能接住它们。"
             } else {
-                "一木没记付款账户的记录一共 $standInRows 笔，其中 ${cost.rowCount} 笔是还款，" +
-                    "手续费合计 $priced —— 这些钱确实花了，只是不知道从哪张卡出去的。"
+                "一木没记付款账户的一共 $standInRows 笔，带手续费的 ${cost.rowCount} 笔合计 " +
+                    "$priced —— 这些钱确实花了，只是不知道从哪张卡出去的。"
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

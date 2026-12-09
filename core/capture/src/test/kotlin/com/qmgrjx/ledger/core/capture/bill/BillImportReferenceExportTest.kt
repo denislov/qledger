@@ -655,6 +655,157 @@ class BillImportReferenceExportTest {
         else -> -(draft.amountScaled + draft.feeScaled) + draft.amountScaled
     }
 
+    /**
+     * The flag the whole stand-in-payer fix turns on, measured on the real export.
+     *
+     * 无账户 is a value in the account column, so downstream code cannot tell it apart from an
+     * account that happens to be called that. The parser can, because it read the row, and it
+     * records the answer instead of the string. Fifty of the 81 transfer rows are the sentinel and
+     * the other 31 name a real account — if that ever inverts, one press would put the whole file
+     * on a placeholder account.
+     */
+    @Test
+    fun theFiftyNoAccountRowsAreTheOnlyTransferRowsWithNoRecordedPayer() {
+        val drafts = parseFixture("yimu-transfers-desensitized.csv").drafts
+
+        assertEquals(50, drafts.count { !it.payingAccountRecorded })
+        assertEquals(
+            "每写了一个账户名的行都必须算「记了付款账户」，否则它会被塞进承接账户",
+            31,
+            drafts.count { it.payingAccountRecorded },
+        )
+        // The flag and the helper must agree on every single row, not just on the totals: the
+        // screen switches on the flag while the parser's own reading comes from the text, so a
+        // disagreement means one of the two is describing a different file.
+        assertEquals(
+            0,
+            drafts.count { isUnnamedAccountHint(it.suggestedAccountHint) == it.payingAccountRecorded },
+        )
+    }
+
+    /** The two blank-account bill rows are the second shape of "nobody recorded a payer". */
+    @Test
+    fun theTwoBlankAccountBillRowsAreAlsoUnrecorded() {
+        val drafts = parseFixture("yimu-bills-desensitized.csv").drafts
+
+        assertEquals(2, drafts.count { !it.payingAccountRecorded })
+        assertEquals(2, drafts.count { it.suggestedAccountHint.isBlank() })
+        assertEquals(
+            "其余 786 行都有账户名，一行都不能被当成「没记」",
+            786,
+            drafts.count { it.payingAccountRecorded },
+        )
+    }
+
+    /**
+     * A bill row the parser *named* is a recorded payer, even though the cell was blank.
+     *
+     * 一木 sometimes leaves the account cell empty in its own wallet exports, and the wallet is
+     * known from the file itself. The draft then carries 微信零钱 / 支付宝 as its hint, so it must be
+     * "recorded" too — otherwise the screen would offer a stand-in payer for rows that already have
+     * a perfectly good account name, and the account the hint names would never be created.
+     */
+    @Test
+    fun aWalletTheParserInferredFromTheFileCountsAsARecordedPayer() {
+        val drafts = BillImportParser.parseTableRows(
+            listOf(
+                listOf("交易时间", "交易类型", "收/支", "金额", "支付方式", "备注"),
+                listOf("2026-11-16 11:10", "商户消费", "支出", "12.00", "", "便利店"),
+            ),
+        ).drafts
+
+        assertEquals(1, drafts.size)
+        assertEquals("微信零钱", drafts.single().suggestedAccountHint)
+        assertEquals(
+            "提示里已经有账户名了，就不能再当成没记付款账户",
+            true,
+            drafts.single().payingAccountRecorded,
+        )
+    }
+
+    /** A blank cell on a plain bill row names nothing, so it stays unrecorded. */
+    @Test
+    fun aBlankBillCellIsUnrecordedWhileANamedOneIsNot() {
+        val drafts = BillImportParser.parseTableRows(
+            listOf(
+                listOf("日期", "收支类型", "金额", "类别", "账户", "备注"),
+                listOf("2026-11-16 11:10", "支出", "98.00", "餐饮", "", ""),
+                listOf("2026-11-16 11:11", "支出", "20.00", "餐饮", "花呗", ""),
+            ),
+        ).drafts
+
+        assertEquals(listOf(false, true), drafts.map { it.payingAccountRecorded })
+        assertEquals(
+            "「花呗」是一木写出来的真实账户名，不能因为清账里没有就当没写",
+            "花呗",
+            drafts[1].suggestedAccountHint,
+        )
+    }
+
+    /**
+     * The two blank-account rows resolve through a mapping keyed on the empty string.
+     *
+     * 一木 leaves the account cell empty on exactly two bill rows, and a run that ended at 867 rows
+     * with those two still reported was read for a while as "the mapping chain drops the blank
+     * key". It does not: an explicit mapping for the empty hint is consulted before anything is
+     * normalised away, so those rows land on whatever the user pointed them at. The remaining gap
+     * was the preview — only one sheet's drafts are in preview at a time, so the stand-in button
+     * can only re-run the sheet it was pressed on.
+     *
+     * Asserted on the real rows rather than a hand-built draft, because the question is what this
+     * file actually writes, and `""` versus `" "` versus a zero-width space is exactly the kind of
+     * difference a hand-built case hides.
+     */
+    @Test
+    fun theTwoBlankAccountRowsResolveThroughAMappingKeyedOnTheEmptyString() {
+        val bill = parseFixture("yimu-bills-desensitized.csv").drafts
+        val blank = bill.filter { it.suggestedAccountHint.isBlank() }
+
+        assertEquals(2, blank.size)
+        assertEquals(
+            "两行都必须被标成「没记付款账户」，否则承接账户按钮收不到它们",
+            2,
+            blank.count { !it.payingAccountRecorded },
+        )
+
+        val payer = Account(id = 900L, name = "未指定付款来源", type = AccountType.PAYABLE)
+        val names = bill.map { it.suggestedAccountHint.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        val context = CaptureContext(
+            prefs = UserPreferences(activeLedgerId = 1L),
+            accounts = names.mapIndexed { index, name ->
+                Account(
+                    id = (index + 1).toLong(),
+                    name = name,
+                    type = guessAccountTypeForImportedName(name),
+                )
+            } + payer,
+            categories = emptyList(),
+            rules = emptyList(),
+            fxRates = FxRateTable.EMPTY,
+            autoCaptureSilent = false,
+            accountMapping = mapOf("" to payer.id),
+        )
+
+        val mapped = blank.map { draft ->
+            resolveMappings(
+                raw = draft,
+                txType = TransactionType.valueOf(draft.typeName),
+                packageName = "",
+                defaultLedgerId = 1L,
+                ctx = context,
+                allowKeywordFallback = false,
+            )
+        }
+
+        assertEquals(
+            "显式映射必须能表达空字符串这个键，否则这两行永远落不下去",
+            listOf(900L, 900L),
+            mapped.map { it.accountId },
+        )
+    }
+
     /** Nothing that reaches a draft is allowed to carry a negative magnitude. */
     @Test
     fun noStoredMagnitudeIsNegative() {

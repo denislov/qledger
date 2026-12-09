@@ -158,11 +158,9 @@ class BillImportCommitSummaryTest {
                     rowCount = 50,
                     isTargetSide = false,
                     feeScaled = Money.parse("6418.09")!!.scaled,
-                    // Every one of these 50 rows is a repayment, so all 50 carry a fee. This is why
-                    // the priced count reads feeRowCount and not rowCount: a name used by both
-                    // sheets would otherwise merge its bill-sheet purchases into the repayment
-                    // count, which is how "345 笔还款" was reported for 79 real ones.
-                    feeRowCount = 50,
+                    // 50 rows say 无账户 but only 39 of them charge a fee, and the priced count is
+                    // the fee-bearing subset: reading rowCount here said 50 repayments for 39.
+                    feeRowCount = 39,
                     // What makes this group the stand-in payer's job rather than a missing account
                     // to create: 一木 wrote its sentinel, so nobody recorded a payer.
                     payerNotRecorded = true,
@@ -180,7 +178,9 @@ class BillImportCommitSummaryTest {
 
         val cost = summary.payerlessCost()
 
-        assertEquals(50, cost?.rowCount)
+        assertEquals(
+            "带手续费的只有 39 行，50 行里 11 行免息；说 50 笔还款会把还款数说多", 39, cost?.rowCount,
+        )
         assertEquals(Money.parse("6418.09")!!.scaled, cost?.feeScaled)
         assertEquals("76% 的手续费长在这 50 行上", 76, cost?.percentOfFee)
     }
@@ -250,6 +250,119 @@ class BillImportCommitSummaryTest {
         assertEquals(1, cost?.rowCount)
         assertEquals(null, cost?.shareOfFee)
         assertEquals("没有分母时不能写成 0%", null, cost?.percentOfFee)
+    }
+
+    /**
+     * A named account this ledger lacks is **not** an unrecorded payer, and must never be priced as
+     * one.
+     *
+     * This is the regression guard for the bug that put 682 rows of a fresh install into three
+     * seeded accounts and then an entire 869-row file onto one placeholder on a single press:
+     * `花呗` carries a fee, so a price computed from "any payer-side group with a fee" cheerfully
+     * folded it into 「这些记录没写付款账户」 and offered to send its rows to the stand-in.
+     */
+    @Test
+    fun aNamedAccountTheLedgerLacksIsNotAnUnrecordedPayer() {
+        val summary = BillImportCommitSummary(
+            importedCount = 31,
+            duplicateCount = 0,
+            failedCount = 52,
+            unmatchedAccounts = listOf(
+                BillImportUnmatchedAccount(
+                    "花呗",
+                    209,
+                    isTargetSide = false,
+                    feeScaled = Money.parse("1500.00")!!.scaled,
+                    feeRowCount = 20,
+                    payerNotRecorded = false,
+                ),
+                BillImportUnmatchedAccount(
+                    "无账户",
+                    50,
+                    isTargetSide = false,
+                    feeScaled = Money.parse("6418.09")!!.scaled,
+                    feeRowCount = 39,
+                    payerNotRecorded = true,
+                ),
+            ),
+            feeScaledTotal = Money.parse("8403.73")!!.scaled,
+        )
+
+        assertEquals(
+            "只有没记付款账户的组算承接账户的账",
+            listOf("无账户"),
+            summary.payerlessGroups().map { it.accountHint },
+        )
+        val cost = summary.payerlessCost()
+        assertEquals(39, cost?.rowCount)
+        assertEquals(1, cost?.accountCount)
+        assertEquals(
+            "花呗的 1,500.00 手续费不属于「不知道从哪张卡出去」，它有自己的账户可建",
+            Money.parse("6418.09")!!.scaled,
+            cost?.feeScaled,
+        )
+    }
+
+    /**
+     * Every row the stand-in would take, including the ones with no fee.
+     *
+     * Two numbers answer two questions and the copy uses both: 「一共 N 笔」 (rows, so the user knows
+     * the size of the hole) and 「带手续费的 M 笔合计 X」 (the money, so they know it is worth
+     * fixing). They differ by the fee-less rows — 11 on the reference export.
+     */
+    @Test
+    fun theStandInTakesEveryUnrecordedRowNotJustTheFeeBearingOnes() {
+        val summary = BillImportCommitSummary(
+            importedCount = 817,
+            duplicateCount = 0,
+            failedCount = 52,
+            unmatchedAccounts = listOf(
+                BillImportUnmatchedAccount(
+                    "无账户", 50, isTargetSide = false,
+                    feeScaled = Money.parse("6418.09")!!.scaled, feeRowCount = 39, payerNotRecorded = true,
+                ),
+                BillImportUnmatchedAccount("", 2, isTargetSide = false, payerNotRecorded = true),
+                // Target-side, so it is a different question entirely: nothing has been charged.
+                BillImportUnmatchedAccount(
+                    "招商银行", 3, isTargetSide = true, feeScaled = 120L, payerNotRecorded = true,
+                ),
+            ),
+            feeScaledTotal = Money.parse("8403.73")!!.scaled,
+        )
+
+        assertEquals(52, summary.payerlessGroups().sumOf { it.rowCount })
+        assertEquals(2, summary.payerlessGroups().size)
+        assertEquals("转入方一行都不该进来", 0, summary.payerlessGroups().count { it.isTargetSide })
+        assertEquals(39, summary.payerlessCost()?.rowCount)
+    }
+
+    /**
+     * The list on screen is truncated at five, so order decides what the user never sees.
+     *
+     * Sorted by size alone, the 50-row `无账户` group — most of the lost fee in the export — sat
+     * behind six bigger groups of ordinary spending and was cut off, while the note underneath it
+     * described exactly those rows. Fee-bearing payer-side groups must come first.
+     */
+    @Test
+    fun theCostliestUnmatchedGroupSortsFirstSoTruncationCannotHideIt() {
+        val groups = listOf(
+            BillImportUnmatchedAccount("微信钱包-零钱", 207, isTargetSide = false),
+            BillImportUnmatchedAccount("支付宝", 190, isTargetSide = false),
+            BillImportUnmatchedAccount("花呗", 180, isTargetSide = false),
+            BillImportUnmatchedAccount("招商银行", 160, isTargetSide = true, feeScaled = 900L),
+            BillImportUnmatchedAccount("农业银行5777", 120, isTargetSide = false),
+            BillImportUnmatchedAccount(
+                "无账户", 50, isTargetSide = false,
+                feeScaled = Money.parse("6418.09")!!.scaled, feeRowCount = 39, payerNotRecorded = true,
+            ),
+        ).sortedWith(UNMATCHED_ACCOUNT_ORDER)
+
+        assertEquals("最贵的那个问题必须排第一", "无账户", groups.first().accountHint)
+        assertEquals(
+            "其余按笔数倒序，顺序对用户仍然是「先看大的」",
+            listOf("微信钱包-零钱", "支付宝", "花呗", "招商银行", "农业银行5777"),
+            groups.drop(1).map { it.accountHint },
+        )
     }
 
     private fun testContext(accountMapping: Map<String, Long> = emptyMap()): CaptureContext {
