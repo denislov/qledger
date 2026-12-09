@@ -1,13 +1,18 @@
 package com.qmgrjx.ledger.feature.automation
 
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,26 +20,32 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.AutoMode
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -42,6 +53,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,19 +61,15 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -70,25 +78,39 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.qmgrjx.ledger.core.capture.accessibility.PaymentAccessibilityService
 import com.qmgrjx.ledger.core.capture.privileged.PrivilegedMode
-import com.qmgrjx.ledger.core.capture.privileged.ShizukuStatus
 import com.qmgrjx.ledger.core.model.FlowType
 import com.qmgrjx.ledger.core.model.Money
+import com.qmgrjx.ledger.core.model.PendingDraft
+import com.qmgrjx.ledger.core.model.TransactionSource
+import com.qmgrjx.ledger.core.model.TransactionType
 import com.qmgrjx.ledger.core.model.WebDavConfig
 import com.qmgrjx.ledger.core.ui.theme.LocalFinanceColors
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.util.Locale
 
+/**
+ * 自动记账.
+ *
+ * Four things a person can turn on here: let an AI write the record from a sentence, a voice note
+ * or a receipt; import a statement; let payments be recorded as they happen; keep an encrypted
+ * backup in their own cloud drive. Every card starts with one plain sentence about what the user
+ * gets, and the technical name (Shizuku / Root, BYOK, WebDAV, CSV) is small secondary text so a
+ * power user can still find it. Raw diagnostics never appear inline: they sit behind 详情.
+ */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AutomationScreen(
@@ -102,14 +124,31 @@ fun AutomationScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    var activeTab by remember { mutableStateOf(initialTab) } // 0=AI/草稿, 1=账单导入导出, 2=自动捕获规则, 3=WebDAV加密同步
+    // 0 = 待确认 (AI 记账 + 待确认队列), 1 = 导入导出, 2 = 自动规则, 3 = 云端备份
+    var activeTab by remember { mutableStateOf(initialTab.coerceIn(0, 3)) }
     var aiPrompt by remember { mutableStateOf("") }
     var showAiConfigDialog by remember { mutableStateOf(false) }
     var showNewRuleDialog by remember { mutableStateOf(false) }
-    var localEncPassphrase by remember { mutableStateOf("qledger-2026") }
+    var showRestoreConfirm by remember { mutableStateOf(false) }
+    var pendingRestoreConfig by remember { mutableStateOf<WebDavConfig?>(null) }
+    var localEncPassphrase by remember { mutableStateOf("") }
 
-    val isAccessibilityEnabled = remember(activeTab) {
-        PaymentAccessibilityService.isServiceEnabled(context)
+    var accessEnabled by remember {
+        mutableStateOf(PaymentAccessibilityService.isServiceEnabled(context))
+    }
+
+    // Coming back from the system settings page or from Shizuku is the normal way these get
+    // turned on, so re-read the real state every time the screen comes back to the front.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, activeTab) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                accessEnabled = PaymentAccessibilityService.isServiceEnabled(context)
+                if (activeTab == 2) viewModel.probePrivilegedEnvironment()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(state.statusMessage) {
@@ -133,8 +172,14 @@ fun AutomationScreen(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
         if (uri != null) {
-            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            if (bytes != null) viewModel.parseReceiptImageBytes(bytes)
+            val bytes = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            }.getOrNull()
+            if (bytes != null) {
+                viewModel.parseReceiptImageBytes(bytes)
+            } else {
+                scope.launch { snackbarHostState.showSnackbar("这张图片打不开，换一张再试") }
+            }
         }
     }
 
@@ -142,9 +187,14 @@ fun AutomationScreen(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) {
-            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            val name = uri.lastPathSegment ?: "statement.csv"
-            if (bytes != null) viewModel.previewBillFile(bytes, name)
+            val bytes = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            }.getOrNull()
+            if (bytes != null) {
+                viewModel.previewBillFile(bytes, displayNameOf(context, uri))
+            } else {
+                scope.launch { snackbarHostState.showSnackbar("这个文件打不开，换一个再试") }
+            }
         }
     }
 
@@ -154,8 +204,16 @@ fun AutomationScreen(
         if (uri != null) {
             scope.launch {
                 val bytes = viewModel.exportCsvBytes()
-                context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
-                snackbarHostState.showSnackbar("已导出标准 CSV 账单")
+                if (bytes == null) {
+                    snackbarHostState.showSnackbar("导出没有完成，稍后再试一次")
+                    return@launch
+                }
+                val ok = runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) } != null
+                }.getOrDefault(false)
+                snackbarHostState.showSnackbar(
+                    if (ok) "表格已保存到你选的位置" else "没能保存，换一个位置再试",
+                )
             }
         }
     }
@@ -166,8 +224,16 @@ fun AutomationScreen(
         if (uri != null) {
             scope.launch {
                 val bytes = viewModel.exportJsonBytes()
-                context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
-                snackbarHostState.showSnackbar("已导出标准 JSON 账单")
+                if (bytes == null) {
+                    snackbarHostState.showSnackbar("导出没有完成，稍后再试一次")
+                    return@launch
+                }
+                val ok = runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) } != null
+                }.getOrDefault(false)
+                snackbarHostState.showSnackbar(
+                    if (ok) "备份数据已保存到你选的位置" else "没能保存，换一个位置再试",
+                )
             }
         }
     }
@@ -178,8 +244,16 @@ fun AutomationScreen(
         if (uri != null) {
             scope.launch {
                 val bytes = viewModel.exportLocalEncrypted(localEncPassphrase)
-                context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
-                snackbarHostState.showSnackbar("已导出本地 AES-256 加密备份")
+                if (bytes == null) {
+                    snackbarHostState.showSnackbar("没能生成备份文件，稍后再试一次")
+                    return@launch
+                }
+                val ok = runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) } != null
+                }.getOrDefault(false)
+                snackbarHostState.showSnackbar(
+                    if (ok) "备份文件已保存，记得记好这个密码" else "没能保存，换一个位置再试",
+                )
             }
         }
     }
@@ -188,8 +262,14 @@ fun AutomationScreen(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) {
-            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            if (bytes != null) viewModel.importLocalEncrypted(bytes, localEncPassphrase)
+            val bytes = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            }.getOrNull()
+            if (bytes != null) {
+                viewModel.importLocalEncrypted(bytes, localEncPassphrase)
+            } else {
+                scope.launch { snackbarHostState.showSnackbar("这个备份文件打不开，换一个再试") }
+            }
         }
     }
 
@@ -203,7 +283,7 @@ fun AutomationScreen(
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
                     }
                 },
-                title = { Text("自动化与加密同步中心", fontWeight = FontWeight.SemiBold) },
+                title = { Text("自动记账", fontWeight = FontWeight.SemiBold) },
             )
         },
     ) { innerPadding ->
@@ -216,100 +296,146 @@ fun AutomationScreen(
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
 
-            val tabTitles = listOf(
-                if (state.pendingDrafts.isNotEmpty()) "草稿(${state.pendingDrafts.size})" else "AI草稿",
-                "导入导出",
-                "自动规则",
-                "云同步",
-            )
-            PrimaryTabRow(selectedTabIndex = activeTab) {
-                tabTitles.forEachIndexed { idx, label ->
-                    Tab(
-                        selected = activeTab == idx,
-                        onClick = { activeTab = idx },
-                        text = { Text(label, maxLines = 1) },
-                    )
-                }
+            // Wrap instead of scrolling sideways: at a large font size the row simply gets taller.
+            FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp),
+            ) {
+                TabChip(
+                    icon = Icons.Rounded.TaskAlt,
+                    label = if (state.pendingDrafts.isNotEmpty()) {
+                        "待确认 ${state.pendingDrafts.size}"
+                    } else {
+                        "待确认"
+                    },
+                    selected = activeTab == 0,
+                    onClick = { activeTab = 0 },
+                )
+                TabChip(
+                    icon = Icons.Rounded.Description,
+                    label = "导入导出",
+                    selected = activeTab == 1,
+                    onClick = { activeTab = 1 },
+                )
+                TabChip(
+                    icon = Icons.Rounded.AutoMode,
+                    label = "自动规则",
+                    selected = activeTab == 2,
+                    onClick = { activeTab = 2 },
+                )
+                TabChip(
+                    icon = Icons.Rounded.CloudSync,
+                    label = "云端备份",
+                    selected = activeTab == 3,
+                    onClick = { activeTab = 3 },
+                )
             }
 
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 when (activeTab) {
-                    // TAB 0: AI BYOK & Pending Drafts
+
+                    // ---------- 0 · 待确认 ----------
                     0 -> {
+                        item(key = "intro_drafts") {
+                            IntroCard(
+                                icon = Icons.Rounded.TaskAlt,
+                                text = "自动认出来的账目先放在这里，你点确认才会真正记进账本；" +
+                                    "也可以用一句话、一段语音或一张小票直接记。",
+                            )
+                        }
+
                         item(key = "ai_card") {
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(18.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                            SectionCard(
+                                icon = Icons.Rounded.AutoAwesome,
+                                title = "AI 记账",
+                                subtitle = "需要自带服务商密钥（BYOK · OpenAI 兼容协议）",
+                                trailing = {
+                                    TextButton(onClick = { showAiConfigDialog = true }) {
+                                        Text(if (state.isAiReady) "已设置" else "去设置")
+                                    }
+                                },
                             ) {
-                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                    ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("AI 一句话 / 语音 / OCR 记账", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                        }
-                                        TextButton(onClick = { showAiConfigDialog = true }) {
-                                            Text(if (state.aiConfig.isConfigured) "已配置" else "配置 Key")
-                                        }
-                                    }
+                                Text(
+                                    text = "把「午饭 38，打车 26」这样一句话说出来或打出来，帮你分成一条条账目。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
 
-                                    OutlinedTextField(
-                                        value = aiPrompt,
-                                        onValueChange = { aiPrompt = it },
-                                        placeholder = { Text("例如：中午在星巴克买咖啡38元，晚上打车26元用支付宝") },
-                                        minLines = 2,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
+                                OutlinedTextField(
+                                    value = aiPrompt,
+                                    onValueChange = { aiPrompt = it },
+                                    placeholder = { Text("例如：中午在星巴克买咖啡38元，晚上打车26元用支付宝") },
+                                    minLines = 2,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
 
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        FilledTonalButton(
-                                            onClick = {
-                                                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.CHINA.toLanguageTag())
-                                                    putExtra(RecognizerIntent.EXTRA_PROMPT, "请说出记账内容...")
-                                                }
-                                                runCatching { voiceLauncher.launch(intent) }
-                                                    .onFailure {
-                                                        scope.launch { snackbarHostState.showSnackbar("设备未安装语音识别服务，可直接文字输入") }
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    FilledTonalButton(
+                                        onClick = {
+                                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                                putExtra(
+                                                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
+                                                )
+                                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN")
+                                                putExtra(RecognizerIntent.EXTRA_PROMPT, "请说出记账内容")
+                                            }
+                                            runCatching { voiceLauncher.launch(intent) }
+                                                .onFailure {
+                                                    scope.launch {
+                                                        snackbarHostState.showSnackbar(
+                                                            "这台手机没有语音输入，直接打字也可以",
+                                                        )
                                                     }
-                                            },
-                                            modifier = Modifier.weight(1f),
-                                        ) {
-                                            Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("语音")
-                                        }
-                                        FilledTonalButton(
-                                            onClick = {
-                                                receiptPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                            },
-                                            modifier = Modifier.weight(1f),
-                                        ) {
-                                            Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("小票", maxLines = 1)
-                                        }
-                                        Button(
-                                            enabled = aiPrompt.isNotBlank() && !state.isBusy,
-                                            onClick = { viewModel.parseWithAiText(aiPrompt) },
-                                            modifier = Modifier.weight(1.2f),
-                                        ) {
-                                            Text("AI 解析", maxLines = 1)
-                                        }
+                                                }
+                                        },
+                                    ) {
+                                        Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("语音")
                                     }
+                                    FilledTonalButton(
+                                        onClick = {
+                                            receiptPicker.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                            )
+                                        },
+                                    ) {
+                                        Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("拍小票")
+                                    }
+                                    Button(
+                                        enabled = aiPrompt.isNotBlank() && !state.isBusy,
+                                        onClick = { viewModel.parseWithAiText(aiPrompt) },
+                                    ) {
+                                        Text("帮我记下来")
+                                    }
+                                }
+
+                                if (!state.isAiReady) {
+                                    InlineHint(
+                                        text = "还没填服务商和密钥，填好之后这些按钮才能用。",
+                                        actionLabel = "去设置",
+                                        onAction = { showAiConfigDialog = true },
+                                    )
+                                } else {
+                                    Text(
+                                        text = "服务密钥只保存在这台手机上，不会发给别人。",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                             }
                         }
@@ -320,109 +446,138 @@ fun AutomationScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Text("待确认自动记账草稿", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "等你确认的账目",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text = if (state.pendingDrafts.isEmpty()) {
+                                            "自动识别到的记录会排在这里"
+                                        } else {
+                                            "共 ${state.pendingDrafts.size} 条，确认后才会算进收支"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                                 if (state.pendingDrafts.isNotEmpty()) {
-                                    TextButton(onClick = viewModel::confirmAllDrafts) { Text("全部确认入账") }
+                                    TextButton(
+                                        enabled = !state.isBusy,
+                                        onClick = viewModel::confirmAllDrafts,
+                                    ) { Text("全部确认") }
                                 }
                             }
                         }
 
                         if (state.pendingDrafts.isEmpty()) {
                             item(key = "empty_drafts") {
-                                Text(
-                                    text = "暂无待确认草稿。可通过上方 AI 解析，或在「无障碍与规则」页测试支付自动捕获。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                EmptyCard(
+                                    icon = Icons.Rounded.TaskAlt,
+                                    title = "现在没有要确认的账目",
+                                    body = "等你用了自动识别、或者开启了下面的付款自动记录，新账目会出现在这里，先让你过一眼。",
+                                    actionLabel = "去开启自动记录",
+                                    onAction = { activeTab = 2 },
                                 )
                             }
                         } else {
                             items(state.pendingDrafts, key = { it.id }) { draft ->
-                                val financeColors = LocalFinanceColors.current
-                                Card(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(16.dp),
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "${draft.suggestedCategoryName} · ${draft.merchant.ifBlank { draft.note.ifBlank { draft.source.name } }}",
-                                                style = MaterialTheme.typography.bodyLarge,
-                                                fontWeight = FontWeight.Medium,
-                                            )
-                                            Text(
-                                                text = "${draft.suggestedAccountName} · 来源 ${draft.source.name}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                        Text(
-                                            text = draft.amount.format(draft.currencyCode),
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = financeColors.expense,
-                                        )
-                                        IconButton(onClick = { viewModel.confirmDraft(draft.id) }) {
-                                            Icon(Icons.Rounded.Check, contentDescription = "确认入账", tint = financeColors.income)
-                                        }
-                                        IconButton(onClick = { viewModel.dismissDraft(draft.id) }) {
-                                            Icon(Icons.Rounded.Close, contentDescription = "忽略")
-                                        }
-                                    }
-                                }
+                                DraftCard(
+                                    draft = draft,
+                                    enabled = !state.isBusy,
+                                    onConfirm = { viewModel.confirmDraft(draft.id) },
+                                    onDismiss = { viewModel.dismissDraft(draft.id) },
+                                )
                             }
                         }
                     }
 
-                    // TAB 1: Bill Import / Export
+                    // ---------- 1 · 导入导出 ----------
                     1 -> {
-                        item(key = "bill_import_card") {
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(18.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                            ) {
-                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Text("微信 / 支付宝 / 银行账单导入", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                    Text(
-                                        text = "原生支持 .csv（自动识别 UTF-8 / GB18030）与 .xlsx 表格文件，导入时自动执行规则匹配与交易单号/时间窗口去重。",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Button(
-                                        onClick = { billFilePicker.launch(arrayOf("*/*")) },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Icon(Icons.Rounded.FileUpload, contentDescription = null)
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("选择 CSV / XLSX 账单文件")
-                                    }
+                        item(key = "intro_import") {
+                            IntroCard(
+                                icon = Icons.Rounded.Description,
+                                text = "把微信、支付宝或银行 App 里的账单搬进账本，也可以把账本导出成表格留个底。",
+                            )
+                        }
 
-                                    state.importPreview?.let { preview ->
-                                        HorizontalDivider()
+                        item(key = "bill_import_card") {
+                            SectionCard(
+                                icon = Icons.Rounded.FileUpload,
+                                title = "导入账单",
+                                subtitle = "微信 / 支付宝 / 银行导出的表格文件（.csv / .xlsx）",
+                            ) {
+                                Text(
+                                    text = "微信、支付宝和银行 App 里导出的对账单都能读，导入时会自动跳过已经记过的记录。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Button(
+                                        enabled = !state.isBusy,
+                                        onClick = { billFilePicker.launch(arrayOf("*/*")) },
+                                    ) {
+                                        Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("选择账单文件")
+                                    }
+                                }
+
+                                val preview = state.importPreview
+                                if (preview == null) {
+                                    InlineHint(
+                                        text = "还没有选文件。选好之后，这里会先给你看读到了什么，确认才会记进账本。",
+                                    )
+                                } else {
+                                    HorizontalDivider()
+                                    Text(
+                                        text = "从「${preview.formatLabel}」读到 ${preview.drafts.size} 条记录" +
+                                            if (preview.skippedRows > 0) "，另有 ${preview.skippedRows} 行没看懂、已跳过" else "",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    preview.drafts.take(5).forEach { d ->
                                         Text(
-                                            text = "识别为：${preview.formatLabel}（共 ${preview.drafts.size} 条有效记录，跳过 ${preview.skippedRows} 行）",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.SemiBold,
+                                            text = "· " +
+                                                (d.merchant.ifBlank {
+                                                    d.suggestedCategoryHint.ifBlank { "未写商家的记录" }
+                                                }) +
+                                                "  " + Money(d.amountScaled).format(d.currencyCode),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
-                                        preview.drafts.take(5).forEach { d ->
-                                            Text(
-                                                text = "• ${d.merchant.ifBlank { d.suggestedCategoryHint }} · ${Money(d.amountScaled).format(d.currencyCode)}",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Button(onClick = viewModel::commitBillPreview, modifier = Modifier.weight(1f)) {
-                                                Text("确认去重导入")
-                                            }
-                                            OutlinedButton(onClick = viewModel::clearImportPreview, modifier = Modifier.weight(1f)) {
-                                                Text("取消")
+                                    }
+                                    if (preview.drafts.size > 5) {
+                                        Text(
+                                            text = "另外还有 ${preview.drafts.size - 5} 条，导入后可以在明细里看",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    if (preview.drafts.isEmpty()) {
+                                        InlineHint(
+                                            text = "这个文件里没有能记进账本的内容，可能不是账单文件。",
+                                            actionLabel = "换一个文件",
+                                            onAction = { billFilePicker.launch(arrayOf("*/*")) },
+                                        )
+                                    } else {
+                                        FlowRow(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Button(
+                                                enabled = !state.isBusy,
+                                                onClick = viewModel::commitBillPreview,
+                                            ) { Text("确认导入 ${preview.drafts.size} 条") }
+                                            OutlinedButton(onClick = viewModel::clearImportPreview) {
+                                                Text("先不导入")
                                             }
                                         }
                                     }
@@ -431,231 +586,360 @@ fun AutomationScreen(
                         }
 
                         item(key = "bill_export_card") {
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(18.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                            SectionCard(
+                                icon = Icons.Rounded.FileDownload,
+                                title = "导出账本",
+                                subtitle = "表格给孩子报账、备份数据留给换机用",
                             ) {
-                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Text("标准数据导出（自由迁移）", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        FilledTonalButton(
-                                            onClick = { csvExporter.launch("qledger_export.csv") },
-                                            modifier = Modifier.weight(1f),
-                                        ) {
-                                            Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("导出 CSV")
-                                        }
-                                        FilledTonalButton(
-                                            onClick = { jsonExporter.launch("qledger_export.json") },
-                                            modifier = Modifier.weight(1f),
-                                        ) {
-                                            Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("导出 JSON")
-                                        }
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = "导出表格",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    Text(
+                                        text = "一个表格文件，用 Excel、WPS 或 Numbers 都能打开。",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    FilledTonalButton(onClick = { csvExporter.launch("账本导出.csv") }) {
+                                        Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("导出表格")
                                     }
+                                    Text(
+                                        text = "文件格式 .csv",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+
+                                HorizontalDivider()
+
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = "导出备份数据",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    Text(
+                                        text = "一份完整的数据文件，适合留档，或者换到别的记账软件。",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    FilledTonalButton(onClick = { jsonExporter.launch("账本备份.json") }) {
+                                        Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("导出备份数据")
+                                    }
+                                    Text(
+                                        text = "文件格式 .json",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                             }
                         }
                     }
 
-                    // TAB 2: Accessibility & Rules & Phase 4 Shizuku Hook
+                    // ---------- 2 · 自动规则 ----------
                     2 -> {
+                        item(key = "intro_rules") {
+                            IntroCard(
+                                icon = Icons.Rounded.AutoMode,
+                                text = "打开以后，你付完款，账目会自己出现，不用再一笔一笔地输。",
+                            )
+                        }
+
                         item(key = "accessibility_card") {
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(18.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                            SectionCard(
+                                icon = Icons.Rounded.AutoMode,
+                                title = "付款页面自动识别",
+                                subtitle = "打开系统的辅助功能即可，不用额外装工具",
                             ) {
-                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Text("无障碍支付自动识别", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                    Text(
-                                        text = "状态：${if (isAccessibilityEnabled) "已开启（监听微信/支付宝/云闪付支付完成页）" else "未开启"}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (isAccessibilityEnabled) LocalFinanceColors.current.income else MaterialTheme.colorScheme.onSurfaceVariant,
+                                Text(
+                                    text = "在微信、支付宝、云闪付付款完成的那一页认出金额，自动生成一条账目。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+
+                                StatusLine(
+                                    text = if (accessEnabled) {
+                                        "已开启，正在帮你看着付款页面"
+                                    } else {
+                                        "尚未开启 · 需要打开系统的辅助功能"
+                                    },
+                                    positive = accessEnabled,
+                                    actionLabel = if (accessEnabled) "去系统设置确认" else "去打开",
+                                    onAction = {
+                                        runCatching {
+                                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                        }.onFailure {
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar("打不开系统设置，请在手机的「设置」里找辅助功能")
+                                            }
+                                        }
+                                    },
+                                )
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "认得很准的时候直接入账",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                        )
+                                        Text(
+                                            text = "打开后不再逐条问你，适合已经用顺手了的人。",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = state.autoCaptureSilent,
+                                        onCheckedChange = viewModel::setAutoCaptureSilent,
                                     )
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                    ) {
-                                        Text("高置信度直接静默入账（免二次确认）", style = MaterialTheme.typography.bodyMedium)
-                                        Switch(checked = state.autoCaptureSilent, onCheckedChange = viewModel::setAutoCaptureSilent)
-                                    }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Button(
-                                            onClick = {
-                                                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                                            },
-                                            modifier = Modifier.weight(1f),
-                                        ) { Text("开启无障碍", maxLines = 1) }
-                                        OutlinedButton(
-                                            onClick = viewModel::simulateWeChatPaymentCapture,
-                                            modifier = Modifier.weight(1f),
-                                        ) { Text("模拟捕获测试", maxLines = 1) }
-                                    }
                                 }
+
+                                InlineHint(
+                                    text = "想先看看效果？可以试记一笔，会生成一条「瑞幸咖啡 ¥19.90」的示例账目。",
+                                    actionLabel = "试一下",
+                                    onAction = viewModel::simulateWeChatPaymentCapture,
+                                )
+                            }
+                        }
+
+                        item(key = "deep_capture_card") {
+                            val env = state.privilegedEnv
+                            val ready = env.isReady
+                            SectionCard(
+                                icon = Icons.Rounded.Lock,
+                                title = "深度自动识别",
+                                subtitle = "需要系统授权（Shizuku / Root）",
+                                trailing = {
+                                    TextButton(onClick = viewModel::probePrivilegedEnvironment) {
+                                        Text("重新检查")
+                                    }
+                                },
+                            ) {
+                                Text(
+                                    text = "比上面的方式读得更全：银行短信、各家 App 的付款通知都能认出来，" +
+                                        "也不用一直挂着辅助功能。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+
+                                StatusLine(
+                                    text = when {
+                                        !ready && !state.privilegedEnabled -> "尚未开启 · 还没拿到系统授权"
+                                        !ready -> "已经打开，但还没拿到系统授权"
+                                        !state.privilegedEnabled -> "授权好了，还没打开开关"
+                                        else -> "正在工作：付款通知会自动变成账目"
+                                    },
+                                    positive = ready && state.privilegedEnabled,
+                                    actionLabel = if (!ready) "去授权" else "马上扫一遍",
+                                    onAction = {
+                                        if (!ready) {
+                                            viewModel.requestShizukuPermission()
+                                        } else {
+                                            viewModel.scanPrivilegedNotificationsNow()
+                                        }
+                                    },
+                                )
+
+                                if (!ready) {
+                                    InlineHint(
+                                        text = "需要先装好并运行 Shizuku，或者在已经取得 Root 的手机上允许本应用使用，" +
+                                            "授权后回到这一页会自动重新检查。",
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("开启深度识别", style = MaterialTheme.typography.bodyMedium)
+                                        Text(
+                                            text = "打开后才会去读付款通知，关掉就完全不动。",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = state.privilegedEnabled,
+                                        onCheckedChange = viewModel::setPrivilegedEnabled,
+                                    )
+                                }
+
+                                Text(
+                                    text = "用哪种方式",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(0.dp),
+                                ) {
+                                    PrivilegedModeChip(
+                                        label = "自动选择",
+                                        selected = state.privilegedMode == PrivilegedMode.AUTO,
+                                        onClick = { viewModel.setPrivilegedMode(PrivilegedMode.AUTO) },
+                                    )
+                                    PrivilegedModeChip(
+                                        label = "Shizuku",
+                                        selected = state.privilegedMode == PrivilegedMode.SHIZUKU,
+                                        onClick = { viewModel.setPrivilegedMode(PrivilegedMode.SHIZUKU) },
+                                    )
+                                    PrivilegedModeChip(
+                                        label = "Root",
+                                        selected = state.privilegedMode == PrivilegedMode.ROOT,
+                                        onClick = { viewModel.setPrivilegedMode(PrivilegedMode.ROOT) },
+                                    )
+                                }
+
+                                InlineHint(
+                                    text = "不确定能不能用？可以拿一条示例银行短信试一下。",
+                                    actionLabel = "试一笔",
+                                    onAction = viewModel::simulatePrivilegedBankCapture,
+                                )
+
+                                DiagnosticsDisclosure(state.diagnostic)
                             }
                         }
 
                         item(key = "rules_card") {
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(18.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                            ) {
-                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                    ) {
-                                        Text("自动分类/账户匹配规则", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                        IconButton(onClick = { showNewRuleDialog = true }) {
-                                            Icon(Icons.Rounded.Add, contentDescription = "新增规则")
-                                        }
+                            SectionCard(
+                                icon = Icons.Rounded.Description,
+                                title = "自动归类规则",
+                                subtitle = "自己定：看到哪些字，就归到哪个分类",
+                                trailing = {
+                                    IconButton(onClick = { showNewRuleDialog = true }) {
+                                        Icon(Icons.Rounded.Add, contentDescription = "新建规则")
                                     }
-                                    if (state.rules.isEmpty()) {
-                                        Text(
-                                            text = "已内置常见中文商家语义识别（美团/瑞幸/滴滴/京东等），也可添加自定义正则规则优先覆盖。",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    } else {
-                                        state.rules.forEach { rule ->
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                            ) {
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(rule.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                                    Text("正则：${rule.keywordRegex}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                }
-                                                Switch(checked = rule.isEnabled, onCheckedChange = { viewModel.toggleRule(rule, it) })
-                                                IconButton(onClick = { viewModel.deleteRule(rule.id) }) {
-                                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除")
-                                                }
+                                },
+                            ) {
+                                Text(
+                                    text = "常见的商家名称（美团、瑞幸、滴滴、京东等）本来就会自动猜分类；" +
+                                        "自己加一条规则可以盖过它们。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+
+                                if (state.rules.isEmpty()) {
+                                    InlineHint(
+                                        text = "还没有自己的规则。不加也能用，系统会按常见商家帮你猜。",
+                                        actionLabel = "新建一条规则",
+                                        onAction = { showNewRuleDialog = true },
+                                    )
+                                } else {
+                                    state.rules.forEach { rule ->
+                                        val catName = state.categories
+                                            .firstOrNull { it.id == rule.targetCategoryId }?.name
+                                        HorizontalDivider()
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = rule.name,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Medium,
+                                                )
+                                                Text(
+                                                    text = "备注里出现「${rule.keywordRegex}」时" +
+                                                        (catName?.let { "，记到 $it" } ?: "，自动归类"),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            Switch(
+                                                checked = rule.isEnabled,
+                                                onCheckedChange = { viewModel.toggleRule(rule, it) },
+                                            )
+                                            IconButton(onClick = { viewModel.deleteRule(rule.id) }) {
+                                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除规则")
                                             }
                                         }
                                     }
                                 }
                             }
                         }
-
-                        item(key = "shizuku_privileged_card") {
-                            val env = state.privilegedEnv
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(18.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                            ) {
-                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                    ) {
-                                        Text("Shizuku / Root 高权限自动记账", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                        TextButton(onClick = viewModel::probePrivilegedEnvironment) { Text("检测环境") }
-                                    }
-                                    Text(
-                                        text = "通过高权限读取未脱敏系统通知（微信/支付宝/主流银行 App 与短信动账），免无障碍服务保活与系统卡顿。",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Text(
-                                        text = "Shizuku：${env.shizukuStatus.displayNameZh} · Root：${if (env.hasRoot) "已获取" else "未检测到"} · 当前后端：${env.activeBackend}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (env.isReady) LocalFinanceColors.current.income else MaterialTheme.colorScheme.primary,
-                                    )
-                                    val shortModes = listOf(
-                                        PrivilegedMode.AUTO to "自动优选",
-                                        PrivilegedMode.SHIZUKU to "Shizuku",
-                                        PrivilegedMode.ROOT to "Root",
-                                    )
-                                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                        shortModes.forEachIndexed { idx, (mode, label) ->
-                                            SegmentedButton(
-                                                selected = state.privilegedMode == mode,
-                                                onClick = { viewModel.setPrivilegedMode(mode) },
-                                                shape = SegmentedButtonDefaults.itemShape(idx, shortModes.size),
-                                            ) { Text(label, maxLines = 1) }
-                                        }
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                    ) {
-                                        Text("启用高权限通知采集", style = MaterialTheme.typography.bodyMedium)
-                                        Switch(checked = state.privilegedEnabled, onCheckedChange = viewModel::setPrivilegedEnabled)
-                                    }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        if (env.shizukuStatus == ShizukuStatus.PERMISSION_DENIED || env.shizukuStatus == ShizukuStatus.SERVICE_NOT_RUNNING) {
-                                            FilledTonalButton(
-                                                onClick = viewModel::requestShizukuPermission,
-                                                modifier = Modifier.weight(1f),
-                                            ) { Text("申请 Shizuku", maxLines = 1) }
-                                        } else {
-                                            Button(
-                                                enabled = !state.isBusy,
-                                                onClick = viewModel::scanPrivilegedNotificationsNow,
-                                                modifier = Modifier.weight(1f),
-                                            ) { Text("立即扫描通知", maxLines = 1) }
-                                        }
-                                        OutlinedButton(
-                                            onClick = viewModel::simulatePrivilegedBankCapture,
-                                            modifier = Modifier.weight(1f),
-                                        ) { Text("模拟银行动账", maxLines = 1) }
-                                    }
-                                }
-                            }
-                        }
                     }
 
-                    // TAB 3: WebDAV AES-256-GCM Encrypted Backup & Sync
+                    // ---------- 3 · 云端备份 ----------
                     3 -> {
-                        item(key = "webdav_card") {
-                            WebDavSyncCard(
-                                initialConfig = state.webDavConfig,
-                                remoteManifest = state.remoteManifest,
-                                isBusy = state.isBusy,
-                                onSave = viewModel::saveWebDavConfig,
-                                onTest = viewModel::testWebDav,
-                                onBackup = viewModel::backupToWebDav,
-                                onFetchManifest = viewModel::fetchRemoteManifest,
-                                onRestore = viewModel::restoreFromWebDav,
+                        item(key = "intro_cloud") {
+                            IntroCard(
+                                icon = Icons.Rounded.CloudSync,
+                                text = "把账本加密备份到你自己的网盘，换手机、误删数据的时候还能找回来。",
                             )
                         }
+
+                        item(key = "cloud_card") {
+                            WebDavBackupCard(
+                                initialConfig = state.webDavConfig,
+                                remoteManifest = state.remoteManifest,
+                                manifestError = state.remoteManifestError,
+                                isBusy = state.isBusy,
+                                diagnostic = state.diagnostic,
+                                onSave = viewModel::saveWebDavConfig,
+                                onTest = viewModel::testWebDav,
+                                onFetchManifest = viewModel::fetchRemoteManifest,
+                                onBackup = viewModel::backupToWebDav,
+                                onRestore = { config ->
+                                    pendingRestoreConfig = config
+                                    showRestoreConfirm = true
+                                },
+                            )
+                        }
+
                         item(key = "local_encrypted_card") {
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(18.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                            SectionCard(
+                                icon = Icons.Rounded.Lock,
+                                title = "换机备份",
+                                subtitle = "在本机生成一个加密文件（AES-256-GCM）",
                             ) {
-                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Text("本地端到端加密换机备份（.enc）", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                    OutlinedTextField(
-                                        value = localEncPassphrase,
-                                        onValueChange = { localEncPassphrase = it },
-                                        label = { Text("本地加密口令（AES-256-GCM）") },
-                                        visualTransformation = PasswordVisualTransformation(),
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        FilledTonalButton(
-                                            enabled = localEncPassphrase.length >= 4,
-                                            onClick = { localEncExporter.launch("qledger_backup.enc") },
-                                            modifier = Modifier.weight(1f),
-                                        ) { Text("导出 .enc") }
-                                        OutlinedButton(
-                                            enabled = localEncPassphrase.length >= 4,
-                                            onClick = { localEncImporter.launch(arrayOf("*/*")) },
-                                            modifier = Modifier.weight(1f),
-                                        ) { Text("导入恢复") }
+                                Text(
+                                    text = "不用联网：生成一个加密文件，拷到新手机后用同一个密码就能恢复。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                OutlinedTextField(
+                                    value = localEncPassphrase,
+                                    onValueChange = { localEncPassphrase = it },
+                                    label = { Text("备份密码（至少 4 位，请记牢）") },
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                if (localEncPassphrase.isEmpty()) {
+                                    InlineHint(text = "先设一个密码，才能生成备份文件。")
+                                }
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    FilledTonalButton(
+                                        enabled = localEncPassphrase.length >= 4 && !state.isBusy,
+                                        onClick = { localEncExporter.launch("账本备份.enc") },
+                                    ) {
+                                        Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("保存备份文件")
+                                    }
+                                    OutlinedButton(
+                                        enabled = localEncPassphrase.length >= 4 && !state.isBusy,
+                                        onClick = { localEncImporter.launch(arrayOf("*/*")) },
+                                    ) {
+                                        Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("从文件恢复")
                                     }
                                 }
                             }
@@ -673,27 +957,82 @@ fun AutomationScreen(
 
         AlertDialog(
             onDismissRequest = { showAiConfigDialog = false },
-            title = { Text("配置 AI BYOK（OpenAI 兼容协议）") },
+            title = { Text("AI 记账设置") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "挑一个服务商，把你自己申请的密钥填进来就能用了。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = "服务商",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(0.dp),
                     ) {
-                        FilterChip(selected = false, onClick = { baseUrl = "https://api.deepseek.com/v1"; model = "deepseek-chat" }, label = { Text("DeepSeek") })
-                        FilterChip(selected = false, onClick = { baseUrl = "https://dashscope.aliyuncs.com/compatible-mode/v1"; model = "qwen-plus" }, label = { Text("通义千问") })
-                        FilterChip(selected = false, onClick = { baseUrl = "https://api.openai.com/v1"; model = "gpt-4o-mini" }, label = { Text("OpenAI") })
+                        listOf(
+                            Triple("DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat"),
+                            Triple("通义千问", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus"),
+                            Triple("OpenAI", "https://api.openai.com/v1", "gpt-4o-mini"),
+                        ).forEach { (name, url, m) ->
+                            FilterChip(
+                                selected = baseUrl == url,
+                                onClick = { baseUrl = url; model = m },
+                                label = { Text(name) },
+                            )
+                        }
                     }
-                    OutlinedTextField(value = baseUrl, onValueChange = { baseUrl = it }, label = { Text("Base URL") }, singleLine = true)
-                    OutlinedTextField(value = apiKey, onValueChange = { apiKey = it }, label = { Text("API Key") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
-                    OutlinedTextField(value = model, onValueChange = { model = it }, label = { Text("模型名称") }, singleLine = true)
+                    Text(
+                        text = "用别的服务商也行，把它的地址填在最下面那一栏。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = apiKey,
+                        onValueChange = { apiKey = it },
+                        label = { Text("服务密钥") },
+                        placeholder = { Text("服务商给你的那串密钥") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = model,
+                        onValueChange = { model = it },
+                        label = { Text("用哪个模型") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = baseUrl,
+                        onValueChange = { baseUrl = it },
+                        label = { Text("服务商地址（一般不用改）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = "密钥只保存在这台手机上，不会上传给我们。这里用的是服务商提供的兼容接口（BYOK / OpenAI 兼容协议）。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    viewModel.saveAiConfig(baseUrl, apiKey, model)
-                    showAiConfigDialog = false
-                }) { Text("保存") }
+                TextButton(
+                    enabled = apiKey.isNotBlank() && model.isNotBlank() && baseUrl.isNotBlank(),
+                    onClick = {
+                        viewModel.saveAiConfig(baseUrl, apiKey, model)
+                        showAiConfigDialog = false
+                    },
+                ) { Text("保存") }
             },
             dismissButton = { TextButton(onClick = { showAiConfigDialog = false }) { Text("取消") } },
         )
@@ -701,43 +1040,101 @@ fun AutomationScreen(
 
     if (showNewRuleDialog) {
         var name by remember { mutableStateOf("") }
-        var regex by remember { mutableStateOf("") }
-        var categoryId by remember { mutableStateOf(state.categories.firstOrNull { it.parentId == null && it.flowType == FlowType.EXPENSE }?.id) }
+        var keyword by remember { mutableStateOf("") }
+        var categoryId by remember {
+            mutableStateOf(
+                state.categories.firstOrNull { it.parentId == null && it.flowType == FlowType.EXPENSE }?.id,
+            )
+        }
         var accountId by remember { mutableStateOf<Long?>(null) }
 
         AlertDialog(
             onDismissRequest = { showNewRuleDialog = false },
-            title = { Text("新增自动匹配规则") },
+            title = { Text("新建自动归类规则") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("规则名称（如：咖啡规则）") }, singleLine = true)
-                    OutlinedTextField(value = regex, onValueChange = { regex = it }, label = { Text("商家/备注正则（如：瑞幸|星巴克|Manner）") }, singleLine = true)
-                    Text("匹配后归类到：", style = MaterialTheme.typography.labelMedium)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        state.categories.filter { it.parentId == null && it.flowType == FlowType.EXPENSE }.forEach { cat ->
-                            FilterChip(selected = categoryId == cat.id, onClick = { categoryId = cat.id }, label = { Text(cat.name) })
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "定一条自己的规矩：备注里出现这些字，就自动归到你说的分类。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("给这条规则起个名字") },
+                        placeholder = { Text("例如：咖啡") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = keyword,
+                        onValueChange = { keyword = it },
+                        label = { Text("备注里出现这些字") },
+                        placeholder = { Text("例如：瑞幸|星巴克|Manner") },
+                        supportingText = { Text("多个词用 | 隔开，也能写更复杂的匹配式") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = "归到哪个分类",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    val expenseCats = state.categories.filter { it.parentId == null && it.flowType == FlowType.EXPENSE }
+                    if (expenseCats.isEmpty()) {
+                        Text(
+                            text = "还没有支出分类，先在分类管理里建一个吧。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(0.dp),
+                        ) {
+                            expenseCats.forEach { cat ->
+                                FilterChip(
+                                    selected = categoryId == cat.id,
+                                    onClick = { categoryId = cat.id },
+                                    label = { Text(cat.name) },
+                                )
+                            }
                         }
                     }
-                    Text("绑定账户（可选）：", style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        text = "从哪个账户出（可不选）",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(0.dp),
                     ) {
-                        FilterChip(selected = accountId == null, onClick = { accountId = null }, label = { Text("不指定") })
+                        FilterChip(
+                            selected = accountId == null,
+                            onClick = { accountId = null },
+                            label = { Text("不指定") },
+                        )
                         state.accounts.filter { it.scopeLedgerId == null }.forEach { acc ->
-                            FilterChip(selected = accountId == acc.id, onClick = { accountId = acc.id }, label = { Text(acc.name) })
+                            FilterChip(
+                                selected = accountId == acc.id,
+                                onClick = { accountId = acc.id },
+                                label = { Text(acc.name) },
+                            )
                         }
                     }
                 }
             },
             confirmButton = {
                 TextButton(
-                    enabled = name.isNotBlank() && regex.isNotBlank(),
+                    enabled = name.isNotBlank() && keyword.isNotBlank(),
                     onClick = {
-                        viewModel.saveRule(name, regex, FlowType.EXPENSE, categoryId, accountId)
+                        viewModel.saveRule(name, keyword, FlowType.EXPENSE, categoryId, accountId)
                         showNewRuleDialog = false
                     },
                 ) { Text("保存") }
@@ -745,17 +1142,336 @@ fun AutomationScreen(
             dismissButton = { TextButton(onClick = { showNewRuleDialog = false }) { Text("取消") } },
         )
     }
+
+    if (showRestoreConfirm) {
+        AlertDialog(
+            onDismissRequest = { showRestoreConfirm = false },
+            title = { Text("用云端备份恢复？") },
+            text = {
+                Text(
+                    "会用云端的那份备份覆盖这台手机上的账本，现在记的内容会被替换掉。确定要恢复吗？",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showRestoreConfirm = false
+                        viewModel.restoreFromWebDav(pendingRestoreConfig ?: state.webDavConfig)
+                    },
+                ) { Text("恢复") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRestoreConfirm = false }) { Text("算了") }
+            },
+        )
+    }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Cards and small pieces. All private to this file.
+// ---------------------------------------------------------------------------------------------
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun WebDavSyncCard(
+private fun TabChip(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label) },
+        leadingIcon = {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize))
+        },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PrivilegedModeChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    FilterChip(selected = selected, onClick = onClick, label = { Text(label) })
+}
+
+/** One plain sentence about what the tab does, shown before any control. */
+@Composable
+private fun IntroCard(icon: ImageVector, text: String) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+        ) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SectionCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(modifier = Modifier.fillMaxWidth()) {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    if (subtitle != null) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                trailing?.invoke()
+            }
+            content()
+        }
+    }
+}
+
+/** A one-line state in words a person understands, plus the next step. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StatusLine(
+    text: String,
+    positive: Boolean,
+    actionLabel: String,
+    onAction: () -> Unit,
+) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = if (positive) {
+                LocalFinanceColors.current.income
+            } else {
+                MaterialTheme.colorScheme.primary
+            },
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        FilledTonalButton(onClick = onAction) { Text(actionLabel) }
+    }
+}
+
+/** Quiet helper text with an optional inline action. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun InlineHint(
+    text: String,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ),
+    ) {
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (actionLabel != null && onAction != null) {
+                TextButton(onClick = onAction) { Text(actionLabel) }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EmptyCard(
+    icon: ImageVector,
+    title: String,
+    body: String,
+    actionLabel: String,
+    onAction: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(24.dp),
+            )
+            Text(text = title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FilledTonalButton(onClick = onAction) { Text(actionLabel) }
+        }
+    }
+}
+
+/** Raw technical detail, kept collapsed so support can ask for it. */
+@Composable
+private fun DiagnosticsDisclosure(detail: String?) {
+    if (detail.isNullOrBlank()) return
+    var expanded by remember { mutableStateOf(false) }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded }
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = if (expanded) "收起详情" else "详情",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Icon(
+                imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        if (expanded) {
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 2.dp, top = 4.dp),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DraftCard(
+    draft: PendingDraft,
+    enabled: Boolean,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val financeColors = LocalFinanceColors.current
+    val outgoing = isOutgoing(draft.type)
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = draftTitle(draft),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        text = draftDetail(draft),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    text = (if (outgoing) "-" else "+") + draft.amount.format(draft.currencyCode),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (outgoing) financeColors.expense else financeColors.income,
+                )
+            }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp),
+            ) {
+                Button(enabled = enabled, onClick = onConfirm) { Text("确认入账") }
+                OutlinedButton(enabled = enabled, onClick = onDismiss) { Text("忽略这笔") }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WebDavBackupCard(
     initialConfig: WebDavConfig,
     remoteManifest: com.qmgrjx.ledger.core.model.BackupManifest?,
+    manifestError: String?,
     isBusy: Boolean,
+    diagnostic: String?,
     onSave: (WebDavConfig) -> Unit,
     onTest: (WebDavConfig) -> Unit,
-    onBackup: (WebDavConfig) -> Unit,
     onFetchManifest: (WebDavConfig) -> Unit,
+    onBackup: (WebDavConfig) -> Unit,
     onRestore: (WebDavConfig) -> Unit,
 ) {
     var serverUrl by remember(initialConfig) { mutableStateOf(initialConfig.serverUrl) }
@@ -764,66 +1480,224 @@ private fun WebDavSyncCard(
     var passphrase by remember(initialConfig) { mutableStateOf(initialConfig.encryptionPassphrase) }
     var folder by remember(initialConfig) { mutableStateOf(initialConfig.remoteFolder) }
 
-    fun currentConfig() = WebDavConfig(serverUrl, username, password, passphrase, folder)
+    fun currentConfig() = currentWebDavConfig(
+        WebDavConfig(serverUrl, username, password, passphrase, folder),
+    )
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    val ready = initialConfig.isConfigured
+
+    SectionCard(
+        icon = Icons.Rounded.CloudSync,
+        title = "云端备份",
+        subtitle = "网盘（WebDAV）· 坚果云、Nextcloud、NAS 都行",
+        trailing = {
+            TextButton(onClick = { serverUrl = "https://dav.jianguoyun.com/dav/" }) {
+                Text("填坚果云地址")
+            }
+        },
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("WebDAV 端到端加密同步", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                TextButton(onClick = { serverUrl = "https://dav.jianguoyun.com/dav/" }) {
-                    Text("填坚果云地址")
-                }
-            }
-            Text(
-                text = "所有数据在上传前均使用 PBKDF2 + AES-256-GCM 本地加密，云端服务商无法读取任何明文财务数据。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            OutlinedTextField(value = serverUrl, onValueChange = { serverUrl = it }, label = { Text("WebDAV 服务器地址") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = username, onValueChange = { username = it }, label = { Text("账号") }, singleLine = true, modifier = Modifier.weight(1f))
-                OutlinedTextField(value = folder, onValueChange = { folder = it }, label = { Text("远端目录") }, singleLine = true, modifier = Modifier.weight(0.7f))
-            }
-            OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("WebDAV 应用密码") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = passphrase, onValueChange = { passphrase = it }, label = { Text("端到端加密主密码（至少 6 位，请牢记）") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+        Text(
+            text = "备份文件在手机上加密后才上传，网盘服务商看不到里面的账目内容。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(enabled = !isBusy, onClick = { onSave(currentConfig()) }, modifier = Modifier.weight(1f)) { Text("保存配置") }
-                OutlinedButton(enabled = !isBusy, onClick = { onTest(currentConfig()) }, modifier = Modifier.weight(1f)) { Text("测试连接") }
-                OutlinedButton(enabled = !isBusy, onClick = { onFetchManifest(currentConfig()) }, modifier = Modifier.weight(1f)) { Text("查云端") }
-            }
+        StatusLine(
+            text = if (ready) "已设置好，可以备份了" else "还没设置 · 填好下面几项就能备份",
+            positive = ready,
+            actionLabel = if (ready) "检查一下" else "先存起来",
+            onAction = {
+                if (ready) onTest(currentConfig()) else onSave(currentConfig())
+            },
+        )
 
-            remoteManifest?.let { m ->
+        OutlinedTextField(
+            value = serverUrl,
+            onValueChange = { serverUrl = it },
+            label = { Text("网盘地址") },
+            placeholder = { Text("https://dav.jianguoyun.com/dav/") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = username,
+            onValueChange = { username = it },
+            label = { Text("网盘账号") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = password,
+            onValueChange = { password = it },
+            label = { Text("网盘应用密码") },
+            supportingText = { Text("在网盘的设置里单独生成的密码，不是登录密码") },
+            visualTransformation = PasswordVisualTransformation(),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = passphrase,
+            onValueChange = { passphrase = it },
+            label = { Text("备份密码（至少 6 位，请记牢）") },
+            supportingText = { Text("恢复时要填同一个密码，丢了就打不开备份了") },
+            visualTransformation = PasswordVisualTransformation(),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = folder,
+            onValueChange = { folder = it },
+            label = { Text("放在网盘的哪个文件夹") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(enabled = !isBusy, onClick = { onSave(currentConfig()) }) { Text("保存设置") }
+            OutlinedButton(enabled = !isBusy, onClick = { onTest(currentConfig()) }) { Text("连一下试试") }
+            OutlinedButton(enabled = !isBusy, onClick = { onFetchManifest(currentConfig()) }) { Text("看看云端有什么") }
+        }
+
+        HorizontalDivider()
+
+        when {
+            remoteManifest != null -> {
+                val m = remoteManifest
                 val timeStr = Instant.ofEpochMilli(m.createdAtEpochMs)
                     .atZone(ZoneId.systemDefault())
-                    .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+                    .format(DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日 HH:mm"))
                 Text(
-                    text = "云端最新备份：$timeStr · 设备 ${m.deviceName} · ${m.transactionCount} 条流水 / ${m.accountCount} 个账户",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
+                    text = "云端上一次备份：$timeStr",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    text = "来自「${m.deviceName}」，${m.transactionCount} 条流水、${m.accountCount} 个账户",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(enabled = !isBusy, onClick = { onBackup(currentConfig()) }, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Rounded.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("加密上传")
-                }
-                FilledTonalButton(enabled = !isBusy, onClick = { onRestore(currentConfig()) }, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("解密恢复")
+            manifestError != null -> {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = manifestError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        TextButton(enabled = !isBusy, onClick = { onFetchManifest(currentConfig()) }) {
+                            Text("再试一次")
+                        }
+                    }
                 }
             }
+
+            else -> {
+                InlineHint(
+                    text = "还没有云端备份。填好上面的信息，点下面的「立即备份」就会生成第一份。",
+                )
+            }
         }
+
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Button(enabled = !isBusy, onClick = { onBackup(currentConfig()) }) {
+                Icon(Icons.Rounded.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("立即备份")
+            }
+            FilledTonalButton(enabled = !isBusy, onClick = { onRestore(currentConfig()) }) {
+                Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("从云端恢复")
+            }
+        }
+
+        DiagnosticsDisclosure(diagnostic)
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Copy helpers
+// ---------------------------------------------------------------------------------------------
+
+private val draftTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d日 HH:mm")
+
+private fun currentWebDavConfig(config: WebDavConfig): WebDavConfig =
+    WebDavConfig(
+        serverUrl = config.serverUrl.trim(),
+        username = config.username.trim(),
+        password = config.password.trim(),
+        encryptionPassphrase = config.encryptionPassphrase,
+        remoteFolder = config.remoteFolder.trim().ifBlank { "QLedger" },
+    )
+
+private fun isOutgoing(type: TransactionType): Boolean = when (type) {
+    TransactionType.EXPENSE,
+    TransactionType.REIMBURSE_EXPENSE,
+    TransactionType.LOAN_OUT,
+    TransactionType.REPAYMENT,
+    TransactionType.TRANSFER,
+    -> true
+    else -> false
+}
+
+private fun draftTitle(draft: PendingDraft): String = when {
+    draft.merchant.isNotBlank() -> draft.merchant
+    draft.note.isNotBlank() -> draft.note
+    draft.suggestedCategoryName.isNotBlank() -> draft.suggestedCategoryName
+    else -> "一笔${draft.type.displayNameZh}"
+}
+
+private fun draftDetail(draft: PendingDraft): String {
+    val parts = mutableListOf<String>()
+    parts += draft.type.displayNameZh
+    if (draft.suggestedCategoryName.isNotBlank()) parts += draft.suggestedCategoryName
+    if (draft.suggestedAccountName.isNotBlank()) parts += draft.suggestedAccountName
+    parts += sourceLabel(draft.source)
+    val time = runCatching {
+        Instant.ofEpochMilli(draft.occurredAtEpochMs)
+            .atZone(ZoneId.systemDefault())
+            .format(draftTimeFormatter)
+    }.getOrNull()
+    if (!time.isNullOrBlank()) parts += time
+    return parts.joinToString(" · ")
+}
+
+/** Source names a person can read, instead of the enum name. */
+private fun sourceLabel(source: TransactionSource): String = when (source) {
+    TransactionSource.MANUAL -> "手动记的"
+    TransactionSource.ACCESSIBILITY -> "付款页面识别"
+    TransactionSource.BILL_IMPORT -> "账单导入"
+    TransactionSource.AI_VOICE -> "AI 语音"
+    TransactionSource.AI_OCR -> "小票识别"
+    TransactionSource.RECURRING -> "周期记账"
+    TransactionSource.SHIZUKU_ROOT -> "深度识别"
+}
+
+private fun displayNameOf(context: Context, uri: Uri): String {
+    val fromProvider = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+    }.getOrNull()
+    return fromProvider ?: uri.lastPathSegment ?: "账单文件"
 }

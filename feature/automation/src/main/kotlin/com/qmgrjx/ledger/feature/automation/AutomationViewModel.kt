@@ -31,8 +31,17 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import javax.inject.Inject
 
+/**
+ * Everything the screen draws. Every string here is written for the person using the app:
+ * plain sentences, never a raw exception message or an error code. Detail that support may need
+ * lives in [diagnostic], which the screen only shows inside a collapsed 详情 block.
+ */
 data class AutomationUiState(
     val pendingDrafts: List<PendingDraft> = emptyList(),
     val rules: List<AutoCaptureRule> = emptyList(),
@@ -46,9 +55,16 @@ data class AutomationUiState(
     val privilegedEnv: PrivilegedEnvironmentStatus = PrivilegedEnvironmentStatus(),
     val importPreview: BillImportPreview? = null,
     val remoteManifest: BackupManifest? = null,
+    /** Plain sentence shown when the cloud backup list could not be read. */
+    val remoteManifestError: String? = null,
     val isBusy: Boolean = false,
     val statusMessage: String? = null,
-)
+    /** Raw technical detail, for the collapsed 详情 block only. */
+    val diagnostic: String? = null,
+) {
+    val isAiReady: Boolean get() = aiConfig.isConfigured
+    val isCloudReady: Boolean get() = webDavConfig.isConfigured
+}
 
 @HiltViewModel
 class AutomationViewModel @Inject constructor(
@@ -63,9 +79,11 @@ class AutomationViewModel @Inject constructor(
 
     private val importPreview = MutableStateFlow<BillImportPreview?>(null)
     private val remoteManifest = MutableStateFlow<BackupManifest?>(null)
+    private val remoteManifestError = MutableStateFlow<String?>(null)
     private val privilegedEnv = MutableStateFlow(PrivilegedEnvironmentStatus())
     private val isBusy = MutableStateFlow(false)
     private val statusMessage = MutableStateFlow<String?>(null)
+    private val diagnostic = MutableStateFlow<String?>(null)
 
     private val coreDataFlow = combine(
         capturePipeline.observePendingDrafts(),
@@ -93,10 +111,16 @@ class AutomationViewModel @Inject constructor(
         statusMessage,
     ) { preview, manifest, env, busy, msg -> TransientState(preview, manifest, env, busy, msg) }
 
+    private val transientExtFlow = combine(
+        transientFlow,
+        remoteManifestError,
+        diagnostic,
+    ) { tr, manifestError, diag -> TransientExt(tr, manifestError, diag) }
+
     val uiState: StateFlow<AutomationUiState> = combine(
         coreDataFlow,
         configFlow,
-        transientFlow,
+        transientExtFlow,
     ) { core, cfg, tr ->
         AutomationUiState(
             pendingDrafts = core.drafts,
@@ -108,11 +132,13 @@ class AutomationViewModel @Inject constructor(
             autoCaptureSilent = cfg.silent,
             privilegedMode = cfg.privilegedMode,
             privilegedEnabled = cfg.privilegedEnabled,
-            privilegedEnv = tr.privilegedEnv,
-            importPreview = tr.preview,
-            remoteManifest = tr.manifest,
-            isBusy = tr.busy,
-            statusMessage = tr.msg,
+            privilegedEnv = tr.state.privilegedEnv,
+            importPreview = tr.state.preview,
+            remoteManifest = tr.state.manifest,
+            remoteManifestError = tr.manifestError,
+            isBusy = tr.state.busy,
+            statusMessage = tr.state.msg,
+            diagnostic = tr.diag,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -130,56 +156,82 @@ class AutomationViewModel @Inject constructor(
 
     fun confirmDraft(draftId: Long) {
         viewModelScope.launch {
-            if (capturePipeline.confirmDraft(draftId)) {
-                statusMessage.value = "已确认入账并更新账户余额"
+            val ok = runCatching { capturePipeline.confirmDraft(draftId) }.getOrDefault(false)
+            statusMessage.value = if (ok) {
+                "已经记进账本，账户余额也一起更新了"
+            } else {
+                "这条没能入账，可能它对应的账目已经被删掉了"
             }
         }
     }
 
     fun confirmAllDrafts() {
         viewModelScope.launch {
-            val count = capturePipeline.confirmAllDrafts()
-            statusMessage.value = "已批量入账 $count 条记录"
+            val count = runCatching { capturePipeline.confirmAllDrafts() }.getOrDefault(0)
+            statusMessage.value = if (count > 0) {
+                "已经记进账本，共 $count 笔"
+            } else {
+                "这次没有可以确认的记录"
+            }
         }
     }
 
     fun dismissDraft(draftId: Long) {
-        viewModelScope.launch { capturePipeline.dismissDraft(draftId) }
+        viewModelScope.launch { runCatching { capturePipeline.dismissDraft(draftId) } }
     }
 
-    // --- Rules & Accessibility ---
+    // --- Rules & accessibility ---
 
     fun setAutoCaptureSilent(silent: Boolean) {
         viewModelScope.launch { prefsRepo.setAutoCaptureSilent(silent) }
     }
 
-    // --- Phase 4: Shizuku / Root Privileged Capture ---
+    // --- Deep capture (Shizuku / Root) ---
 
     fun probePrivilegedEnvironment() {
         viewModelScope.launch {
             val modeRaw = prefsRepo.privilegedMode.first()
             val mode = runCatching { PrivilegedMode.valueOf(modeRaw) }.getOrDefault(PrivilegedMode.AUTO)
-            privilegedEnv.value = privilegedCaptureSource.probeEnvironment(mode)
+            runCatching { privilegedCaptureSource.probeEnvironment(mode) }
+                .onSuccess { env ->
+                    privilegedEnv.value = env
+                    diagnostic.value = envDiagnostic(env, mode)
+                }
+                .onFailure { err ->
+                    diagnostic.value = describeErrorForSupport("检测环境", err)
+                    statusMessage.value = "暂时查不出手机能不能深度识别，稍后再点一次"
+                }
         }
     }
 
     fun setPrivilegedMode(mode: PrivilegedMode) {
         viewModelScope.launch {
             prefsRepo.setPrivilegedMode(mode.name)
-            privilegedEnv.value = privilegedCaptureSource.probeEnvironment(mode)
+            runCatching { privilegedCaptureSource.probeEnvironment(mode) }
+                .onSuccess { env ->
+                    privilegedEnv.value = env
+                    diagnostic.value = envDiagnostic(env, mode)
+                }
         }
     }
 
     fun setPrivilegedEnabled(enabled: Boolean) {
-        viewModelScope.launch { prefsRepo.setPrivilegedCaptureEnabled(enabled) }
+        viewModelScope.launch {
+            prefsRepo.setPrivilegedCaptureEnabled(enabled)
+            statusMessage.value = if (enabled) {
+                "深度识别已打开，付款通知会自己变成账目"
+            } else {
+                "深度识别已关闭"
+            }
+        }
     }
 
     fun requestShizukuPermission() {
-        val requested = privilegedCaptureSource.requestShizukuPermission()
+        val requested = runCatching { privilegedCaptureSource.requestShizukuPermission() }.getOrDefault(false)
         statusMessage.value = if (requested) {
-            "已向 Shizuku 发起授权请求"
+            "已经发出授权请求，请在弹出的小窗里点「允许」"
         } else {
-            "未检测到运行中的 Shizuku 服务，请先在 Shizuku App 中启动服务"
+            "还没找到能做深度授权的工具，请先打开 Shizuku 再回来"
         }
     }
 
@@ -187,13 +239,19 @@ class AutomationViewModel @Inject constructor(
         if (isBusy.value) return
         viewModelScope.launch {
             isBusy.value = true
-            val res = privilegedCaptureSource.scanSystemNotificationsOnce(uiState.value.privilegedMode)
+            val res = runCatching { privilegedCaptureSource.scanSystemNotificationsOnce(uiState.value.privilegedMode) }
+                .getOrElse { Result.failure(it) }
             res.fold(
                 onSuccess = { sum ->
-                    statusMessage.value = "扫描 ${sum.scannedNotifications} 条系统通知：识别 ${sum.parsedPayments} 笔支付，新增 ${sum.newlyCaptured} 条，去重 ${sum.duplicatesSkipped} 条"
+                    statusMessage.value = when {
+                        sum.parsedPayments == 0 -> "看了一遍通知，里面没有新的付款"
+                        sum.newlyCaptured == 0 -> "认出 ${sum.parsedPayments} 笔付款，都是已经记过的"
+                        else -> "新记下 ${sum.newlyCaptured} 笔付款，另外 ${sum.duplicatesSkipped} 笔之前已经记过"
+                    }
                 },
                 onFailure = { err ->
-                    statusMessage.value = "高权限扫描失败：${err.message}"
+                    diagnostic.value = describeErrorForSupport("扫描通知", err)
+                    statusMessage.value = "这次没读成通知：${describeFailure(err)}"
                 },
             )
             isBusy.value = false
@@ -202,37 +260,48 @@ class AutomationViewModel @Inject constructor(
 
     fun simulatePrivilegedBankCapture() {
         viewModelScope.launch {
-            val res = privilegedCaptureSource.simulateBankSmsNotification()
+            val res = runCatching { privilegedCaptureSource.simulateBankSmsNotification() }
+                .getOrElse { CaptureResult.INVALID }
             statusMessage.value = when (res) {
-                CaptureResult.SAVED_AS_DRAFT -> "高权限模拟捕获成功：招行信用卡消费 ¥268.00（山姆会员商店）已进入草稿队列"
-                CaptureResult.COMMITTED_AUTO -> "高权限模拟捕获成功：已静默自动入账 ¥268.00"
-                CaptureResult.SKIPPED_DUPLICATE -> "去重生效：3 分钟内已存在相同动账通知"
-                CaptureResult.INVALID -> "解析无效"
+                CaptureResult.SAVED_AS_DRAFT -> "试成功：招行 ¥268.00（山姆会员商店）已经放进待确认"
+                CaptureResult.COMMITTED_AUTO -> "试成功：¥268.00 已经直接记进账本"
+                CaptureResult.SKIPPED_DUPLICATE -> "这条刚刚已经记过了，重复的会被跳过"
+                CaptureResult.INVALID -> "这条通知里没读出金额，换一条试试"
             }
         }
     }
 
     fun saveRule(name: String, keywordRegex: String, flowType: FlowType, categoryId: Long?, accountId: Long?) {
         viewModelScope.launch {
-            capturePipeline.saveRule(
-                AutoCaptureRule(
-                    name = name.trim(),
-                    keywordRegex = keywordRegex.trim(),
-                    targetFlowType = flowType,
-                    targetCategoryId = categoryId,
-                    targetAccountId = accountId,
-                ),
+            runCatching {
+                capturePipeline.saveRule(
+                    AutoCaptureRule(
+                        name = name.trim(),
+                        keywordRegex = keywordRegex.trim(),
+                        targetFlowType = flowType,
+                        targetCategoryId = categoryId,
+                        targetAccountId = accountId,
+                    ),
+                )
+            }.fold(
+                onSuccess = { statusMessage.value = "规则已保存：以后看到「$name」这样的账目会自动归类" },
+                onFailure = { err ->
+                    diagnostic.value = describeErrorForSupport("保存规则", err)
+                    statusMessage.value = "规则没保存成功，稍后再试一次"
+                },
             )
-            statusMessage.value = "已保存自动匹配规则：$name"
         }
     }
 
     fun toggleRule(rule: AutoCaptureRule, enabled: Boolean) {
-        viewModelScope.launch { capturePipeline.toggleRule(rule, enabled) }
+        viewModelScope.launch { runCatching { capturePipeline.toggleRule(rule, enabled) } }
     }
 
     fun deleteRule(id: Long) {
-        viewModelScope.launch { capturePipeline.deleteRule(id) }
+        viewModelScope.launch {
+            runCatching { capturePipeline.deleteRule(id) }
+            statusMessage.value = "规则已删除"
+        }
     }
 
     fun simulateWeChatPaymentCapture() {
@@ -240,28 +309,40 @@ class AutomationViewModel @Inject constructor(
             val draft = PaymentNodeTextParser.parse(
                 packageName = "com.tencent.mm",
                 nodeTexts = listOf("微信支付", "支付成功", "瑞幸咖啡", "¥19.90", "零钱", "完成"),
-            ) ?: return@launch
-            val res = capturePipeline.submitDraft(draft, packageName = "com.tencent.mm")
+            ) ?: run {
+                statusMessage.value = "这次没能从付款页认出金额，换个页面再试"
+                return@launch
+            }
+            val res = runCatching { capturePipeline.submitDraft(draft, packageName = "com.tencent.mm") }
+                .getOrElse { CaptureResult.INVALID }
             statusMessage.value = when (res) {
-                CaptureResult.SAVED_AS_DRAFT -> "模拟捕获成功：已生成待确认草稿（瑞幸咖啡 ¥19.90）"
-                CaptureResult.COMMITTED_AUTO -> "模拟捕获成功：已静默自动入账（瑞幸咖啡 ¥19.90）"
-                CaptureResult.SKIPPED_DUPLICATE -> "去重生效：3 分钟内已存在相同支付记录"
-                CaptureResult.INVALID -> "无效草稿"
+                CaptureResult.SAVED_AS_DRAFT -> "试成功：瑞幸咖啡 ¥19.90 已经放进待确认"
+                CaptureResult.COMMITTED_AUTO -> "试成功：瑞幸咖啡 ¥19.90 已经直接记进账本"
+                CaptureResult.SKIPPED_DUPLICATE -> "这笔刚刚已经记过了，重复的会被跳过"
+                CaptureResult.INVALID -> "这次没能从付款页认出金额，换个页面再试"
             }
         }
     }
 
-    // --- AI BYOK ---
+    // --- AI bookkeeping ---
 
     fun saveAiConfig(baseUrl: String, apiKey: String, model: String) {
         viewModelScope.launch {
-            prefsRepo.saveAiConfig(AiConfig(baseUrl, apiKey, model))
-            statusMessage.value = "已保存 AI BYOK 配置"
+            prefsRepo.saveAiConfig(AiConfig(baseUrl.trim(), apiKey.trim(), model.trim()))
+            statusMessage.value = if (apiKey.isBlank()) {
+                "已清空服务密钥，AI 记账暂时用不了"
+            } else {
+                "AI 记账设置好了，可以开始用"
+            }
         }
     }
 
     fun parseWithAiText(text: String) {
         if (text.isBlank() || isBusy.value) return
+        if (!uiState.value.isAiReady) {
+            statusMessage.value = "先设置一下 AI 记账的服务商和密钥，才能用它记账"
+            return
+        }
         viewModelScope.launch {
             isBusy.value = true
             val state = uiState.value
@@ -279,10 +360,15 @@ class AutomationViewModel @Inject constructor(
                         val r = capturePipeline.submitDraft(d)
                         if (r == CaptureResult.SAVED_AS_DRAFT || r == CaptureResult.COMMITTED_AUTO) added++
                     }
-                    statusMessage.value = if (added > 0) "AI 解析成功，已生成 $added 条待确认草稿" else "未解析出新记录（或已去重）"
+                    statusMessage.value = if (added > 0) {
+                        "听懂了，$added 条记录已经放进待确认"
+                    } else {
+                        "没听出新的账目，换个说法试试，比如「午饭 38」"
+                    }
                 },
                 onFailure = { err ->
-                    statusMessage.value = "AI 解析失败：${err.message}"
+                    diagnostic.value = describeErrorForSupport("AI 解析", err)
+                    statusMessage.value = "这次没听懂：${describeFailure(err)}"
                 },
             )
             isBusy.value = false
@@ -291,6 +377,10 @@ class AutomationViewModel @Inject constructor(
 
     fun parseReceiptImageBytes(jpegBytes: ByteArray) {
         if (isBusy.value) return
+        if (!uiState.value.isAiReady) {
+            statusMessage.value = "要用小票记账，需要先设置 AI 记账的服务商和密钥"
+            return
+        }
         viewModelScope.launch {
             isBusy.value = true
             val state = uiState.value
@@ -307,22 +397,38 @@ class AutomationViewModel @Inject constructor(
                         val r = capturePipeline.submitDraft(d)
                         if (r == CaptureResult.SAVED_AS_DRAFT || r == CaptureResult.COMMITTED_AUTO) added++
                     }
-                    statusMessage.value = "小票 OCR 完成，已生成 $added 条待确认草稿"
+                    statusMessage.value = if (added > 0) {
+                        "小票认出来了，$added 条记录已经放进待确认"
+                    } else {
+                        "这张小票上没找到金额，换一张清楚的再试"
+                    }
                 },
-                onFailure = { err -> statusMessage.value = "OCR 识别失败：${err.message}" },
+                onFailure = { err ->
+                    diagnostic.value = describeErrorForSupport("识别小票", err)
+                    statusMessage.value = "这张小票没认出来：${describeFailure(err)}"
+                },
             )
             isBusy.value = false
         }
     }
 
-    // --- Bill Import / Export ---
+    // --- Bill import / export ---
 
     fun previewBillFile(bytes: ByteArray, fileName: String) {
         viewModelScope.launch {
             isBusy.value = true
-            val preview = billService.previewFile(bytes, fileName)
-            importPreview.value = preview
-            statusMessage.value = "解析完成（${preview.formatLabel}）：识别 ${preview.drafts.size} 条，跳过 ${preview.skippedRows} 行"
+            val preview = runCatching { billService.previewFile(bytes, fileName) }.getOrNull()
+            if (preview == null) {
+                importPreview.value = null
+                statusMessage.value = "这个文件打不开，换一个账单文件试试"
+            } else {
+                importPreview.value = preview
+                statusMessage.value = when {
+                    preview.drafts.isEmpty() -> "这个文件里没找到能记账的内容，换一个试试"
+                    preview.skippedRows > 0 -> "读出 ${preview.drafts.size} 条记录，另有 ${preview.skippedRows} 行没看懂、已跳过"
+                    else -> "读出 ${preview.drafts.size} 条记录，等你确认"
+                }
+            }
             isBusy.value = false
         }
     }
@@ -331,50 +437,76 @@ class AutomationViewModel @Inject constructor(
         val preview = importPreview.value ?: return
         viewModelScope.launch {
             isBusy.value = true
-            val summary = billService.commitDrafts(preview.drafts)
-            importPreview.value = null
-            statusMessage.value = "导入完成：成功 ${summary.importedCount} 条，智能去重 ${summary.duplicateCount} 条"
+            runCatching { billService.commitDrafts(preview.drafts) }.fold(
+                onSuccess = { summary ->
+                    importPreview.value = null
+                    statusMessage.value = "导入完成：新增 ${summary.importedCount} 条" +
+                        if (summary.duplicateCount > 0) "，${summary.duplicateCount} 条之前就有、已跳过" else ""
+                },
+                onFailure = { err ->
+                    diagnostic.value = describeErrorForSupport("导入账单", err)
+                    statusMessage.value = "导入没有完成，账单还在上面，可以再点一次"
+                },
+            )
             isBusy.value = false
         }
     }
 
     fun clearImportPreview() { importPreview.value = null }
 
-    suspend fun exportCsvBytes(): ByteArray = billService.exportStandardCsv()
-    suspend fun exportJsonBytes(): ByteArray = billService.exportStandardJson()
+    /** Returns null when the export could not be produced, so the screen can explain it. */
+    suspend fun exportCsvBytes(): ByteArray? =
+        runCatching { billService.exportStandardCsv() }.getOrNull()
 
-    // --- WebDAV E2EE Sync ---
+    suspend fun exportJsonBytes(): ByteArray? =
+        runCatching { billService.exportStandardJson() }.getOrNull()
+
+    // --- Cloud backup (WebDAV) ---
 
     fun saveWebDavConfig(config: WebDavConfig) {
         viewModelScope.launch {
             prefsRepo.saveWebDavConfig(config)
-            statusMessage.value = "已保存 WebDAV 加密备份配置"
+            statusMessage.value = configProblem(config) ?: "云端备份设置已保存"
         }
     }
 
     fun testWebDav(config: WebDavConfig) {
         if (isBusy.value) return
+        configProblem(config)?.let { statusMessage.value = it; return }
         viewModelScope.launch {
             isBusy.value = true
             prefsRepo.saveWebDavConfig(config)
-            val res = webDavEngine.testConnection(config)
-            statusMessage.value = res.fold({ it }, { "连接失败：${it.message}" })
+            runCatching { webDavEngine.testConnection(config) }.fold(
+                onSuccess = { result ->
+                    result.fold(
+                        onSuccess = { statusMessage.value = "连上了，网盘可以正常备份" },
+                        onFailure = { err -> reportCloudFailure("测试连接", "连不上这个网盘", err) },
+                    )
+                },
+                onFailure = { err -> reportCloudFailure("测试连接", "连不上这个网盘", err) },
+            )
             isBusy.value = false
         }
     }
 
     fun backupToWebDav(config: WebDavConfig) {
         if (isBusy.value) return
+        configProblem(config)?.let { statusMessage.value = it; return }
         viewModelScope.launch {
             isBusy.value = true
             prefsRepo.saveWebDavConfig(config)
-            val res = webDavEngine.backupToWebDav(config)
-            res.fold(
-                onSuccess = { m ->
-                    remoteManifest.value = m
-                    statusMessage.value = "AES-256 加密备份成功（${m.transactionCount} 条流水 / ${m.accountCount} 个账户）"
+            runCatching { webDavEngine.backupToWebDav(config) }.fold(
+                onSuccess = { result ->
+                    result.fold(
+                        onSuccess = { m ->
+                            remoteManifest.value = m
+                            remoteManifestError.value = null
+                            statusMessage.value = "备份完成：${m.transactionCount} 条流水、${m.accountCount} 个账户已加密上传"
+                        },
+                        onFailure = { err -> reportCloudFailure("上传备份", "备份没完成", err) },
+                    )
                 },
-                onFailure = { err -> statusMessage.value = "备份失败：${err.message}" },
+                onFailure = { err -> reportCloudFailure("上传备份", "备份没完成", err) },
             )
             isBusy.value = false
         }
@@ -382,46 +514,116 @@ class AutomationViewModel @Inject constructor(
 
     fun fetchRemoteManifest(config: WebDavConfig) {
         if (isBusy.value) return
+        configProblem(config)?.let { statusMessage.value = it; return }
         viewModelScope.launch {
             isBusy.value = true
-            val res = webDavEngine.fetchRemoteManifest(config)
-            res.fold(
-                onSuccess = { m ->
-                    remoteManifest.value = m
-                    statusMessage.value = "已读取云端清单（设备：${m.deviceName}，${m.transactionCount} 条流水）"
+            remoteManifestError.value = null
+            runCatching { webDavEngine.fetchRemoteManifest(config) }.fold(
+                onSuccess = { result ->
+                    result.fold(
+                        onSuccess = { m ->
+                            remoteManifest.value = m
+                            remoteManifestError.value = null
+                            statusMessage.value = "找到云端备份了，设备名是「${m.deviceName}」"
+                        },
+                        onFailure = { err ->
+                            remoteManifestError.value = "没读到云端的备份。${describeFailure(err)}"
+                            diagnostic.value = describeErrorForSupport("读取云端备份", err)
+                        },
+                    )
                 },
-                onFailure = { err -> statusMessage.value = "读取清单失败：${err.message}" },
+                onFailure = { err ->
+                    remoteManifestError.value = "没读到云端的备份。${describeFailure(err)}"
+                    diagnostic.value = describeErrorForSupport("读取云端备份", err)
+                },
             )
             isBusy.value = false
         }
     }
+
+    fun clearRemoteManifestError() { remoteManifestError.value = null }
 
     fun restoreFromWebDav(config: WebDavConfig) {
         if (isBusy.value) return
+        configProblem(config)?.let { statusMessage.value = it; return }
         viewModelScope.launch {
             isBusy.value = true
-            val res = webDavEngine.restoreFromWebDav(config)
-            res.fold(
-                onSuccess = { m -> statusMessage.value = "云端恢复成功（${m.transactionCount} 条流水）" },
-                onFailure = { err -> statusMessage.value = "恢复失败：${err.message}" },
+            runCatching { webDavEngine.restoreFromWebDav(config) }.fold(
+                onSuccess = { result ->
+                    result.fold(
+                        onSuccess = { m ->
+                            statusMessage.value = "恢复完成，${m.transactionCount} 条流水已经回到账本"
+                        },
+                        onFailure = { err -> reportCloudFailure("云端恢复", "恢复没完成", err) },
+                    )
+                },
+                onFailure = { err -> reportCloudFailure("云端恢复", "恢复没完成", err) },
             )
             isBusy.value = false
         }
     }
 
-    suspend fun exportLocalEncrypted(passphrase: String): ByteArray =
-        webDavEngine.exportEncryptedLocal(passphrase).first
+    /** Returns null when the encrypted file could not be built. */
+    suspend fun exportLocalEncrypted(passphrase: String): ByteArray? =
+        runCatching { webDavEngine.exportEncryptedLocal(passphrase).first }.getOrNull()
 
     fun importLocalEncrypted(bytes: ByteArray, passphrase: String) {
         viewModelScope.launch {
             isBusy.value = true
             runCatching { webDavEngine.importEncryptedLocal(bytes, passphrase) }
                 .fold(
-                    onSuccess = { statusMessage.value = "本地加密备份恢复成功" },
-                    onFailure = { err -> statusMessage.value = "解密/恢复失败：${err.message}" },
+                    onSuccess = { statusMessage.value = "恢复完成，账本已经回到这台手机" },
+                    onFailure = { err -> reportCloudFailure("恢复换机备份", "没能恢复", err) },
                 )
             isBusy.value = false
         }
+    }
+
+    // --- Copy helpers -------------------------------------------------------
+
+    private fun reportCloudFailure(step: String, lead: String, err: Throwable) {
+        diagnostic.value = describeErrorForSupport(step, err)
+        statusMessage.value = "$lead：${describeFailure(err)}"
+    }
+
+    private fun envDiagnostic(env: PrivilegedEnvironmentStatus, mode: PrivilegedMode): String =
+        "Shizuku：" + env.shizukuStatus.displayNameZh + "\n" +
+            "Root：" + (if (env.hasRoot) "可用" else "不可用") + "\n" +
+            "当前识别通道：" + env.activeBackend + "\n" +
+            "识别方式：" + mode.displayNameZh
+
+    /**
+     * What the person reads when something fails. Never the exception text: the raw detail goes to
+     * [diagnostic] instead, behind the collapsed 详情 block.
+     */
+    private fun describeFailure(err: Throwable): String = when (err) {
+        is UnknownHostException, is ConnectException -> "连不上网络，检查一下网络或网盘地址再试"
+        is SocketTimeoutException -> "等太久没回应，网速慢的时候稍后再试"
+        is IOException -> "网络断了一下，稍后再试一次"
+        else -> {
+            val raw = err.message.orEmpty()
+            when {
+                raw.contains("填写") || raw.contains("完整") -> "上面的信息还没填完整"
+                raw.contains("密码") || raw.contains("解密") || raw.contains("passphrase") ->
+                    "备份密码不对，或者这个文件不是这台手机导出的"
+                raw.contains("401") || raw.contains("403") ->
+                    "账号或应用密码不对，请到网盘里重新生成一个"
+                raw.contains("404") -> "网盘地址或文件夹不存在，检查一下地址"
+                else -> "这次没有成功，过一会儿再试一次"
+            }
+        }
+    }
+
+    private fun describeErrorForSupport(step: String, err: Throwable): String =
+        step + " 失败：" + err::class.java.simpleName +
+            (err.message?.let { "：" + it } ?: "")
+
+    private fun configProblem(config: WebDavConfig): String? = when {
+        config.serverUrl.isBlank() -> "还没填网盘地址"
+        config.username.isBlank() -> "还没填网盘账号"
+        config.password.isBlank() -> "还没填网盘的应用密码（不是登录密码）"
+        config.encryptionPassphrase.length < 6 -> "备份密码至少要 6 位，改好再试"
+        else -> null
     }
 
     private data class CoreData(
@@ -445,5 +647,11 @@ class AutomationViewModel @Inject constructor(
         val privilegedEnv: PrivilegedEnvironmentStatus,
         val busy: Boolean,
         val msg: String?,
+    )
+
+    private data class TransientExt(
+        val state: TransientState,
+        val manifestError: String?,
+        val diag: String?,
     )
 }
