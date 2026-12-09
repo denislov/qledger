@@ -19,6 +19,7 @@ import com.qmgrjx.ledger.core.model.Ledger
 import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.PortfolioOverview
 import com.qmgrjx.ledger.core.model.TransactionDetail
+import com.qmgrjx.ledger.core.model.hasStatementCycle
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -120,7 +121,7 @@ class AssetsViewModel @Inject constructor(
             },
             creditAccounts = accounts.filter {
                 !it.isArchived && it.scopeLedgerId == null &&
-                    it.type in CREDIT_ACCOUNT_TYPES
+                    it.type.hasStatementCycle
             },
             archivedAccounts = archived.filter {
                 if (validIsolatedId == null) it.scopeLedgerId == null else it.scopeLedgerId == validIsolatedId
@@ -310,20 +311,18 @@ class AssetsViewModel @Inject constructor(
     )
 
     companion object {
-        /** Accounts money can be paid *from*: 报销到账、还款、买入理财都从这里扣。 */
+        /**
+         * Accounts money can be paid *from*: 报销到账、还款、买入理财都从这里扣。
+         *
+         * This list stays here rather than moving next to [hasStatementCycle]: it answers a different
+         * question (can I pay out of it?) and the two sets are not mirror images — 应收债权 belongs to
+         * neither, and 储值卡 can pay without having a bill.
+         */
         val CASH_ACCOUNT_TYPES: Set<AccountType> = setOf(
             AccountType.CASH,
             AccountType.BANK,
             AccountType.E_WALLET,
             AccountType.PREPAID,
-        )
-
-        /** Accounts that carry a limit and a statement: 还款、分期、账单都对着它们。 */
-        val CREDIT_ACCOUNT_TYPES: Set<AccountType> = setOf(
-            AccountType.CREDIT_CARD,
-            AccountType.CREDIT_PAY,
-            AccountType.LOAN,
-            AccountType.MORTGAGE,
         )
 
         /** Pinned accounts sort above every unpinned one. */

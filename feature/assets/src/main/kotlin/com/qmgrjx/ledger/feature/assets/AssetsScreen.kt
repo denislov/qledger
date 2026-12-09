@@ -79,6 +79,7 @@ import com.qmgrjx.ledger.core.model.DebtRecord
 import com.qmgrjx.ledger.core.model.DebtStatus
 import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.TransactionDetail
+import com.qmgrjx.ledger.core.model.hasStatementCycle
 import com.qmgrjx.ledger.core.model.suggestedBillingDay
 import com.qmgrjx.ledger.core.model.suggestedRepaymentDay
 import com.qmgrjx.ledger.core.ui.components.IconRegistry
@@ -1207,7 +1208,7 @@ private fun AccountRowCompact(
                 )
                 val detailParts = buildList {
                     if (!countsTowardNetWorth) add("不计入净资产")
-                    val hasStatement = account.type in AssetsViewModel.CREDIT_ACCOUNT_TYPES &&
+                    val hasStatement = account.type.hasStatementCycle &&
                         account.billingDay != null && account.repaymentDay != null
                     if (hasStatement) {
                         add("账单${account.billingDay}日 · 还款${account.repaymentDay}日")
@@ -1271,7 +1272,7 @@ private fun AccountRowCompact(
         // A card has to answer two questions at a glance: how much is left to spend, and how
         // much is due next. Both are derived from the balance and the limit that are already
         // stored; nothing here re-derives the statement.
-        if (account.type in AssetsViewModel.CREDIT_ACCOUNT_TYPES && account.creditLimit.isPositive) {
+        if (account.type.hasStatementCycle && account.creditLimit.isPositive) {
             val used = if (account.balance.isNegative) account.balance.abs() else Money.ZERO
             val available = (account.creditLimit - used).let { if (it.isNegative) Money.ZERO else it }
             val ratio = (used.scaled.toFloat() / account.creditLimit.scaled.toFloat()).coerceIn(0f, 1f)
@@ -1345,14 +1346,6 @@ private data class AccountDraft(
     val isPinned: Boolean,
 )
 
-/** Types that carry a limit plus a monthly statement. */
-private val LIMITED_TYPES = setOf(
-    AccountType.CREDIT_CARD,
-    AccountType.CREDIT_PAY,
-    AccountType.LOAN,
-    AccountType.MORTGAGE,
-)
-
 /**
  * One chip per *distinct picture*: `wallet`/`cash`/`pay_wallet` all draw the same wallet, so only
  * one is offered. Labels are distinct too — two chips that look and read the same are not a choice.
@@ -1421,7 +1414,9 @@ private fun AccountEditorDialog(
     var pinned by remember { mutableStateOf(initial?.sortOrder == AssetsViewModel.PINNED_SORT_ORDER) }
 
     val owed = type.isLiability
-    val hasLimit = type in LIMITED_TYPES
+    // The set of "has a monthly statement" types lives in core:model as hasStatementCycle, so the
+    // form, the calculator and the detail page can never disagree about which accounts have a bill.
+    val hasLimit = type.hasStatementCycle
     val parsedBillDay = billDayStr.trim().toIntOrNull()
     val parsedRepayDay = repayDayStr.trim().toIntOrNull()
     // Anything outside 1..28 is refused at the field instead of quietly being turned into

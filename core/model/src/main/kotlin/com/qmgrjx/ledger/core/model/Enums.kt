@@ -21,9 +21,13 @@ enum class AccountType(
 }
 
 /**
- * Accounts that carry a credit limit, a monthly 账单日 and a 还款日 — the ones a statement can be
- * calculated for. Deliberately a derived property rather than a second enum: adding a borrowing
- * type must not mean remembering to edit the four places that ask "is this a card?".
+ * Accounts whose spending gets billed on a cycle: they have a 账单日 and a 还款日, so a statement
+ * can be calculated for them. Deliberately a derived property rather than a second enum: adding a
+ * borrowing type must not mean remembering to edit the four places that ask "is this a card?".
+ *
+ * "Has a statement cycle" and "has a credit limit" are two different things, and this is only the
+ * first one. A [LOAN] or a [MORTGAGE] has a 账单日 but nothing to spend against; the editor still
+ * offers them a total-amount field, labelled 借款总额 / 贷款总额, which is why they belong here.
  *
  * [PAYABLE] is excluded on purpose: an IOU kept by hand has no statement cycle, so it must never
  * turn up in a repayment picker or grow a bill card.
@@ -32,6 +36,9 @@ val AccountType.hasStatementCycle: Boolean
     get() = this in STATEMENT_CYCLE_TYPES
 
 private val STATEMENT_CYCLE_TYPES: Set<AccountType> = setOf(
+    // The one list. Nothing outside this file may keep its own copy: a set that drifts from this
+    // one makes a day editable in the form but invisible to the calculator, which is exactly the
+    // bug that took a release round to find.
     AccountType.CREDIT_CARD,
     AccountType.CREDIT_PAY,
     AccountType.LOAN,
