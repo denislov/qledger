@@ -265,6 +265,65 @@ class BillImportReferenceExportTest {
         assertEquals(28, drafts.count { it.feeScaled == 0L })
     }
 
+    /**
+     * The bill sheet is not a mirror of the transfer sheet, so the fee must come from exactly one
+     * side — and it has to be the transfer side.
+     *
+     * 一木 records the same payment differently in the two sheets. For 2026-11-16 11:10 with 20.00 to
+     * 微信钱包-分付, the transfer sheet has 7 rows and the bill sheet has 1. Treating the bill sheet
+     * as authoritative would store 20.00 where the user actually paid 140.00 — and because the
+     * missing rows are fees, every balance assertion would still pass.
+     *
+     * So the direction is: drop every bill-sheet fee row, keep every transfer-sheet row, and never
+     * try to reconcile the two.
+     */
+    @Test
+    fun theBillSheetNeverContributesAFeeEvenWhenItRecordsFewerRows() {
+        val billWithOneFee = listOf(
+            listOf("日期", "收支类型", "金额", "类别", "二级分类", "账户", "账本", "备注"),
+            listOf("2026-11-16 11:10", "支出", "-20.00", "其他", "", "", "日常账本", "微信钱包-分付 还款利息"),
+        )
+        val transferWithSeven = buildList {
+            add(listOf("日期", "类型", "转出账户", "转入账户", "金额", "手续费", "备注"))
+            repeat(7) {
+                add(listOf("2026-11-16 11:10", "还款", "无账户", "微信钱包-分付", "20.00", "0.00", ""))
+            }
+        }
+
+        val bill = BillImportParser.parseTableRows(billWithOneFee)
+        val transfer = BillImportParser.parseTableRows(transferWithSeven)
+
+        assertEquals("账单侧的费用行一律不进流水", 0, bill.drafts.size)
+        assertEquals("这一行被记为丢弃的费用，不是一个没看懂的行", 1, bill.skippedDuplicateFeeRows)
+        assertEquals(
+            "转账侧 7 行全留：一木实际收了 140，只留 1 行会少 120",
+            7,
+            transfer.drafts.size,
+        )
+        val total = transfer.drafts.sumOf { it.amountScaled }
+        assertEquals(Money.parse("140.00")!!.scaled, total)
+    }
+
+    /**
+     * The two sheets are read independently, so importing both never double-counts a fee.
+     *
+     * The bill sheet contributes 0 fees because it drops them all; the transfer sheet contributes
+     * every fee. Their sum is therefore exactly the transfer sheet's total, which is what the
+     * `SUM(feeAmountScaled) == 8403.73` anchor measures.
+     */
+    @Test
+    fun onlyTheTransferSheetCanContributeAFee() {
+        val bill = parseFixture("yimu-bills-desensitized.csv")
+        val transfer = parseFixture("yimu-transfers-desensitized.csv")
+
+        assertEquals("账单侧不得贡献任何手续费", 0L, bill.drafts.sumOf { it.feeScaled })
+        assertEquals(
+            "全部手续费必须来自转账表，且一分不少",
+            Money.parse("8403.73")!!.scaled,
+            transfer.drafts.sumOf { it.feeScaled },
+        )
+    }
+
     /** Nothing that reaches a draft is allowed to carry a negative magnitude. */
     @Test
     fun noStoredMagnitudeIsNegative() {
