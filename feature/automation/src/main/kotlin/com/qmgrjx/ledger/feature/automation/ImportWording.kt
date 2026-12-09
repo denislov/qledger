@@ -224,19 +224,29 @@ internal fun resultExplainsCompanion(
  * number that is off by a few is worse than no row number: the user checks one line in Excel, sees
  * the wrong transaction, and stops believing the count as well as the row.
  *
- * The amount is what is left that can actually be searched for. A batch-level failure carries no
- * amount (0), and then the line is the reason alone rather than 「¥0.00」.
+ * The amount is what is left that can actually be searched for.
+ *
+ * [hideAmount] is passed to [Money.format] rather than masking here, so 「隐藏金额」 behaves exactly
+ * as it does everywhere else in the app instead of growing a second definition of "hidden". It
+ * matters more on this line than anywhere else: a failed row is an amount the user really does have,
+ * printed on a screen they may well be holding in public — which is the entire reason the setting
+ * exists. A batch-level failure carries no amount (0), and then the line is the reason alone rather
+ * than a masked zero.
+ *
+ * Known gap, left deliberately: the rest of the import screen still prints amounts without this flag
+ * (the preview rows and the fee note). Fixing those touches three unrelated call sites and belongs in
+ * its own round; this signature is where that work will land.
  */
 internal fun failedRowSentence(
     amountScaled: Long,
     reasonText: String,
     detail: String = "",
+    hideAmount: Boolean = false,
 ): String {
     val tail = if (detail.isNotBlank() && detail != reasonText) "（$detail）" else ""
-    return if (amountScaled == 0L) {
-        "· $reasonText$tail"
-    } else {
-        "· ${Money(amountScaled).format()}：$reasonText$tail"
+    return when {
+        amountScaled == 0L -> "· $reasonText$tail"
+        else -> "· ${Money(amountScaled).format(hideAmount = hideAmount)}：$reasonText$tail"
     }
 }
 
