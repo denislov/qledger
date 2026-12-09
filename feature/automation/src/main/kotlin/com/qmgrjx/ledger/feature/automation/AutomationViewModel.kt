@@ -502,8 +502,10 @@ class AutomationViewModel @Inject constructor(
      * were left out are written.
      */
     fun mapAccountAndRetry(hint: String, accountId: Long) {
-        if (hint.isBlank() || accountId <= 0L) return
-        accountMapping.value = accountMapping.value + (hint to accountId)
+        // A blank hint is mappable: it means the file left the account column empty, and the user
+        // still has to be able to say where those rows belong.
+        if (accountId <= 0L) return
+        accountMapping.value = accountMapping.value + (hint.trim() to accountId)
         commitBillPreview()
     }
 

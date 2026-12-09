@@ -563,6 +563,14 @@ fun AutomationScreen(
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.SemiBold,
                                     )
+                                    if (preview.skippedDuplicateFeeRows > 0) {
+                                        Text(
+                                            text = "省了 ${preview.skippedDuplicateFeeRows} 条还款利息和转账手续费——" +
+                                                "它们在上面的账单里已经记过一次，再记一遍会重复算钱。",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                     preview.drafts.take(5).forEach { d ->
                                         Text(
                                             text = "· " +
@@ -615,6 +623,11 @@ fun AutomationScreen(
                                     onMapAccount = viewModel::mapAccountAndRetry,
                                     onDismiss = viewModel::clearImportResult,
                                 )
+
+                                val importSummary = state.importResult
+                                if (importSummary != null && !importSummary.rolledBack) {
+                                    ImportResultNotes(accounts = state.accounts)
+                                }
                             }
                         }
 
@@ -1548,6 +1561,92 @@ private fun ImportResultBlock(
 }
 
 /**
+ * The three things about the source app's numbers that are not obvious, and would otherwise look
+ * like bugs in 清账 the moment a migrated user opens the assets screen.
+ *
+ * All three are consequences of faithfully copying what 一木 recorded, not of this import:
+ *
+ * 1. 一木's net worth excludes installment fees it has already charged. Fees leave the paying
+ *    account and are never added to the debt account, so the migrated balances match 一木 while
+ *    the real debt is slightly higher.
+ * 2. The export only contains rows from the chosen start date. An account that already held money
+ *    before that date starts lower here than 一木 shows, because the opening balance is simply not
+ *    in the file.
+ * 3. 一木 records a reported balance as a *delta* from whatever the account held at the time,
+ *    and a freshly created account starts at zero. Copying that delta across leaves a few
+ *    borrowing accounts showing a positive balance.
+ * 4. 一木 has no way to tell borrowed money from earned money: a loan paid out to a bank card is
+ *    just an income row on one side and an expense on the other, so the income total reads high.
+ *
+ * Saying these once, plainly, at the end of an import is cheaper than answering "why does my debt
+ * not match my bank".
+ */
+@Composable
+private fun ImportResultNotes(accounts: List<Account>) {
+    val positiveLiabilityCount = countPositiveLiabilityAccounts(accounts)
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = "迁完之后，有三件事你会看到",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = "一木导出的流水从你选的开始日期算起。如果你的账户在那之前就有钱，" +
+                    "导入后清账显示的余额会比一木少那部分期初。这不是导入错了——期初余额不在导出文件里。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "一木的净资产不含已发生的分期手续费，如需精确负债请到各卡详情核对。" +
+                    "手续费会作为支出单独记一笔，所以两边账户余额应该对得上。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (positiveLiabilityCount > 0) {
+                Text(
+                    text = "有 " + positiveLiabilityCount + " 个借款或信用卡账户现在显示正余额。" +
+                        "这是因为一木在这些账户上做过「账户余额补齐」，而补齐记的是相对当时余额的变动量：" +
+                        "导入从零开始，差额就把它顶成了正数。不是导入出错。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                text = "一木分不出「借来的钱」和「挣来的钱」。如果你有过放款到银行卡、取现这类操作，" +
+                    "收入统计会比实际收入高，但净资产不受影响。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/**
+ * How many borrowing accounts currently show a positive balance.
+ *
+ * A positive balance here means "this credit line appears to hold money of its own", which is what
+ * copying 一木's "loan drawdown recorded as income" rows produces. Three such accounts is expected
+ * on the reference ledger; more than that usually means a row landed on the wrong account.
+ *
+ * Uses [AccountType.isLiability] rather than a hardcoded list of types on purpose. The list would
+ * have to be repeated in every module that asks the question, and it goes stale the moment a new
+ * borrowing kind is added — which is exactly what happened while this was being written (the
+ * credit-pay and loan kinds are being added in another branch, so a fixed list here would report
+ * zero after merging and the note would silently disappear).
+ */
+internal fun countPositiveLiabilityAccounts(accounts: List<Account>): Int =
+    accounts.count { it.type.isLiability && it.balance.isPositive }
+
+/**
  * One account name from the imported file that this ledger does not have, plus a way to point it
  * at a real account.
  *
@@ -1564,6 +1663,10 @@ private fun UnmatchedAccountRow(
 ) {
     var expanded by remember(account.accountHint) { mutableStateOf(false) }
     val sideLabel = if (account.isTargetSide) "（转入方）" else "（转出方）"
+    // An unnamed account is a normal outcome on migrated data, not a defect to hide: the source
+    // app simply left the column empty. It still needs a name here, or the user is asked to map a
+    // blank row.
+    val hintLabel = account.accountHint.ifBlank { "没写付款账户" }
 
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         FlowRow(
@@ -1572,7 +1675,7 @@ private fun UnmatchedAccountRow(
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
-                text = "· ${account.accountHint}$sideLabel — ${account.rowCount} 笔",
+                text = "· $hintLabel$sideLabel — ${account.rowCount} 笔",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 6.dp),

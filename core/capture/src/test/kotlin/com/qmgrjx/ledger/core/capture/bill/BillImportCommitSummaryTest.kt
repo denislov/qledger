@@ -93,7 +93,53 @@ class BillImportCommitSummaryTest {
         assertEquals("转入方仍然应该正常匹配", 2L, mapping.targetAccountId)
     }
 
-    private fun testContext(): CaptureContext {
+    /**
+     * A row whose account column is empty must be settlable, not just reportable.
+     *
+     * 2 of the 788 usable rows in the reference export have no account name at all. If the empty
+     * hint could not be mapped, those rows could never be imported and the UI would offer no way to
+     * fix them.
+     */
+    @Test
+    fun anEmptyAccountHintCanBeMappedToARealAccount() {
+        val ctx = testContext(accountMapping = mapOf("" to 1L))
+
+        val mapping = resolveMappings(
+            raw = TransactionDraft(
+                typeName = TransactionType.EXPENSE.name,
+                amountScaled = Money.parse("98.00")!!.scaled,
+                occurredAtEpochMs = 1_784_000_000_000L,
+                suggestedAccountHint = "",
+            ),
+            txType = TransactionType.EXPENSE,
+            packageName = "",
+            defaultLedgerId = 1L,
+            ctx = ctx,
+        )
+
+        assertEquals("空账户名也要能对应到真实账户", 1L, mapping.accountId)
+    }
+
+    /** Without a mapping the empty hint stays unresolved, rather than landing on the first account. */
+    @Test
+    fun anEmptyAccountHintDoesNotFallBackToTheFirstAccount() {
+        val mapping = resolveMappings(
+            raw = TransactionDraft(
+                typeName = TransactionType.EXPENSE.name,
+                amountScaled = Money.parse("98.00")!!.scaled,
+                occurredAtEpochMs = 1_784_000_000_000L,
+                suggestedAccountHint = "",
+            ),
+            txType = TransactionType.EXPENSE,
+            packageName = "",
+            defaultLedgerId = 1L,
+            ctx = testContext(),
+        )
+
+        assertEquals(null, mapping.accountId)
+    }
+
+    private fun testContext(accountMapping: Map<String, Long> = emptyMap()): CaptureContext {
         val accounts = listOf(
             com.qmgrjx.ledger.core.model.Account(
                 id = 1,
@@ -114,6 +160,7 @@ class BillImportCommitSummaryTest {
             categories = emptyList(),
             rules = emptyList(),
             fxRates = com.qmgrjx.ledger.core.domain.FxRateTable.EMPTY,
+            accountMapping = accountMapping,
         )
     }
 }

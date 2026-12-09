@@ -38,6 +38,15 @@ data class BillImportPreview(
     val formatLabel: String,
     val drafts: List<TransactionDraft>,
     val skippedRows: Int,
+    /**
+     * Rows dropped because they repeat a fee the transfer export also carries.
+     *
+     * 一木 records repayment interest twice: once as an expense row in the bill sheet and once as
+     * the `手续费` of the matching repayment in the separate transfer export. Keeping both counts
+     * the same money as cost twice, so the bill-sheet copy is dropped — but the user has to be
+     * told, because if they only import the bill sheet those costs really do go missing.
+     */
+    val skippedDuplicateFeeRows: Int = 0,
 )
 
 /**
@@ -142,7 +151,11 @@ object BillImportParser {
         val headerIdx = rows.indexOfFirst { row ->
             val joined = row.joinToString(",")
             (joined.contains("交易时间") && joined.contains("金额")) ||
-                (joined.contains("时间") && joined.contains("收/支"))
+                (joined.contains("时间") && joined.contains("收/支")) ||
+                // 一木's bill sheet: 日期 / 收支类型 / 金额 / 类别 … No column contains 时间, so
+                // the two rules above match nothing and the whole file came back as an
+                // unrecognised format with zero rows.
+                (joined.contains("日期") && joined.contains("收支类型") && joined.contains("金额"))
         }
         if (headerIdx < 0) {
             return BillImportPreview("未识别账单格式", emptyList(), rows.size)
@@ -152,24 +165,40 @@ object BillImportParser {
         val isWeChat = headers.any { it.contains("微信") } ||
             (headers.any { it == "交易类型" } && headers.any { it == "支付方式" })
         val isAlipay = headers.any { it == "交易分类" } || headers.any { it == "收/付款方式" }
+        val isYimuBill = headers.any { it == "收支类型" } && headers.any { it == "类别" }
         val label = when {
+            isYimuBill -> "一木记账导出的账单"
             isWeChat -> "微信账单"
             isAlipay -> "支付宝账单"
             else -> "通用银行/表格账单"
         }
 
-        val timeCol = headers.indexOfFirst { it.contains("时间") }
-        val flowCol = headers.indexOfFirst { it.contains("收/支") || it.contains("收支") }
-        val amountCol = headers.indexOfFirst { it.contains("金额") }
+        // Column predicates. Exact names are tried before the legacy contains-forms, because
+        // this reader serves WeChat / Alipay / bank exports as well as 一木's. 一木 calls its
+        // top-level category `类别` and its sub-category `二级分类`, so a naive contains("分类")
+        // would silently pick the sub-category and lose the parent level.
+        //
+        // The 时间 → 日期 rename matters most: no column in 一木's export contains 时间 at all, so
+        // the old predicate scored -1 and every single row was skipped as unparseable.
+        val timeCol = headers.firstIndexOf("日期", "交易时间")
+            .takeIf { it >= 0 } ?: headers.indexOfFirst { it.contains("时间") }
+        val flowCol = headers.firstIndexOf("收支类型", "收/支")
+            .takeIf { it >= 0 } ?: headers.indexOfFirst { it.contains("收支") }
+        val amountCol = headers.firstIndexOf("金额")
+            .takeIf { it >= 0 } ?: headers.indexOfFirst { it.contains("金额") }
         val merchantCol = headers.indexOfFirst { it.contains("交易对方") || it.contains("商户") }
         val goodsCol = headers.indexOfFirst { it.contains("商品") || it.contains("摘要") }
-        val categoryCol = headers.indexOfFirst { it.contains("交易分类") || it.contains("交易类型") || it.contains("分类") }
-        val accountCol = headers.indexOfFirst { it.contains("支付方式") || it.contains("收/付款方式") || it.contains("账户") }
+        val subCategoryCol = headers.firstIndexOf("二级分类")
+        val categoryCol = headers.firstIndexOf("类别", "交易分类")
+            .takeIf { it >= 0 } ?: headers.indexOfFirst { it.contains("分类") || it.contains("交易类型") }
+        val accountCol = headers.firstIndexOf("账户", "支付方式", "收/付款方式")
+            .takeIf { it >= 0 } ?: headers.indexOfFirst { it.contains("账户") }
         val orderIdCol = headers.indexOfFirst { it.contains("交易单号") || it.contains("交易订单号") || it.contains("订单号") }
         val noteCol = headers.indexOfFirst { it.contains("备注") }
 
         val drafts = mutableListOf<TransactionDraft>()
         var skipped = 0
+        var skippedDuplicateFees = 0
 
         for (r in (headerIdx + 1) until rows.size) {
             val row = rows[r]
@@ -184,19 +213,44 @@ object BillImportParser {
                 continue
             }
 
+            /*
+             * The sign is read, not thrown away.
+             *
+             * A balance correction is an ordinary-looking row whose *direction* is the only
+             * thing that says which way the money moved. `abs()` here erased that: 12 of the 37
+             * correction rows are negative, and flipping them all positive swung net worth by
+             * 162,531.66. So the number is parsed as written, and the direction is decided per
+             * type below — expense and income are magnitudes, a correction keeps its sign.
+             */
             val rawAmount = row.getOrNull(amountCol).orEmpty()
                 .replace("¥", "")
                 .replace("￥", "")
                 .replace(",", "")
                 .trim()
-            val amount = Money.parse(rawAmount)?.abs()
-            if (amount == null || !amount.isPositive) {
+            val parsedAmount = Money.parse(rawAmount)
+            if (parsedAmount == null) {
                 skipped++
                 continue
             }
 
+            val rowNote = row.getOrNull(noteCol).orEmpty().trim()
             val flowText = row.getOrNull(flowCol).orEmpty()
+
+            // 一木 writes both interest and transfer fees as ordinary expense rows *and* as the
+            // `手续费` of the matching row in its separate transfer export. Keeping both counts
+            // the same money twice (3,907.08 in the reference ledger), so the bill-sheet copy
+            // goes; the fee is taken from the transfer export instead.
+            if (isDuplicatedFeeRow(rowNote)) {
+                skippedDuplicateFees++
+                continue
+            }
+            // A balance correction is neither income nor spending: it is the user telling the app
+            // what the account really holds. Counting it as either is what made a 15,112.65
+            // income year look like 91,264.37.
+            val isBalanceAdjustment = isBalanceAdjustmentRow(rowNote)
+
             val txType = when {
+                isBalanceAdjustment -> TransactionType.BALANCE_ADJUSTMENT
                 flowText.contains("收入") -> TransactionType.INCOME
                 flowText.contains("支出") -> TransactionType.EXPENSE
                 flowText.contains("不计收支") || flowText.contains("/") -> {
@@ -206,12 +260,28 @@ object BillImportParser {
                 else -> TransactionType.EXPENSE
             }
 
+            // Expense and income are magnitudes — the direction lives in the type. A correction
+            // carries its direction in the number itself.
+            val amount = if (txType == TransactionType.BALANCE_ADJUSTMENT) {
+                parsedAmount
+            } else {
+                parsedAmount.abs()
+            }
+            // A negative magnitude only reaches here for an expense/income row whose sign was
+            // already moved into the type, which cannot happen; a correction keeps its sign and is
+            // allowed to be negative, because that is the whole point.
+            if (amount.isNegative && txType != TransactionType.BALANCE_ADJUSTMENT) {
+                skipped++
+                continue
+            }
+
             val merchant = row.getOrNull(merchantCol).orEmpty().trim()
             val goods = row.getOrNull(goodsCol).orEmpty().trim().takeIf { it != "/" }.orEmpty()
+            val subCategory = row.getOrNull(subCategoryCol).orEmpty().trim()
             val rawCat = row.getOrNull(categoryCol).orEmpty().trim()
             val rawAcc = row.getOrNull(accountCol).orEmpty().trim()
             val orderId = row.getOrNull(orderIdCol).orEmpty().trim()
-            val rawNote = row.getOrNull(noteCol).orEmpty().trim().takeIf { it != "/" }.orEmpty()
+            val rawNote = rowNote.takeIf { it != "/" }.orEmpty()
 
             val combinedNote = listOf(goods, rawNote).filter { it.isNotBlank() }.joinToString(" · ")
             val dedupHash = if (orderId.isNotBlank()) {
@@ -229,7 +299,7 @@ object BillImportParser {
                     merchant = merchant,
                     note = combinedNote,
                     suggestedAccountHint = rawAcc.ifBlank { if (isWeChat) "微信零钱" else if (isAlipay) "支付宝" else "" },
-                    suggestedCategoryHint = rawCat.ifBlank { merchant },
+                    suggestedCategoryHint = subCategory.ifBlank { rawCat }.ifBlank { merchant },
                     sourceName = TransactionSource.BILL_IMPORT.name,
                     dedupHash = dedupHash,
                     confidence = 0.95f,
@@ -237,8 +307,34 @@ object BillImportParser {
             )
         }
 
-        return BillImportPreview(formatLabel = label, drafts = drafts, skippedRows = skipped)
+        return BillImportPreview(
+            formatLabel = label,
+            drafts = drafts,
+            skippedRows = skipped,
+            skippedDuplicateFeeRows = skippedDuplicateFees,
+        )
     }
+
+    /**
+     * True for the two row kinds that repeat a fee the transfer export already carries.
+     *
+     * Matched on the trailing phrase rather than the whole note, because 一木 prefixes the
+     * account name (`工商银行7232 还款利息`). A renamed source app then matches nothing, instead
+     * of silently dropping the wrong rows.
+     */
+    internal fun isDuplicatedFeeRow(note: String): Boolean {
+        val trimmed = note.trim()
+        if (trimmed.isEmpty()) return false
+        return trimmed.endsWith("还款利息") || trimmed.endsWith("转账手续费")
+    }
+
+    /** True for 一木's `<账户> 账户余额补齐` marker: a correction, not income or spending. */
+    internal fun isBalanceAdjustmentRow(note: String): Boolean =
+        note.trim().endsWith("账户余额补齐")
+
+    /** Index of the first header matching any of [names] exactly, or -1. */
+    private fun List<String>.firstIndexOf(vararg names: String): Int =
+        indexOfFirst { header -> names.any { it == header } }
 
     private fun parseTimestampMs(raw: String): Long? {
         for (fmt in dateFormatters) {
@@ -421,8 +517,14 @@ class BillImportExportService @Inject constructor(
         val unmatched = linkedMapOf<Pair<String, Boolean>, Int>()
 
         fun noteUnmatched(hint: String, isTarget: Boolean) {
-            if (hint.isBlank()) return
-            unmatched[hint to isTarget] = (unmatched[hint to isTarget] ?: 0) + 1
+            /*
+             * A blank hint is recorded too. "the source app left the account column empty" is a
+             * real thing on migrated data — 2 of the 788 usable rows in the reference export are
+             * like that — and dropping it from the report leaves those rows failing forever with
+             * nothing in the UI saying why or offering a way to fix it.
+             */
+            val key = hint.trim()
+            unmatched[key to isTarget] = (unmatched[key to isTarget] ?: 0) + 1
         }
 
         try {

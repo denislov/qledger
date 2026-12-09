@@ -94,8 +94,18 @@ data class CaptureContext(
 
     fun account(id: Long?): Account? = id?.let { accountsById[it] }
 
-    fun mappedAccountId(hint: String): Long? =
-        hint.trim().takeIf { it.isNotEmpty() }?.let { mappingByNormalizedHint[it.lowercase()] }
+    /**
+     * The account the user pointed this hint at, if any.
+     *
+     * A blank hint is mappable too, and has to be: a migrated file can leave the account column
+     * empty on rows that are otherwise perfectly good spending, and "the source app wrote nothing"
+     * is a hint value like any other. Without this it would be impossible to say where those rows
+     * belong, and they would either fail forever or get parked on the first account.
+     */
+    fun mappedAccountId(hint: String): Long? {
+        val normalized = hint.trim().lowercase()
+        return if (normalized.isEmpty()) mappingByNormalizedHint[""] else mappingByNormalizedHint[normalized]
+    }
 }
 
 @Singleton
@@ -193,16 +203,31 @@ class CapturePipeline @Inject constructor(
         forceAutoCommit: Boolean = false,
         skipSnapshot: Boolean = false,
     ): CaptureAttempt {
-        val amount = Money(raw.amountScaled)
-        if (!amount.isPositive) {
-            return CaptureAttempt(CaptureResult.INVALID, CaptureFailure(CaptureFailureReason.INVALID_AMOUNT))
-        }
-
         val txType = runCatching { TransactionType.valueOf(raw.typeName) }
             .getOrDefault(TransactionType.EXPENSE)
         val source = runCatching { TransactionSource.valueOf(raw.sourceName) }
             .getOrDefault(TransactionSource.MANUAL)
 
+        /*
+         * A balance correction is signed: +40,000 means the account really holds 40,000 more
+         * than the ledger thought, −40,000 means it holds 40,000 less. That sign *is* the
+         * direction of the money, and BalanceDeltaCalculator relies on it. Every other type
+         * carries direction in the type, so its amount is a magnitude and zero or negative is
+         * meaningless.
+         *
+         * Rejecting negatives here unconditionally is what would have silently dropped the 12
+         * negative corrections: 一木 writes them as ordinary expense rows with a negative
+         * amount, so they arrive as −40,000 and would be counted as "invalid amount".
+         */
+        val amountIsValid = if (txType == TransactionType.BALANCE_ADJUSTMENT) {
+            !Money(raw.amountScaled).isZero
+        } else {
+            Money(raw.amountScaled).isPositive
+        }
+        if (!amountIsValid) {
+            return CaptureAttempt(CaptureResult.INVALID, CaptureFailure(CaptureFailureReason.INVALID_AMOUNT))
+        }
+        val amount = Money(raw.amountScaled)
         val dedupHash = raw.dedupHash?.takeIf { it.isNotBlank() } ?: computeFallbackHash(
             type = txType.name,
             amountScaled = amount.scaled,
@@ -263,7 +288,10 @@ class CapturePipeline @Inject constructor(
                 note = raw.note,
                 accountId = accountId,
                 targetAccountId = enriched.targetAccountId,
-                feeAmount = Money(raw.feeScaled.coerceAtLeast(0L)),
+                // Not clamped at zero on purpose: 一木 lets the user type a negative fee as a
+                // discount on a repayment, and BalanceDeltaCalculator already reads a negative
+                // fee as "deduct less". Clamping would quietly turn a discount into a charge.
+                feeAmount = Money(raw.feeScaled),
                 categoryId = enriched.categoryId,
                 ledgerId = enriched.ledgerId,
                 source = source,
