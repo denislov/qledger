@@ -513,12 +513,17 @@ class AccountDetailViewModel @Inject constructor(
     /**
      * Moves money between two accounts. Mirrors the editor's TRANSFER branch: the amount is
      * kept in the outgoing account's currency and the incoming side gets the converted amount.
+     *
+     * A fee, when given, comes out of the sending account only -- the receiving side always gets
+     * the full converted amount, which is what an actual remittance does and what
+     * [BalanceDeltaCalculator] already assumes (`source -= amount + fee`, `target += amount`).
      */
-    fun transferTo(targetAccountId: Long, amount: Money, note: String) {
+    fun transferTo(targetAccountId: Long, amount: Money, note: String, fee: Money = Money.ZERO) {
         val state = uiState.value
         val from = state.account ?: return
         val target = state.pickerAccounts.firstOrNull { it.id == targetAccountId } ?: return
         if (!amount.isPositive || target.id == from.id) return
+        val safeFee = if (fee.isPositive) fee else Money.ZERO
 
         val rates = state.fxRates
         val crossCurrency = !from.currencyCode.equals(target.currencyCode, ignoreCase = true)
@@ -546,6 +551,7 @@ class AccountDetailViewModel @Inject constructor(
                     exchangeRate = rate,
                     accountAmount = amount,
                     targetAmount = targetAmount,
+                    feeAmount = safeFee,
                     occurredAtEpochMs = System.currentTimeMillis(),
                     note = note.trim(),
                 ),

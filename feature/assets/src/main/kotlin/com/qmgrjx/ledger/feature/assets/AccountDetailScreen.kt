@@ -594,8 +594,8 @@ fun AccountDetailScreen(
             account = account,
             state = state,
             onDismiss = { showTransferDialog = false },
-            onConfirm = { targetId, amount, note ->
-                viewModel.transferTo(targetId, amount, note)
+            onConfirm = { targetId, amount, fee, note ->
+                viewModel.transferTo(targetId, amount, note, fee)
                 showTransferDialog = false
             },
         )
@@ -1078,6 +1078,13 @@ private fun RepayDialog(
  * Transfer between the account being viewed and any other account. Mirrors the editor's
  * TRANSFER branch: amount in the outgoing currency, target amount converted with FxConverter,
  * and the same account can never sit on both sides.
+ *
+ * The fee is optional and defaults to empty, because most transfers cost nothing. When it is
+ * filled in, the outgoing account is charged amount + fee while the incoming account receives
+ * amount -- that split already lives in BalanceDeltaCalculator, this dialog only supplies the
+ * number. Yimu's own transfer sheet has the same field on the same place, and 53 of the 81
+ * transfers in a real export carry a fee, so a person migrating a loan repayment would otherwise
+ * see the card drop more than the amount they typed, with nowhere to record the difference.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -1085,15 +1092,20 @@ private fun TransferDialog(
     account: Account,
     state: AccountDetailUiState,
     onDismiss: () -> Unit,
-    onConfirm: (targetAccountId: Long, amount: Money, note: String) -> Unit,
+    onConfirm: (targetAccountId: Long, amount: Money, fee: Money, note: String) -> Unit,
 ) {
     val candidates = remember(state.pickerAccounts) { state.pickerAccounts.filter { it.id != account.id } }
     var targetId by remember(account.id) { mutableStateOf(candidates.firstOrNull()?.id) }
     var amountInput by remember(account.id) { mutableStateOf("") }
+    var feeInput by remember(account.id) { mutableStateOf("") }
     var noteInput by remember(account.id) { mutableStateOf("") }
 
     val target = candidates.firstOrNull { it.id == targetId }
     val amount = Money.parse(amountInput)?.takeIf { it.isPositive }
+    // A fee can be entered but never negative: unlike a balance calibration there is no
+    // "discount" reading of a transfer fee, so a minus sign is a typo, not an intent.
+    val fee = Money.parse(feeInput)?.takeIf { it.isPositive } ?: Money.ZERO
+    val totalOut = amount?.let { it + fee }
     val crossCurrency = target != null && !target.currencyCode.equals(account.currencyCode, ignoreCase = true)
     val converted = amount?.let { amt ->
         target?.let { to ->
@@ -1153,6 +1165,19 @@ private fun TransferDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
+                    value = feeInput,
+                    onValueChange = { feeInput = it },
+                    label = { Text("手续费（可选，${account.currencyCode}）") },
+                    supportingText = if (feeInput.isNotBlank() && fee.isZero) {
+                        { Text("填一个大于 0 的数，不用就留空") }
+                    } else {
+                        null
+                    },
+                    isError = feeInput.isNotBlank() && fee.isZero,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
                     value = noteInput,
                     onValueChange = { noteInput = it },
                     label = { Text("备注（可不填）") },
@@ -1162,9 +1187,22 @@ private fun TransferDialog(
 
                 if (target != null && amount != null) {
                     Text(
-                        text = "从「${account.name}」转 " +
-                            amount.format(account.currencyCode, hideAmount = state.hideAmounts) +
-                            " 到「${target.name}」",
+                        // The fee is spelled out on its own line rather than added into the
+                        // amount: 503 is the number that appears on the card, 500 is the number
+                        // that arrives, and a person checking their statement needs both.
+                        text = buildString {
+                            append("从「${account.name}」转 ")
+                            append(amount.format(account.currencyCode, hideAmount = state.hideAmounts))
+                            append(" 到「${target.name}」")
+                            if (fee.isPositive && totalOut != null) {
+                                append("，手续费 ")
+                                append(fee.format(account.currencyCode, hideAmount = state.hideAmounts))
+                                append("。")
+                                append(account.name)
+                                append("共扣 ")
+                                append(totalOut.format(account.currencyCode, hideAmount = state.hideAmounts))
+                            }
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1184,8 +1222,8 @@ private fun TransferDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = target != null && amount != null,
-                onClick = { if (target != null && amount != null) onConfirm(target.id, amount, noteInput) },
+                enabled = target != null && amount != null && !(feeInput.isNotBlank() && fee.isZero),
+                onClick = { if (target != null && amount != null) onConfirm(target.id, amount, fee, noteInput) },
             ) { Text("确认转账") }
         },
         dismissButton = {
