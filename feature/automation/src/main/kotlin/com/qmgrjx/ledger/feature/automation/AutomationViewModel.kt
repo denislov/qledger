@@ -624,15 +624,25 @@ class AutomationViewModel @Inject constructor(
      * (`BalanceDeltaCalculator` takes amount + fee out of the paying side), so seeding the total
      * here as well would count it twice. Verified against the transfer sheet: the 50 unnamed payers
      * are 55,615.15 principal + 6,418.09 fee = exactly 62,033.24.
+     *
+     * The balance this account ends at is −62,151.24, not −62,033.24: the 118.00 difference is two
+     * ordinary bill-sheet expenses whose account cell is blank, and a blank hint is mappable on
+     * purpose, so they land here too. Pinned by a test — every total closes either way.
      */
     fun createUnspecifiedPayerAccount() {
         viewModelScope.launch {
-            val hints = importResult.value
+            val gaps = importResult.value
                 ?.unmatchedAccounts
                 ?.filter { !it.isTargetSide }
-                ?.map { it.accountHint }
-                ?.distinct()
                 ?: emptyList()
+            // A hint the user already pointed at an account keeps that destination: pressing this
+            // button must not silently undo a choice made in the list above it.
+            val pending = gaps.filterNot { accountMapping.value.containsKey(it.accountHint) }
+            val hints = pending.map { it.accountHint }.distinct()
+            // Rows, not groups. Two hints can stand for 50 rows and 2 rows, and "正在补 2 组"
+            // reads as two entries to anyone watching the screen. Counted from the summary, which
+            // counted them from the file — never from a constant.
+            val gapRows = pending.sumOf { it.rowCount }
 
             val existing = uiState.value.accounts.firstOrNull {
                 it.name == UNSPECIFIED_PAYER_NAME && it.type == AccountType.PAYABLE
@@ -662,14 +672,17 @@ class AutomationViewModel @Inject constructor(
                 return@launch
             }
 
-            if (hints.isEmpty()) {
-                statusMessage.value =
+            if (gapRows == 0) {
+                statusMessage.value = if (gaps.isEmpty()) {
                     "「$UNSPECIFIED_PAYER_NAME」已经建好了，下次导入时没有写付款账户的那些会落到它里面"
+                } else {
+                    "「$UNSPECIFIED_PAYER_NAME」已经建好了，上面那几笔你已经手动指过账户了，没有再动它们"
+                }
                 return@launch
             }
 
             accountMapping.value = accountMapping.value + hints.associateWith { payerId }
-            statusMessage.value = "建好了，正在把那 ${hints.size} 组没有付款账户的还款补进来"
+            statusMessage.value = "建好了，正在把那 $gapRows 笔没写付款账户的记录补进来"
             commitBillPreview()
         }
     }

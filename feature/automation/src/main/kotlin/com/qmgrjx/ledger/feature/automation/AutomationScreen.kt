@@ -632,7 +632,7 @@ fun AutomationScreen(
 
                                 val importSummary = state.importResult
                                 if (importSummary != null && !importSummary.rolledBack) {
-                                    ImportResultNotes(accounts = state.accounts)
+                                    ImportResultNotes()
                                 }
                             }
                         }
@@ -1594,6 +1594,10 @@ private fun UnmatchedFeeNote(
     onCreatePayerAccount: () -> Unit,
 ) {
     val cost = summary.payerlessCost() ?: return
+    // Every row that would land on the stand-in, which is more than [BillImportPayerlessCost.rowCount]:
+    // that one counts only the rows carrying a fee, while a bill-sheet expense with a blank account
+    // has none and still belongs here. Two different questions, two different numbers, both true.
+    val gapRows = summary.unmatchedAccounts.filter { !it.isTargetSide }.sumOf { it.rowCount }
     val feeText = Money(cost.feeScaled).format()
     val priced = cost.percentOfFee?.let { percent ->
         "$feeText，占这次手续费的 $percent%"
@@ -1607,8 +1611,9 @@ private fun UnmatchedFeeNote(
         )
         if (!payerAccountExists) {
             Text(
-                text = "这些还款在一木里没记付款账户（写成「无账户」或空着）。" +
-                    "点下面这个按钮，会建一个「$UNSPECIFIED_PAYER_NAME」账户把这几笔记进去。",
+                text = "上面这些记录在一木里没记付款账户（写成「无账户」或空着）。" +
+                    "点下面这个按钮，会建一个「$UNSPECIFIED_PAYER_NAME」账户，把没写付款账户的 " +
+                    "${gapRows} 笔一起记进去。",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1684,30 +1689,36 @@ private fun ImportCompanionPrompt(kind: BillSheetKind?) {
 }
 
 /**
- * The three things about the source app's numbers that are not obvious, and would otherwise look
+ * The four things about the source app's numbers that are not obvious, and would otherwise look
  * like bugs in 清账 the moment a migrated user opens the assets screen.
  *
- * All three are consequences of faithfully copying what 一木 recorded, not of this import:
+ * All four are consequences of faithfully copying what 一木 recorded, not of this import:
  *
- * 1. 一木's net worth excludes installment fees it has already charged. Fees leave the paying
- *    account and are never added to the debt account, so the migrated balances match 一木 while
- *    the real debt is slightly higher.
- * 2. The export only contains rows from the chosen start date. An account that already held money
- *    before that date starts lower here than 一木 shows, because the opening balance is simply not
- *    in the file.
- * 3. 一木 records a reported balance as a *delta* from whatever the account held at the time,
- *    and a freshly created account starts at zero. Copying that delta across leaves a few
- *    borrowing accounts showing a positive balance.
- * 4. 一木 has no way to tell borrowed money from earned money: a loan paid out to a bank card is
- *    just an income row on one side and an expense on the other, so the income total reads high.
+ * 1. The export only contains rows from the chosen start date. Whatever an account held before that
+ *    date is simply not in the file, and that single fact shows up in two opposite directions: a
+ *    credit line that started already owing reads as "holding money", while a savings account
+ *    that started with a balance reads as short by that amount. It is one cause, so it is one
+ *    paragraph with two bullets — earlier drafts gave the two directions separate explanations
+ *    naming 「账户余额补齐」, which made one problem look like two.
+ * 2. 一木 charges installment fees to the paying account and never adds them to the debt, so the
+ *    migrated balance matches 一木 while the real debt is slightly higher. The fee itself is a
+ *    real cost and is counted once as spending.
+ * 3. 一木 cannot tell borrowed money from earned money: a loan paid out to a bank card is an income
+ *    row on one side and an expense on the other, so the income total reads high.
+ * 4. 一木 only exports accounts that had at least one row inside the window. An account with no
+ *    activity is absent, and if the same name already exists here (a seeded account, or one the
+ *    user made) it keeps its own number — which looks perfectly normal and is wrong. This is the
+ *    one error a user cannot detect by comparing totals, which is exactly why it is said out loud.
+ *
+ * Deliberately no counts. "N accounts show a positive balance" depends on where the export window
+ * starts, so it is true for one file and false for the next; the sentence that is always true is
+ * "if the opening balance was a debt, this account may read positive".
  *
  * Saying these once, plainly, at the end of an import is cheaper than answering "why does my debt
  * not match my bank".
  */
 @Composable
-private fun ImportResultNotes(accounts: List<Account>) {
-    val positiveLiabilityCount = countPositiveLiabilityAccounts(accounts)
-
+private fun ImportResultNotes() {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
@@ -1718,34 +1729,47 @@ private fun ImportResultNotes(accounts: List<Account>) {
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
-                text = "迁完之后，有三件事你会看到",
+                text = "迁完之后，有四件事你会看到",
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                text = "一木导出的流水从你选的开始日期算起。如果你的账户在那之前就有钱，" +
-                    "导入后清账显示的余额会比一木少那部分期初。这不是导入错了——期初余额不在导出文件里。",
+                text = "一木导出的流水从你选的开始日期算起。账户在那个日期之前已有的余额不在文件里，" +
+                    "所以导入后的余额会和一木不一样：",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = "一木的净资产不含已发生的分期手续费，如需精确负债请到各卡详情核对。" +
-                    "手续费会作为支出单独记一笔，所以两边账户余额应该对得上。",
+                text = "· 如果那段期初是欠款，导入后该账户可能显示成正余额（就是看起来「有钱」的那些借款账户）。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (positiveLiabilityCount > 0) {
-                Text(
-                    text = "有 " + positiveLiabilityCount + " 个借款或信用卡账户现在显示正余额。" +
-                        "这是因为一木在这些账户上做过「账户余额补齐」，而补齐记的是相对当时余额的变动量：" +
-                        "导入从零开始，差额就把它顶成了正数。不是导入出错。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            Text(
+                text = "· 如果那段期初是储蓄卡或钱包里本来就有的钱，导入后余额会少这一截。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "两个方向都是因为同一段期初，不是导入错误。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "分期手续费一木是在付款账户上扣的，没有加到欠款里。所以卡上显示的欠款会比实际略少一点，" +
+                    "手续费则作为支出单独记了一笔。这也是照着一木记的，不是漏记。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Text(
                 text = "一木分不出「借来的钱」和「挣来的钱」。如果你有过放款到银行卡、取现这类操作，" +
                     "收入统计会比实际收入高，但净资产不受影响。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "一木只导出这段时间里有过记账的账户。如果你有某个账户这两年一笔都没记过，" +
+                    "这个账户不会跟着迁过来——它在这里可能是空的，也可能显示一个很早以前随手填的数字，" +
+                    "都不是一木里现在的余额，需要你自己改。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1756,9 +1780,10 @@ private fun ImportResultNotes(accounts: List<Account>) {
 /**
  * How many borrowing accounts currently show a positive balance.
  *
- * A positive balance here means "this credit line appears to hold money of its own", which is what
- * copying 一木's "loan drawdown recorded as income" rows produces. Three such accounts is expected
- * on the reference ledger; more than that usually means a row landed on the wrong account.
+ * No longer used by the notes — the count depends on where the export window starts, so quoting it
+ * in user-facing copy made one file's truth look like a general rule. Kept because it answers the
+ * question "is this account holding money of its own" the same way everywhere, which is what the
+ * acceptance SQL asks; the query and this function must never disagree.
  *
  * Uses [AccountType.isLiability] rather than a hardcoded list of types on purpose. The list would
  * have to be repeated in every module that asks the question, and it goes stale the moment a new
