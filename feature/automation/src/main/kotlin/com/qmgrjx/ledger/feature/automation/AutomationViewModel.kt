@@ -231,7 +231,7 @@ class AutomationViewModel @Inject constructor(
         statusMessage.value = if (requested) {
             "已经发出授权请求，请在弹出的小窗里点「允许」"
         } else {
-            "还没找到能做深度授权的工具，请先打开 Shizuku 再回来"
+            "还没找到能做深度授权的工具，请先装好并打开它，再回来点一次"
         }
     }
 
@@ -587,8 +587,9 @@ class AutomationViewModel @Inject constructor(
     }
 
     private fun envDiagnostic(env: PrivilegedEnvironmentStatus, mode: PrivilegedMode): String =
-        "Shizuku：" + env.shizukuStatus.displayNameZh + "\n" +
-            "Root：" + (if (env.hasRoot) "可用" else "不可用") + "\n" +
+        "这说明：手机上有没有可用的授权工具，以及现在用的是哪一种。\n" +
+            "授权工具一（Shizuku）：" + env.shizukuStatus.displayNameZh + "\n" +
+            "授权工具二（Root）：" + (if (env.hasRoot) "可用" else "不可用") + "\n" +
             "当前识别通道：" + env.activeBackend + "\n" +
             "识别方式：" + mode.displayNameZh
 

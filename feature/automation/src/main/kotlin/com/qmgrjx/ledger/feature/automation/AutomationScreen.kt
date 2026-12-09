@@ -108,8 +108,9 @@ import java.time.format.DateTimeFormatter
  * Four things a person can turn on here: let an AI write the record from a sentence, a voice note
  * or a receipt; import a statement; let payments be recorded as they happen; keep an encrypted
  * backup in their own cloud drive. Every card starts with one plain sentence about what the user
- * gets, and the technical name (Shizuku / Root, BYOK, WebDAV, CSV) is small secondary text so a
- * power user can still find it. Raw diagnostics never appear inline: they sit behind 详情.
+ * gets. Technical names never appear in body copy, card summaries or the main flow: they live
+ * inside a 详情 block the user chooses to open, next to a sentence saying what that thing is and
+ * why it is needed. Raw diagnostics sit there too, never inline.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -355,7 +356,7 @@ fun AutomationScreen(
                             SectionCard(
                                 icon = Icons.Rounded.AutoAwesome,
                                 title = "AI 记账",
-                                subtitle = "需要自带服务商密钥（BYOK · OpenAI 兼容协议）",
+                                subtitle = "需要你自己准备一个 AI 服务的密钥",
                                 trailing = {
                                     TextButton(onClick = { showAiConfigDialog = true }) {
                                         Text(if (state.isAiReady) "已设置" else "去设置")
@@ -506,13 +507,22 @@ fun AutomationScreen(
                             SectionCard(
                                 icon = Icons.Rounded.FileUpload,
                                 title = "导入账单",
-                                subtitle = "微信 / 支付宝 / 银行导出的表格文件（.csv / .xlsx）",
+                                subtitle = "微信、支付宝、银行 App 里导出的对账单",
                             ) {
                                 Text(
                                     text = "微信、支付宝和银行 App 里导出的对账单都能读，导入时会自动跳过已经记过的记录。",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+
+                                Disclosure(collapsedLabel = "能读哪些文件？点开看看") {
+                                    Text(
+                                        text = "能读两种表格：一种是最常见的 .csv 纯文本表格，微信和支付宝导出的就是它；" +
+                                            "另一种是 Excel 的 .xlsx。文件拿来直接用就行，不用你做任何设置。",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
 
                                 FlowRow(
                                     modifier = Modifier.fillMaxWidth(),
@@ -607,11 +617,6 @@ fun AutomationScreen(
                                         Spacer(Modifier.width(6.dp))
                                         Text("导出表格")
                                     }
-                                    Text(
-                                        text = "文件格式 .csv",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
                                 }
 
                                 HorizontalDivider()
@@ -632,9 +637,18 @@ fun AutomationScreen(
                                         Spacer(Modifier.width(6.dp))
                                         Text("导出备份数据")
                                     }
+                                }
+
+                                Disclosure(collapsedLabel = "导出的文件长什么样？点开看看") {
                                     Text(
-                                        text = "文件格式 .json",
-                                        style = MaterialTheme.typography.labelSmall,
+                                        text = "导出的表格是通用的 .csv 格式，第一行是表头，一条账目一行，" +
+                                            "任何表格软件都能打开。",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        text = "备份数据是 .json 格式，保留了更多细节，适合原样导回来或者换到别的软件。",
+                                        style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
@@ -717,7 +731,7 @@ fun AutomationScreen(
                             SectionCard(
                                 icon = Icons.Rounded.Lock,
                                 title = "深度自动识别",
-                                subtitle = "需要系统授权（Shizuku / Root）",
+                                subtitle = "需要额外授权，点开看怎么开",
                                 trailing = {
                                     TextButton(onClick = viewModel::probePrivilegedEnvironment) {
                                         Text("重新检查")
@@ -750,9 +764,21 @@ fun AutomationScreen(
                                 )
 
                                 if (!ready) {
-                                    InlineHint(
-                                        text = "需要先装好并运行 Shizuku，或者在已经取得 Root 的手机上允许本应用使用，" +
-                                            "授权后回到这一页会自动重新检查。",
+                                    Text(
+                                        text = "现在：还没有额外授权，这一项用不了。",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        text = "怎么做：先在手机上装好那个帮手工具并打开它，回来点「去授权」，" +
+                                            "在弹出的小窗里选允许。",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        text = "做完以后：这一行会变成已开启，银行短信和付款通知会自动变成账目。",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
 
@@ -775,7 +801,7 @@ fun AutomationScreen(
                                 }
 
                                 Text(
-                                    text = "用哪种方式",
+                                    text = "高级选项：用哪种授权方式",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -789,16 +815,30 @@ fun AutomationScreen(
                                         selected = state.privilegedMode == PrivilegedMode.AUTO,
                                         onClick = { viewModel.setPrivilegedMode(PrivilegedMode.AUTO) },
                                     )
-                                    PrivilegedModeChip(
-                                        label = "Shizuku",
-                                        selected = state.privilegedMode == PrivilegedMode.SHIZUKU,
-                                        onClick = { viewModel.setPrivilegedMode(PrivilegedMode.SHIZUKU) },
+                                }
+                                Disclosure(collapsedLabel = "想自己指定授权方式？点开看看") {
+                                    Text(
+                                        text = "手机上有两种常见的授权方式（Shizuku、Root）。不确定就选自动，" +
+                                            "本应用会自己挑能用的那一种。",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                                    PrivilegedModeChip(
-                                        label = "Root",
-                                        selected = state.privilegedMode == PrivilegedMode.ROOT,
-                                        onClick = { viewModel.setPrivilegedMode(PrivilegedMode.ROOT) },
-                                    )
+                                    FlowRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(0.dp),
+                                    ) {
+                                        PrivilegedModeChip(
+                                            label = "Shizuku",
+                                            selected = state.privilegedMode == PrivilegedMode.SHIZUKU,
+                                            onClick = { viewModel.setPrivilegedMode(PrivilegedMode.SHIZUKU) },
+                                        )
+                                        PrivilegedModeChip(
+                                            label = "Root",
+                                            selected = state.privilegedMode == PrivilegedMode.ROOT,
+                                            onClick = { viewModel.setPrivilegedMode(PrivilegedMode.ROOT) },
+                                        )
+                                    }
                                 }
 
                                 InlineHint(
@@ -902,7 +942,7 @@ fun AutomationScreen(
                             SectionCard(
                                 icon = Icons.Rounded.Lock,
                                 title = "换机备份",
-                                subtitle = "在本机生成一个加密文件（AES-256-GCM）",
+                                subtitle = "不用联网，在本机生成一个加密文件",
                             ) {
                                 Text(
                                     text = "不用联网：生成一个加密文件，拷到新手机后用同一个密码就能恢复。",
@@ -981,7 +1021,6 @@ fun AutomationScreen(
                         listOf(
                             Triple("DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat"),
                             Triple("通义千问", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus"),
-                            Triple("OpenAI", "https://api.openai.com/v1", "gpt-4o-mini"),
                         ).forEach { (name, url, m) ->
                             FilterChip(
                                 selected = baseUrl == url,
@@ -991,10 +1030,32 @@ fun AutomationScreen(
                         }
                     }
                     Text(
-                        text = "用别的服务商也行，把它的地址填在最下面那一栏。",
+                        text = "不知道挑哪个就选第一个。",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Disclosure(collapsedLabel = "还想用别的服务商？点开看看") {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(0.dp),
+                        ) {
+                            FilterChip(
+                                selected = baseUrl == "https://api.openai.com/v1",
+                                onClick = {
+                                    baseUrl = "https://api.openai.com/v1"
+                                    model = "gpt-4o-mini"
+                                },
+                                label = { Text("OpenAI") },
+                            )
+                        }
+                        Text(
+                            text = "其他服务商也能用，只要它提供标准的兼容接口（行业里叫 OpenAI 兼容协议），" +
+                                "把它的地址填在最下面那一栏就行。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     OutlinedTextField(
                         value = apiKey,
                         onValueChange = { apiKey = it },
@@ -1019,10 +1080,18 @@ fun AutomationScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
-                        text = "密钥只保存在这台手机上，不会上传给我们。这里用的是服务商提供的兼容接口（BYOK / OpenAI 兼容协议）。",
+                        text = "密钥只保存在这台手机上，不会上传给我们。",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Disclosure(collapsedLabel = "为什么要自己准备密钥？点开看看") {
+                        Text(
+                            text = "AI 记账靠的是服务商提供的在线接口（业内叫兼容接口或 BYOK，" +
+                                "就是自带密钥的意思）。账目内容会发给服务商算一次，密钥只存在你手机里。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             },
             confirmButton = {
@@ -1369,10 +1438,16 @@ private fun EmptyCard(
     }
 }
 
-/** Raw technical detail, kept collapsed so support can ask for it. */
+/**
+ * A collapsed help block. Anything technical lives in one of these: the user has to open it, and it
+ * always opens with a plain sentence before any technical name shows up.
+ */
 @Composable
-private fun DiagnosticsDisclosure(detail: String?) {
-    if (detail.isNullOrBlank()) return
+private fun Disclosure(
+    collapsedLabel: String,
+    expandedLabel: String = "收起",
+    content: @Composable ColumnScope.() -> Unit,
+) {
     var expanded by remember { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -1383,27 +1458,39 @@ private fun DiagnosticsDisclosure(detail: String?) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = if (expanded) "收起详情" else "详情",
+                text = if (expanded) expandedLabel else collapsedLabel,
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = MaterialTheme.colorScheme.primary,
             )
             Icon(
                 imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(16.dp),
             )
         }
         if (expanded) {
-            Text(
-                text = detail,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 2.dp, top = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                content = content,
             )
         }
+    }
+}
+
+/** Raw technical detail, kept collapsed so support can ask for it. */
+@Composable
+private fun DiagnosticsDisclosure(detail: String?) {
+    if (detail.isNullOrBlank()) return
+    Disclosure(collapsedLabel = "看不懂？点这里看原始信息（一般不用管）") {
+        Text(
+            text = detail,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -1489,7 +1576,7 @@ private fun WebDavBackupCard(
     SectionCard(
         icon = Icons.Rounded.CloudSync,
         title = "云端备份",
-        subtitle = "网盘（WebDAV）· 坚果云、Nextcloud、NAS 都行",
+        subtitle = "坚果云、Nextcloud、自己的 NAS 都行",
         trailing = {
             TextButton(onClick = { serverUrl = "https://dav.jianguoyun.com/dav/" }) {
                 Text("填坚果云地址")
@@ -1501,6 +1588,20 @@ private fun WebDavBackupCard(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+
+        Disclosure(collapsedLabel = "支持哪些网盘？为什么要单独一个密码？") {
+            Text(
+                text = "用的是网盘通用的 WebDAV 协议，所以坚果云、Nextcloud 和家里自己的 NAS 都能用。" +
+                    "网盘只管存文件，它看不到你在账本里记了什么。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "备份密码是你自己定的，用来把备份锁起来。它不会上传，所以忘了就真的打不开了。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
 
         StatusLine(
             text = if (ready) "已设置好，可以备份了" else "还没设置 · 填好下面几项就能备份",
@@ -1515,7 +1616,7 @@ private fun WebDavBackupCard(
             value = serverUrl,
             onValueChange = { serverUrl = it },
             label = { Text("网盘地址") },
-            placeholder = { Text("https://dav.jianguoyun.com/dav/") },
+            placeholder = { Text("例如 https://dav.jianguoyun.com/dav/") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
