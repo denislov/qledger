@@ -114,6 +114,21 @@ data class AutomationUiState(
      */
     val importSheetKind: BillSheetKind? = null,
     /**
+     * Which halves of 一木's export have actually been written to this ledger.
+     *
+     * Recorded at commit time, not when a file is read: choosing a file and then pressing
+     * 「先不导入」 must not leave the app believing that half is done, or the warning about the other
+     * half disappears for a migration that never happened.
+     */
+    val committedSheetKinds: Set<BillSheetKind> = emptySet(),
+    /**
+     * How many account names the user has pointed somewhere by hand.
+     *
+     * Only used to decide whether offering to clear them is meaningful; the mapping itself is not
+     * persisted, so this is at most the size of one migration's worth of decisions.
+     */
+    val mappedAccountCount: Int = 0,
+    /**
      * True when the previewed sheet is one of 一木's pair and the other one has not been imported.
      *
      * Derived from the sheets actually read rather than from what the user believes they own, so
@@ -154,8 +169,12 @@ class AutomationViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val importPreview = MutableStateFlow<BillImportPreview?>(null)
-    /** Sheets already seen this session, so the companion warning clears once both have arrived. */
-    private val seenSheetKinds = MutableStateFlow<Set<BillSheetKind>>(emptySet())
+    /**
+     * Halves of the export that have been committed, so the companion warning clears once both are
+     * really in. Deliberately not updated when a file is merely read — see
+     * [AutomationUiState.committedSheetKinds].
+     */
+    private val committedSheetKinds = MutableStateFlow<Set<BillSheetKind>>(emptySet())
     private val remoteManifest = MutableStateFlow<BackupManifest?>(null)
     private val remoteManifestError = MutableStateFlow<String?>(null)
     private val privilegedEnv = MutableStateFlow(PrivilegedEnvironmentStatus())
@@ -199,8 +218,11 @@ class AutomationViewModel @Inject constructor(
     private val importStateFlow = combine(
         importProgress,
         importResult,
-        seenSheetKinds,
-    ) { progress, result, sheets -> Triple(progress, result, sheets) }
+        committedSheetKinds,
+        accountMapping,
+    ) { progress, result, sheets, mapping ->
+        ImportState(progress, result, sheets, mapping.size)
+    }
 
     private val transientExtFlow = combine(
         transientFlow,
@@ -229,11 +251,13 @@ class AutomationViewModel @Inject constructor(
             remoteManifest = tr.state.manifest,
             remoteManifestError = tr.manifestError,
             isBusy = tr.state.busy,
-            importProgress = importState.first,
-            importResult = importState.second,
+            importProgress = importState.progress,
+            importResult = importState.result,
             importSheetKind = tr.state.preview?.let { BillSheetKind.of(it.formatLabel) },
             importCompanionMissing = tr.state.preview?.let { BillSheetKind.of(it.formatLabel) }
-                ?.let { kind -> kind.companion !in importState.third } == true,
+                ?.let { kind -> kind.companion !in importState.committedSheets } == true,
+            committedSheetKinds = importState.committedSheets,
+            mappedAccountCount = importState.mappedAccountCount,
             statusMessage = tr.state.msg,
             diagnostic = tr.diag,
         )
@@ -520,8 +544,6 @@ class AutomationViewModel @Inject constructor(
                 statusMessage.value = "这个文件打不开，换一个账单文件试试"
             } else {
                 importPreview.value = preview
-                val kind = BillSheetKind.of(preview.formatLabel)
-                if (kind != null) seenSheetKinds.value = seenSheetKinds.value + kind
                 statusMessage.value = when {
                     preview.drafts.isEmpty() -> "这个文件里没找到能记账的内容，换一个试试"
                     preview.skippedRows > 0 -> "读出 ${preview.drafts.size} 条记录，另有 ${preview.skippedRows} 行没看懂、已跳过"
@@ -546,10 +568,23 @@ class AutomationViewModel @Inject constructor(
                     accountMapping = accountMapping.value,
                 )
                 importResult.value = summary
+                // A half of the export counts as imported once its rows are actually written. The
+                // preview used to record this the moment a file was read, so choosing a file and
+                // then pressing 「先不导入」 left the app believing that half was done.
+                if (!summary.rolledBack) {
+                    BillSheetKind.of(preview.formatLabel)?.let { kind ->
+                        committedSheetKinds.value = committedSheetKinds.value + kind
+                    }
+                }
                 // Keep the preview while anything still needs the user's attention: it is what
                 // the retry button re-runs. Re-importing the same rows is safe — the dedup hash
                 // index skips what already landed and only the failed rows are inserted.
                 if (!summary.rolledBack && summary.failedCount == 0) importPreview.value = null
+                // The mapping has done its job once both halves are in and nothing is left over.
+                // Clearing it anywhere else breaks something: on every commit it re-fails the rows
+                // the mapping had just fixed, and on every file selection it costs a second click
+                // for two sheets that share thirteen of fourteen account names.
+                if (summary.leftNothingToResolve(committedSheetKinds.value)) clearAccountMapping()
                 statusMessage.value = describeImportResult(summary)
             } catch (cancel: CancellationException) {
                 // The rows are committed in one transaction, so a cancelled import left the
@@ -580,9 +615,32 @@ class AutomationViewModel @Inject constructor(
         commitBillPreview()
     }
 
+    /**
+     * Forgets every 「this name means that account」 decision.
+     *
+     * Two callers, and both are points where the mapping cannot still be needed: the end of a
+     * migration (both halves committed, nothing failed, nothing unmatched — see [commitBillPreview])
+     * and the user asking. It must never be called from the middle of a retry: [mapAccountAndRetry]
+     * writes a mapping and immediately re-runs the import, so clearing there re-fails the rows the
+     * mapping had just fixed and a migration with eighteen missing accounts never converges.
+     */
     fun clearAccountMapping() {
         accountMapping.value = emptyMap()
     }
+
+    /**
+     * True once both halves of the export are in and this commit left nothing behind.
+     *
+     * That is the whole test. A migration with a single failed row, or a single unmatched name, is
+     * not over: the user is still going to press something, and the mapping is what makes that
+     * press work.
+     */
+    private fun BillImportCommitSummary.leftNothingToResolve(
+        committed: Set<BillSheetKind>,
+    ): Boolean = !rolledBack &&
+        failedCount == 0 &&
+        unmatchedAccounts.isEmpty() &&
+        isMigrationFinished(committed)
 
     /** Stops a running import. The batch runs in one transaction, so this rolls back cleanly. */
     fun cancelBillImport() {
@@ -1018,6 +1076,13 @@ class AutomationViewModel @Inject constructor(
         val privilegedEnv: PrivilegedEnvironmentStatus,
         val busy: Boolean,
         val msg: String?,
+    )
+
+    private data class ImportState(
+        val progress: Pair<Int, Int>?,
+        val result: BillImportCommitSummary?,
+        val committedSheets: Set<BillSheetKind>,
+        val mappedAccountCount: Int,
     )
 
     private data class TransientExt(

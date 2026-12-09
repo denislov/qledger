@@ -1,0 +1,245 @@
+package com.qmgrjx.ledger.feature.automation
+
+import com.qmgrjx.ledger.core.model.Account
+import com.qmgrjx.ledger.core.model.AccountType
+import com.qmgrjx.ledger.core.model.Money
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Pins the four sentences and the one list that this round of import work is made of.
+ *
+ * Every assertion here is about a sentence a user reads or a list a user picks from, because that is
+ * where the import bugs that reached a real screen actually lived. The engine's numbers were pinned
+ * on the real export some rounds ago; these are the words around them.
+ */
+class ImportWordingTest {
+
+    // ---- ④ which half of the export is still missing -------------------------------------------
+
+    /**
+     * The sentence has to name the sheet, never a position. The unmatched list above it is truncated
+     * at five groups, so "上面那张" can point at a row that is not on the screen — the exact mistake
+     * that once produced 「上面这些」 for six groups of which five were visible.
+     */
+    @Test
+    fun theMissingHalfIsNamedRatherThanPointedAt() {
+        val onlyBills = missingCompanionSentence(setOf(BillSheetKind.BILLS))
+        assertNotNull(onlyBills)
+        assertTrue("must name the transfer sheet by name", onlyBills!!.contains("「转账还款」"))
+        assertFalse("must not point at a list position", onlyBills.contains("上面"))
+        assertFalse("must not point at a list position", onlyBills.contains("第"))
+    }
+
+    /** The opposite half says the opposite thing: spending is what is absent. */
+    @Test
+    fun theMissingHalfSaysWhatIsActuallyAbsent() {
+        val onlyTransfers = missingCompanionSentence(setOf(BillSheetKind.TRANSFERS))
+        assertNotNull(onlyTransfers)
+        assertTrue(onlyTransfers!!.contains("「账单」"))
+        assertTrue("must say spending is missing", onlyTransfers.contains("消费"))
+    }
+
+    /**
+     * Silent in both terminal states, for two different reasons, and both matter:
+     *
+     * - nothing committed yet — warning about work not started reads as an error;
+     * - both committed — the message disappears by itself instead of needing a flag cleared.
+     */
+    @Test
+    fun theWarningIsSilentBeforeStartingAndAfterFinishing() {
+        assertNull(missingCompanionSentence(emptySet()))
+        assertNull(missingCompanionSentence(setOf(BillSheetKind.BILLS, BillSheetKind.TRANSFERS)))
+    }
+
+    // ---- ⑤ the stand-in button's reach ---------------------------------------------------------
+
+    /**
+     * The button fills one sheet, because one preview holds one file. If the companion is already
+     * in, the sentence has to send the user back to that file rather than let them believe one press
+     * finished the migration.
+     */
+    @Test
+    fun theStandInButtonSaysWhichSheetItFills() {
+        val withCompanion = standInScopeSentence(
+            rows = 50,
+            sheet = BillSheetKind.TRANSFERS,
+            companionCommitted = true,
+        )
+        assertNotNull(withCompanion)
+        assertTrue(withCompanion!!.contains("「转账还款」"))
+        assertTrue("must give the count", withCompanion.contains("50"))
+        assertTrue(
+            "must send the user back to the other file",
+            withCompanion.contains("再选一次"),
+        )
+    }
+
+    /**
+     * Without the companion there is nothing to send anyone back to yet, so the sentence must not
+     * mention a second file — it would read as a step the user has already missed.
+     */
+    @Test
+    fun theStandInButtonStaysBriefWhenThereIsNoOtherFileYet() {
+        val alone = standInScopeSentence(
+            rows = 50,
+            sheet = BillSheetKind.TRANSFERS,
+            companionCommitted = false,
+        )
+        assertNotNull(alone)
+        assertTrue(alone!!.contains("50"))
+        assertFalse(alone.contains("再选一次"))
+    }
+
+    /** A third-party file has no companion half, so promising one would be false. */
+    @Test
+    fun aFileThatIsNotAYimuSheetGetsNoCompanionClaim() {
+        assertNull(standInScopeSentence(rows = 7, sheet = null, companionCommitted = false))
+    }
+
+    /** The existing-account variant says a number too: 「补进来」 alone read as "all of them". */
+    @Test
+    fun theExistingAccountButtonCountsWhatItWillTake() {
+        val sentence = standInExistingAccountSentence(rows = 50)
+        assertTrue(sentence.contains("50"))
+        assertTrue("must still promise no duplicates", sentence.contains("不会重复"))
+    }
+
+    // ---- ⑥ where the mapping may be cleared ----------------------------------------------------
+
+    /**
+     * The one correct clear point. Both of the wrong ones were tried before this existed: on every
+     * commit it re-fails the rows the mapping just fixed, and on every file selection it costs a
+     * second click for two sheets that share thirteen of fourteen account names.
+     */
+    @Test
+    fun aMigrationIsFinishedOnlyWhenBothHalvesAreIn() {
+        assertFalse(isMigrationFinished(emptySet()))
+        assertFalse(isMigrationFinished(setOf(BillSheetKind.BILLS)))
+        assertFalse(isMigrationFinished(setOf(BillSheetKind.TRANSFERS)))
+        assertTrue(isMigrationFinished(setOf(BillSheetKind.BILLS, BillSheetKind.TRANSFERS)))
+    }
+
+    /**
+     * Offering the undo mid-migration would be offering to break the retry chain: the mapping is what
+     * the next press resolves through, so clearing it before both halves are in re-fails everything
+     * the user just fixed.
+     */
+    @Test
+    fun theUndoIsNotOfferedWhileAHalfIsStillMissing() {
+        assertFalse(shouldOfferMappingReset(setOf(BillSheetKind.BILLS), mappedNameCount = 3))
+        assertFalse(shouldOfferMappingReset(emptySet(), mappedNameCount = 3))
+    }
+
+    /** Nor when nothing was ever mapped: an undo button that does nothing is noise. */
+    @Test
+    fun theUndoIsNotOfferedWhenNothingWasMapped() {
+        assertFalse(
+            shouldOfferMappingReset(
+                setOf(BillSheetKind.BILLS, BillSheetKind.TRANSFERS),
+                mappedNameCount = 0,
+            ),
+        )
+    }
+
+    @Test
+    fun theUndoIsOfferedAtTheEndOfAMigrationThatMappedSomething() {
+        assertTrue(
+            shouldOfferMappingReset(
+                setOf(BillSheetKind.BILLS, BillSheetKind.TRANSFERS),
+                mappedNameCount = 1,
+            ),
+        )
+    }
+
+    // ---- ⑦ the account picker ------------------------------------------------------------------
+
+    private fun account(id: Long, name: String, sortOrder: Int = id.toInt()) = Account(
+        id = id,
+        name = name,
+        type = AccountType.PAYABLE,
+        balance = Money.ZERO,
+        sortOrder = sortOrder,
+    )
+
+    /**
+     * The regression this exists for. The stand-in payer is stored at sort order 999 so it stays out
+     * of the way of everyday accounts, which under a flat `take(12)` pushed it to position 24 of 25 —
+     * cut off, and it is the account the user had just created and was trying to select.
+     */
+    @Test
+    fun theStandInPayerSurvivesTheTruncationThatHidItBefore() {
+        val everyday = (1L..24L).map { account(it, "账户$it", sortOrder = it.toInt()) }
+        val standIn = account(99L, UNSPECIFIED_PAYER_NAME, sortOrder = 999)
+        val sections = accountPickerSections(everyday + standIn, UNSPECIFIED_PAYER_NAME)
+
+        assertTrue(
+            "the stand-in must be visible even though it sorts last",
+            sections.visible.any { it.id == 99L },
+        )
+        // And the old behaviour really would have hidden it: 25 accounts, 12 shown, it sorted 25th.
+        assertEquals(25, everyday.size + 1)
+    }
+
+    /** Pinned accounts rank first: the user pinned them on another screen, so do not demote them. */
+    @Test
+    fun pinnedAccountsAreNeverTruncatedAway() {
+        val pinned = account(1L, "置顶的卡", sortOrder = -1)
+        val everyday = (2L..30L).map { account(it, "账户$it", sortOrder = it.toInt()) }
+        val sections = accountPickerSections(everyday + pinned, UNSPECIFIED_PAYER_NAME)
+
+        assertEquals(listOf("置顶的卡"), sections.always.map { it.name })
+        assertTrue(sections.visible.contains(pinned))
+    }
+
+    /** The tail is folded, never silently dropped: the count is stated so the list never lies. */
+    @Test
+    fun theFoldedTailIsCountedOutLoud() {
+        val everyday = (1L..25L).map { account(it, "账户$it", sortOrder = it.toInt()) }
+        val sections = accountPickerSections(everyday, UNSPECIFIED_PAYER_NAME)
+
+        assertEquals(RECENT_ACCOUNT_LIMIT, sections.recent.size)
+        assertEquals(25 - RECENT_ACCOUNT_LIMIT, sections.overflow.size)
+
+        val sentence = hiddenAccountSentence(sections.overflow.size)
+        assertNotNull(sentence)
+        assertTrue("must state the number", sentence!!.contains("${25 - RECENT_ACCOUNT_LIMIT}"))
+    }
+
+    /** A short list folds nothing, so there is nothing to say. */
+    @Test
+    fun aShortListSaysNothingAboutAHiddenTail() {
+        val everyday = (1L..5L).map { account(it, "账户$it", sortOrder = it.toInt()) }
+        val sections = accountPickerSections(everyday, UNSPECIFIED_PAYER_NAME)
+
+        assertTrue(sections.overflow.isEmpty())
+        assertNull(hiddenAccountSentence(sections.overflow.size))
+    }
+
+    /**
+     * Every account appears exactly once across the three sections. A picker that shows one account
+     * twice is worse than one that hides it: the second entry looks like a second account.
+     */
+    @Test
+    fun noAccountIsListedTwiceAndNoneIsLost() {
+        val all = mutableListOf(account(1L, UNSPECIFIED_PAYER_NAME, sortOrder = 999))
+        all += account(2L, "置顶", sortOrder = -1)
+        all += (3L..30L).map { account(it, "账户$it", sortOrder = it.toInt()) }
+        val sections = accountPickerSections(all, UNSPECIFIED_PAYER_NAME)
+
+        val shown = (sections.always + sections.recent + sections.overflow).map { it.id }
+        assertEquals("every account must appear exactly once", all.size, shown.size)
+        assertEquals("no duplicates", all.size, shown.toSet().size)
+    }
+
+    /** Sheet names are the user's words, never the enum names. */
+    @Test
+    fun sheetNamesAreTheUsersWords() {
+        assertEquals("账单", sheetName(BillSheetKind.BILLS))
+        assertEquals("转账还款", sheetName(BillSheetKind.TRANSFERS))
+    }
+}

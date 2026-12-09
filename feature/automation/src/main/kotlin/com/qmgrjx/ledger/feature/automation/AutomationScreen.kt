@@ -626,6 +626,10 @@ fun AutomationScreen(
                                 ImportResultBlock(
                                     summary = state.importResult,
                                     accounts = state.accounts,
+                                    previewSheetKind = state.importSheetKind,
+                                    committedSheetKinds = state.committedSheetKinds,
+                                    mappedAccountCount = state.mappedAccountCount,
+                                    onClearMapping = viewModel::clearAccountMapping,
                                     onMapAccount = viewModel::mapAccountAndRetry,
                                     onCreateAccountForHint = viewModel::createAccountForHint,
                                     onCreateAllAccountHints = viewModel::createAccountsForEveryUnmatchedHint,
@@ -1473,6 +1477,10 @@ private fun ImportProgressBlock(
 private fun ImportResultBlock(
     summary: BillImportCommitSummary?,
     accounts: List<Account>,
+    previewSheetKind: BillSheetKind?,
+    committedSheetKinds: Set<BillSheetKind>,
+    mappedAccountCount: Int,
+    onClearMapping: () -> Unit,
     onMapAccount: (hint: String, accountId: Long) -> Unit,
     onCreateAccountForHint: (hint: String) -> Unit,
     onCreateAllAccountHints: () -> Unit,
@@ -1515,6 +1523,22 @@ private fun ImportResultBlock(
                     text = "这次整体没有写入，账本是原来的样子，可以直接重试。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
+                )
+            }
+
+            /*
+             * 一木 exports two files, and one preview holds one file, so the result on screen is
+             * always half a migration. Saying which half arrived is the difference between "my
+             * debts are wrong" and "I still have one file to import".
+             *
+             * The sentence names the sheet, never a position: this card shows the unmatched groups
+             * truncated at five, so "上面那张" could point at a row that is not on screen.
+             */
+            missingCompanionSentence(committedSheetKinds)?.let { sentence ->
+                Text(
+                    text = sentence,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
 
@@ -1567,6 +1591,8 @@ private fun ImportResultBlock(
                     payerAccountExists = accounts.any {
                         it.name == UNSPECIFIED_PAYER_NAME && it.type == AccountType.PAYABLE
                     },
+                    previewSheetKind = previewSheetKind,
+                    committedSheetKinds = committedSheetKinds,
                     onCreatePayerAccount = onCreatePayerAccount,
                 )
             }
@@ -1590,6 +1616,20 @@ private fun ImportResultBlock(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+            }
+
+            /*
+             * Offered only when both halves are in and nothing was left over. Before that the
+             * mapping is still load-bearing: it is what the next press resolves through.
+             */
+            if (shouldOfferMappingReset(committedSheetKinds, mappedAccountCount)) {
+                Text(
+                    text = "两张表都导完了。之前对应过的账户名可以先忘掉，" +
+                        "以后再导入一木的文件时会重新按名字找。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(onClick = onClearMapping) { Text("忘掉之前的对应关系") }
             }
 
             OutlinedButton(onClick = onDismiss) { Text("知道了") }
@@ -1626,6 +1666,8 @@ private fun ImportResultBlock(
 private fun UnmatchedFeeNote(
     summary: BillImportCommitSummary,
     payerAccountExists: Boolean,
+    previewSheetKind: BillSheetKind?,
+    committedSheetKinds: Set<BillSheetKind>,
     onCreatePayerAccount: () -> Unit,
 ) {
     val groups = summary.payerlessGroups()
@@ -1659,6 +1701,23 @@ private fun UnmatchedFeeNote(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            /*
+             * What this button can reach, said before it is pressed. It reads the names left over by
+             * the last commit and re-runs the file currently selected; one preview holds one file,
+             * so it fills the sheet it was pressed on and nothing else. Saying that turned `867`
+             * from a number that looked like a bug into a number that reads as "one file left".
+             */
+            standInScopeSentence(
+                rows = standInRows,
+                sheet = previewSheetKind,
+                companionCommitted = previewSheetKind?.let { it.companion in committedSheetKinds } == true,
+            )?.let { sentence ->
+                Text(
+                    text = sentence,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             OutlinedButton(onClick = onCreatePayerAccount) {
                 Text("建一个「$UNSPECIFIED_PAYER_NAME」并补进来")
             }
@@ -1666,6 +1725,11 @@ private fun UnmatchedFeeNote(
             Text(
                 text = "「$UNSPECIFIED_PAYER_NAME」已经在你的账户里了，" +
                     "在列表里点「对应到已有账户」选它就行。",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = standInExistingAccountSentence(standInRows),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1901,7 +1965,18 @@ private fun UnmatchedAccountRow(
                     .padding(start = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                candidates.take(12).forEach { candidate ->
+                /*
+                 * Pinned accounts and the stand-in payer come first, then the ten most recently
+                 * ordered others.
+                 *
+                 * It used to be a flat `take(12)`. With twenty-five accounts the stand-in payer —
+                 * stored at sort order 999 so it stays out of the way of everyday accounts — sorted
+                 * 24th and was cut off, and it is precisely the account the user had just created
+                 * and was trying to select. The copy then told them to go pin it on another screen,
+                 * which is asking someone to repair a list that should have been right.
+                 */
+                val sections = accountPickerSections(candidates, UNSPECIFIED_PAYER_NAME)
+                sections.visible.forEach { candidate ->
                     TextButton(
                         onClick = {
                             expanded = false
@@ -1916,9 +1991,9 @@ private fun UnmatchedAccountRow(
                         )
                     }
                 }
-                if (candidates.size > 12) {
+                hiddenAccountSentence(sections.overflow.size)?.let { sentence ->
                     Text(
-                        text = "还有 ${candidates.size - 12} 个账户，先用「资产」里的置顶把它们排到前面",
+                        text = sentence,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

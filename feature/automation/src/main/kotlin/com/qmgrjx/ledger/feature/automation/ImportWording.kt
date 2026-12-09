@@ -1,0 +1,179 @@
+package com.qmgrjx.ledger.feature.automation
+
+import com.qmgrjx.ledger.core.model.Account
+
+/**
+ * The sentences the import screen says, as plain functions.
+ *
+ * They live here rather than inside the composables for one reason: every import bug found so far
+ * that a user could *read* was a wording bug. A count that referred to a list truncated at five
+ * groups. A button that priced one set of rows and re-ran another. A total that was offered as the
+ * expected value in a state where it could not be reached. None of those needed a device to catch —
+ * they needed the sentence to be a function of numbers somebody had checked.
+ *
+ * So: no `@Composable`, no `Context`, no `String` built from a `remember`. Every sentence below is a
+ * function of counts and of which sheets have been committed, which means every sentence below can
+ * be asserted in a unit test that runs in milliseconds.
+ */
+
+/** What the user calls each half of a 一木 export. Never the enum name. */
+internal fun sheetName(kind: BillSheetKind): String = when (kind) {
+    BillSheetKind.BILLS -> "账单"
+    BillSheetKind.TRANSFERS -> "转账还款"
+}
+
+/**
+ * The half of the export that has been committed but whose companion has not, or null when there is
+ * nothing to say.
+ *
+ * Null in two different situations, both deliberately silent:
+ *
+ * - **Nothing committed yet.** Before the first import the user is looking at a preview and a
+ *   「另一张表还没导」 card would be a warning about work they have not started.
+ * - **Both committed.** That is the finished state, and the wording disappears by itself rather
+ *   than needing a flag cleared.
+ *
+ * The sentence names the sheet (`账单`, `转账还款`) and never a position in a list. This screen shows
+ * the unmatched groups truncated at five, so "上面那张" / "第一个" can point at a row that is not on
+ * the screen — the same mistake that once made a note say 「上面这些」 about six groups of which five
+ * were visible.
+ */
+internal fun missingCompanionSentence(committed: Set<BillSheetKind>): String? {
+    val bills = BillSheetKind.BILLS in committed
+    val transfers = BillSheetKind.TRANSFERS in committed
+    return when {
+        bills && transfers -> null
+        !bills && !transfers -> null
+        // Only spending arrived: every repayment is missing, so no credit line's debt moves and the
+        // result screen still said the import succeeded.
+        bills -> "现在只有平日记的消费，还款和转账还没进来 —— 信用卡和贷款的欠款不会跟着变。" +
+            "把一木的「转账还款」那张表也导进来，两边才算齐。"
+        else -> "现在只有还款和转账，平日记的消费还没进来 —— 账本会看着有钱，其实花掉的都没有。" +
+            "把一木的「账单」那张表也导进来，两边才算齐。"
+    }
+}
+
+/**
+ * The line under the stand-in button that says the button only covers one sheet.
+ *
+ * The button reads `importResult` (what the last commit left unhandled) and re-runs `importPreview`
+ * (whatever file is selected now), and each of those is replaced on every commit. So its reach is
+ * one sheet, always — not because of a limitation we could lift cheaply, but because one preview
+ * holds one file. Saying so is the whole fix for `867`: the number was right and the sentence around
+ * it was not.
+ *
+ * Null for a file that is not one of 一木's pair: a third-party CSV has no other half, and telling its
+ * user to go find one would be false.
+ */
+internal fun standInScopeSentence(
+    rows: Int,
+    sheet: BillSheetKind?,
+    companionCommitted: Boolean,
+): String? {
+    if (sheet == null) return null
+    val mine = "这次只补「${sheetName(sheet)}」这张表里的 $rows 笔"
+    return if (companionCommitted) {
+        "$mine，另一张表里的要再选一次那个文件。"
+    } else {
+        "$mine。"
+    }
+}
+
+/**
+ * The sentence above the stand-in button when the account already exists, so the button only maps
+ * and re-runs instead of creating anything.
+ *
+ * Says what the button will do, in rows: 「把这 N 笔记进去」. It used to say 「补进来」 with no count at
+ * all, which read as "all of them" while `gapRows` only ever came from the current preview.
+ */
+internal fun standInExistingAccountSentence(rows: Int): String =
+    "把这 $rows 笔记到这个账户里。已经导进来的不会重复，只补还没进来的那些。"
+
+/**
+ * True once both halves of the export have been committed — the one point where the account mapping
+ * may be cleared without breaking anything.
+ *
+ * The other two candidate points are both wrong, and both were tried before this was written:
+ *
+ * - **On every commit** breaks the retry chain. `mapAccountAndRetry` writes a mapping and
+ *   immediately re-runs the import; clearing there re-fails the rows the mapping had just fixed, so
+ *   a migration with eighteen missing accounts never converges.
+ * - **On every file selection** costs the user a second click and buys almost nothing: the two
+ *   sheets share thirteen of the transfer sheet's fourteen account names, so a name mapped on one
+ *   sheet reports itself as unmatched again on the other.
+ *
+ * A migration is over when both halves are in, which is a fact this app already knows — it is the
+ * same fact `missingCompanionSentence` reports.
+ */
+internal fun isMigrationFinished(committed: Set<BillSheetKind>): Boolean =
+    BillSheetKind.BILLS in committed && BillSheetKind.TRANSFERS in committed
+
+/**
+ * Whether to offer the 「清空对应关系」 button.
+ *
+ * Only when there is something to clear and clearing it cannot cost the user a row: both halves are
+ * committed (so nothing is waiting on a mapping), and at least one name was mapped by hand.
+ */
+internal fun shouldOfferMappingReset(committed: Set<BillSheetKind>, mappedNameCount: Int): Boolean =
+    mappedNameCount > 0 && isMigrationFinished(committed)
+
+/**
+ * The account picker's contents, split so that nothing important can be truncated away.
+ *
+ * The list used to be `candidates.take(12)` over accounts ordered by `sortOrder`. The stand-in payer
+ * is stored at sort order 999 precisely so it stays out of the way of everyday accounts, which means
+ * with twenty-five accounts it sorted 24th and was cut — and it is the account the user just created
+ * and is now trying to select. The copy then told the user to go pin it in another screen, which is
+ * asking them to repair something the list should have done.
+ *
+ * Pinned accounts sort to a negative order, so "pinned" needs no extra field: it is `sortOrder < 0`.
+ */
+internal data class AccountPickerSections(
+    /** Always shown first: accounts the user pinned, plus the stand-in payer when it exists. */
+    val always: List<Account>,
+    val recent: List<Account>,
+    val overflow: List<Account>,
+) {
+    val visible: List<Account> get() = always + recent
+}
+
+/**
+ * Splits the picker so the stand-in payer can never be truncated.
+ *
+ * Two kinds of account are kept unconditionally, and for different reasons:
+ *
+ * - **Pinned** (`sortOrder < 0`): the user put them on top, so demoting them here would contradict a
+ *   choice they made on another screen.
+ * - **[standInName] when it exists**: it is stored at sort order 999 *on purpose* (a placeholder has
+ *   no business among accounts used every day), which is exactly what pushed it past the old
+ *   `take(12)` limit. It is also the account the user just created and is now looking for.
+ */
+internal fun accountPickerSections(
+    candidates: List<Account>,
+    standInName: String,
+    maxRecent: Int = RECENT_ACCOUNT_LIMIT,
+): AccountPickerSections {
+    val always = mutableListOf<Account>()
+    val rest = mutableListOf<Account>()
+    candidates.forEach { account ->
+        val keep = account.sortOrder < 0 || account.name == standInName
+        if (keep) always += account else rest += account
+    }
+    return AccountPickerSections(
+        always = always,
+        recent = rest.take(maxRecent),
+        overflow = rest.drop(maxRecent),
+    )
+}
+
+/**
+ * How many accounts the picker is not showing, said as a number rather than as 「还有几个」.
+ *
+ * The overflow count is stated so the screen never claims a list is complete when it is not; the
+ * picker also always keeps the stand-in payer visible, so this number is only about the tail.
+ */
+internal fun hiddenAccountSentence(hidden: Int): String? =
+    if (hidden <= 0) null else "另外还有 $hidden 个账户没列在这里。如果找不到，先在「资产」里把它置顶。"
+
+/** How many non-pinned accounts the picker shows before the tail is folded away. */
+internal const val RECENT_ACCOUNT_LIMIT: Int = 10
