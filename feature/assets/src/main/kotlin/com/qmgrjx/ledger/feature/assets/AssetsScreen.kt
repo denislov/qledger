@@ -1370,6 +1370,14 @@ private fun limitLabelFor(type: AccountType): String = when (type) {
     else -> "总额度"
 }
 
+/**
+ * The same label without the parenthetical, for the one-line read-back. A loan the editor called
+ * 借款总额 must not be read back as 总额度: one field with two names is how the user stops
+ * trusting the number.
+ */
+private fun limitLabelShortFor(type: AccountType): String =
+    limitLabelFor(type).substringBefore('（')
+
 /** Whether the balance field means "how much is left" or "how much is still owed". */
 private fun balanceInput(balance: Money, owed: Boolean): String =
     (if (owed) -balance else balance).formatPlain(2)
@@ -1766,7 +1774,7 @@ private fun draftSummary(
         add(name.trim().ifBlank { "未命名账户" })
         add(type.displayNameZh)
         add(currency)
-        if (hasStatement && limit.isPositive) add("总额度 ${limit.format(currency)}")
+        if (hasStatement && limit.isPositive) add("${limitLabelShortFor(type)} ${limit.format(currency)}")
         if (hasStatement && billDay != null && repayDay != null) {
             add("每月 $billDay 号出账 / $repayDay 号还款")
         }
