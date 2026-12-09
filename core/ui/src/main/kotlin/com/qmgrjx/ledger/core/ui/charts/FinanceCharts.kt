@@ -78,7 +78,7 @@ data class TrendBarBucket(
  * untouched. This is the last resort on the donut's degradation ladder — it shortens the number
  * but never hides it.
  */
-private fun String.dropTrailingZeroCents(): String {
+internal fun String.dropTrailingZeroCents(): String {
     if (length < 4) return this
     val dot = lastIndexOf('.')
     if (dot < 1 || dot != length - 3) return this
@@ -93,11 +93,22 @@ rather than disappearing behind an ellipsis. Anything that is not a plain number
 (「45.2%」) or a masked amount (「****」) — comes back untouched, because abbreviating those would
 change their meaning.
  */
-private fun String.toCompactAmount(): String {
-    // Only a plain grouped/decoded number is safe to abbreviate.
-    val stripped = filter { it != ',' && it != '.' }
-    if (stripped.isEmpty() || !stripped.all { it.isDigit() }) return this
-    val value = replace(",", "").toDoubleOrNull() ?: return this
+internal fun String.toCompactAmount(): String {
+    // Only a plain amount is safe to abbreviate. Strip the grouping commas and any currency
+    // mark first, then require that what is left is digits with at most one decimal point.
+    // A percentage (「45.2%」), a masked amount (「****」) or a count (「12 笔」) all fail this
+    // and come back untouched, because halving one of those would change what it claims.
+    val cleaned = replace(",", "")
+        .replace("¥", "")
+        .replace("$", "")
+        .replace("€", "")
+        .replace("£", "")
+        .trim()
+    if (cleaned.isEmpty()) return this
+    val dotCount = cleaned.count { it == '.' }
+    if (dotCount > 1) return this
+    if (!cleaned.all { it.isDigit() || it == '.' }) return this
+    val value = cleaned.toDoubleOrNull() ?: return this
     if (value < 10_000.0) return this
     return if (value >= 100_000_000.0) {
         String.format(Locale.US, "%.1f亿", value / 100_000_000.0)
