@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -107,7 +108,7 @@ fun AccountDetailScreen(
 
     val accent = Color(account?.colorArgb ?: 0xFF0E7C66)
 
-    Column(modifier = modifier.fillMaxSize()) {
+    Column(modifier = modifier.fillMaxSize().navigationBarsPadding()) {
         TopAppBar(
             navigationIcon = {
                 IconButton(onClick = onBack) {
@@ -298,6 +299,11 @@ fun AccountDetailScreen(
                                     .clip(RoundedCornerShape(4.dp)),
                                 color = if (usedRatio > 0.8f) financeColors.expense else accent,
                                 trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                // Material 3 leaves a 4dp gap plus a stop dot at the end of the
+                                // track. On a full bar that dot looks like a sliver of credit
+                                // still owed, so it is turned off and the track is continuous.
+                                gapSize = 0.dp,
+                                drawStopIndicator = {},
                             )
                         }
 

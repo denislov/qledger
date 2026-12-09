@@ -17,6 +17,7 @@ import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.Transaction
 import com.qmgrjx.ledger.core.model.TransactionDetail
 import com.qmgrjx.ledger.core.model.TransactionType
+import com.qmgrjx.ledger.core.model.hasStatementCycle
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -112,7 +113,7 @@ data class AccountDetailUiState(
     val activeLedgerId: Long = 1L,
 ) {
     val currencyCode: String get() = account?.currencyCode ?: "CNY"
-    val isCreditCard: Boolean get() = account?.type == AccountType.CREDIT_CARD
+    val isCreditCard: Boolean get() = account?.type?.hasStatementCycle == true
     val canStepForward: Boolean get() = yearMonth < YearMonth.now()
     /**
      * 还款 only makes sense on a borrowing account (信用卡 / 网贷 / 信用支付), i.e. a liability
@@ -219,7 +220,7 @@ class AccountDetailViewModel @Inject constructor(
         // by month would split one bill into two halves and hide its real total. Cards are
         // grouped by cycle over the whole history instead; everything else stays by month.
         // A card with no 账单日 configured counts as day 1, exactly like the bill card above.
-        val card = account?.takeIf { it.type == AccountType.CREDIT_CARD }
+        val card = account?.takeIf { it.type.hasStatementCycle }
 
         val visible = when (filter) {
             FlowFilter.ALL -> if (card != null) allResolved else resolved

@@ -26,6 +26,7 @@ import com.qmgrjx.ledger.core.model.Transaction
 import com.qmgrjx.ledger.core.model.TransactionDetail
 import com.qmgrjx.ledger.core.model.TransactionSource
 import com.qmgrjx.ledger.core.model.TransactionType
+import com.qmgrjx.ledger.core.model.hasStatementCycle
 import com.qmgrjx.ledger.core.network.FxRateProvider
 import com.qmgrjx.ledger.core.network.QuoteRouter
 import kotlinx.coroutines.flow.Flow
@@ -138,9 +139,10 @@ class Phase2FinanceEngine @Inject constructor(
      * in question plus a time window. The previous version observed the entire ledger (with all
      * tag joins) and then re-scanned it once per card on every single transaction change.
      */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun observeCreditCardBills(): Flow<List<CreditCardBillSummary>> =
         ledgerEngine.observeAccounts().flatMapLatest { accounts ->
-            val cards = accounts.filter { it.type == AccountType.CREDIT_CARD && !it.isArchived }
+            val cards = accounts.filter { it.type.hasStatementCycle && !it.isArchived }
             if (cards.isEmpty()) {
                 flowOf(emptyList())
             } else {

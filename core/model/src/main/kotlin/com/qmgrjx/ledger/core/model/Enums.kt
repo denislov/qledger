@@ -20,6 +20,24 @@ enum class AccountType(
     VALUABLE("二手货物", "其他资产", false),
 }
 
+/**
+ * Accounts that carry a credit limit, a monthly 账单日 and a 还款日 — the ones a statement can be
+ * calculated for. Deliberately a derived property rather than a second enum: adding a borrowing
+ * type must not mean remembering to edit the four places that ask "is this a card?".
+ *
+ * [PAYABLE] is excluded on purpose: an IOU kept by hand has no statement cycle, so it must never
+ * turn up in a repayment picker or grow a bill card.
+ */
+val AccountType.hasStatementCycle: Boolean
+    get() = this in STATEMENT_CYCLE_TYPES
+
+private val STATEMENT_CYCLE_TYPES: Set<AccountType> = setOf(
+    AccountType.CREDIT_CARD,
+    AccountType.CREDIT_PAY,
+    AccountType.LOAN,
+    AccountType.MORTGAGE,
+)
+
 enum class TransactionType(val displayNameZh: String) {
     EXPENSE("支出"),
     INCOME("收入"),
