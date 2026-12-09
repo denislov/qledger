@@ -1704,8 +1704,11 @@ private fun ImportCompanionPrompt(kind: BillSheetKind?) {
  *    paragraph with two bullets — earlier drafts gave the two directions separate explanations
  *    naming 「账户余额补齐」, which made one problem look like two.
  * 2. 一木 charges installment fees to the paying account and never adds them to the debt, so the
- *    migrated balance matches 一木 while the real debt is slightly higher. The fee itself is a
- *    real cost and is counted once as spending.
+ *    migrated balance matches 一木 exactly. The fee itself is a real cost and is counted once as
+ *    spending. Earlier drafts said the card's debt would read "slightly low", which is wrong:
+ *    two limit-versus-balance closures on the source data show the fee touches neither the limit
+ *    nor the debt account. Telling a user his number is off when it is not is worse than saying
+ *    nothing, because he goes and checks and finds no discrepancy — and then distrusts the note.
  * 3. 一木 cannot tell borrowed money from earned money: a loan paid out to a bank card is an income
  *    row on one side and an expense on the other, so the income total reads high.
  * 4. 一木 only exports accounts that had at least one row inside the window. An account with no
@@ -1732,7 +1735,7 @@ private fun ImportResultNotes() {
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
-                text = "迁完之后，有四件事你会看到",
+                text = "迁完之后，几件事你会看到",
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -1758,8 +1761,8 @@ private fun ImportResultNotes() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = "分期手续费一木是在付款账户上扣的，没有加到欠款里。所以卡上显示的欠款会比实际略少一点，" +
-                    "手续费则作为支出单独记了一笔。这也是照着一木记的，不是漏记。",
+                text = "分期手续费一木是在付款的账户上扣的，不算进这张卡的欠款。我们也是这么记的：" +
+                    "手续费作为支出单独一笔，卡上的欠款和一木一致。这不是漏记。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

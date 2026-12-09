@@ -406,15 +406,28 @@ class CaptureMappingTest {
      * hides a debt.
      *
      * Names taken from the reference export; the expectation is what a person would pick.
+     *
+     * `美团` is deliberately not here. In this export it is a credit line (it carries a balance of
+     * its own), but the name itself says only "a platform" — the same string is a wallet to most
+     * people. Filing it under liabilities on that evidence would put a phantom credit limit and a
+     * bill card on an account that has neither, so it lands on the wallet fallback and the user can
+     * change the type afterwards. Being wrong in the direction that shows less is the cheaper error.
+     *
+     * `联通` and `度满满` are out for the same reason: they are liabilities in this export, but
+     * nothing in the string says so. Guessing 网贷 from "联通" (a telecom) would be a coincidence
+     * dressed as knowledge — right for this file and wrong for the next. They fall back to the
+     * wallet, and the user can change the type in one tap. A guess is only allowed where the name
+     * carries the evidence.
      */
     @Test
     fun aNameFromTheFileIsGuessedIntoAReasonableAccountType() {
         val expected = mapOf(
-            "花呗" to AccountType.CREDIT_CARD,
-            "白条" to AccountType.CREDIT_CARD,
-            "微信钱包-分付" to AccountType.CREDIT_CARD,
-            "抖音放心借" to AccountType.CREDIT_CARD,
-            "分期乐" to AccountType.PAYABLE,
+            "花呗" to AccountType.CREDIT_PAY,
+            "白条" to AccountType.CREDIT_PAY,
+            "微信钱包-分付" to AccountType.CREDIT_PAY,
+            "抖音放心借" to AccountType.CREDIT_PAY,
+            "招行信用卡" to AccountType.CREDIT_CARD,
+            "分期乐" to AccountType.LOAN,
             "余额宝" to AccountType.INVESTMENT,
             "工商银行7232" to AccountType.BANK,
             "农业银行5777" to AccountType.BANK,

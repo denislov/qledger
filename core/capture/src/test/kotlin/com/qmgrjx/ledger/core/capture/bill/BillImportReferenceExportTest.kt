@@ -1,8 +1,16 @@
 package com.qmgrjx.ledger.core.capture.bill
 
+import com.qmgrjx.ledger.core.capture.CaptureContext
+import com.qmgrjx.ledger.core.capture.guessAccountTypeForImportedName
+import com.qmgrjx.ledger.core.capture.isTwoSided
+import com.qmgrjx.ledger.core.capture.resolveMappings
+import com.qmgrjx.ledger.core.domain.FxRateTable
+import com.qmgrjx.ledger.core.model.Account
+import com.qmgrjx.ledger.core.model.AccountType
 import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.TransactionDraft
 import com.qmgrjx.ledger.core.model.TransactionType
+import com.qmgrjx.ledger.core.model.UserPreferences
 import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -502,6 +510,83 @@ class BillImportReferenceExportTest {
             "承接账户余额 = −(62,033.24 + 118.00)",
             Money.parse("-62151.24")!!.scaled,
             -(repaymentOut + blankExpense.sumOf { it.amountScaled }),
+        )
+    }
+
+    /**
+     * The point of the whole migration: with every account the file names already in the ledger,
+     * all 869 rows land and nothing is left over.
+     *
+     * This is the shape a real user is expected to reach — the file names 18 accounts, they create
+     * them from the import screen, and the second pass has nothing to report. It is asserted here
+     * rather than in a comment because it is the number every acceptance anchor hangs on: 869 rows
+     * only exists as an outcome if the name matching genuinely covers every row once the accounts
+     * exist. If one name in the file ever stops matching, this fails and says which.
+     *
+     * Includes the transfers' target side: all 81 of them name a card that is also a payer
+     * somewhere in the export, so a missing receiving account is never the reason a repayment
+     * cannot land.
+     */
+    @Test
+    fun whenEveryAccountTheFileNamesExistsAll869RowsResolve() {
+        val bill = parseFixture("yimu-bills-desensitized.csv").drafts
+        val transfer = parseFixture("yimu-transfers-desensitized.csv").drafts
+        val all = bill + transfer
+
+        val names = all
+            .flatMap { listOf(it.suggestedAccountHint, it.targetAccountHint) }
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it != "无账户" }
+            .distinct()
+            .sorted()
+
+        assertEquals(
+            "文件里出现过的账户名（不含空串与无账户），建好这些就够了",
+            18,
+            names.size,
+        )
+        assertEquals(names, names.distinct())
+
+        val ledger = names.mapIndexed { index, name ->
+            Account(
+                id = (index + 1).toLong(),
+                name = name,
+                type = guessAccountTypeForImportedName(name),
+            )
+        }
+        // The stand-in for the rows that name no payer at all: a blank cell and 无账户 are not
+        // account names, so they land here once the user asks for it.
+        val payer = Account(id = 900L, name = "未指定付款来源", type = AccountType.PAYABLE)
+        val context = CaptureContext(
+            prefs = UserPreferences(activeLedgerId = 1L),
+            accounts = ledger + payer,
+            categories = emptyList(),
+            rules = emptyList(),
+            fxRates = FxRateTable.EMPTY,
+            autoCaptureSilent = false,
+            accountMapping = names.associateWith { name ->
+                ledger.first { it.name == name }.id
+            } + ("" to payer.id) + ("无账户" to payer.id),
+        )
+
+        val unresolved = all.filter { draft ->
+            val type = TransactionType.valueOf(draft.typeName)
+            val m = resolveMappings(
+                raw = draft,
+                txType = type,
+                packageName = "",
+                defaultLedgerId = 1L,
+                ctx = context,
+                allowKeywordFallback = false,
+            )
+            m.accountId == null || (type.isTwoSided() && m.targetAccountId == null)
+        }
+
+        assertEquals(
+            "全部账户建好后不应再有任何一行落不下去，未解决的：" +
+                unresolved.map { it.suggestedAccountHint + "/" + it.targetAccountHint }.distinct(),
+            0,
+            unresolved.size,
         )
     }
 
