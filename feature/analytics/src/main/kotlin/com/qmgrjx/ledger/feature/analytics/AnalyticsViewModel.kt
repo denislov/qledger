@@ -43,9 +43,9 @@ import java.time.temporal.ChronoUnit
 import javax.inject.Inject
 
 enum class AnalyticsRangeMode(val label: String) {
-    DAILY("日常"),
-    MONTH("月统计"),
-    YEAR("年统计"),
+    DAILY("按日"),
+    MONTH("按月"),
+    YEAR("按年"),
     CUSTOM("自定义"),
 }
 
@@ -93,6 +93,15 @@ data class AnalyticsUiState(
     val budgetProgressList: List<BudgetProgress> = emptyList(),
     val expenseRootCategories: List<Category> = emptyList(),
     val netWorthSnapshots: List<NetWorthSnapshot> = emptyList(),
+    /** First day the numbers on screen actually describe (inclusive). */
+    val periodStartDate: LocalDate = LocalDate.now(),
+    /** Last day the numbers on screen actually describe (inclusive) — never in the future. */
+    val periodEndDate: LocalDate = LocalDate.now(),
+    /** Records on or before [periodEndDate], so a sheet can say what it is built from. */
+    val periodTransactionCount: Int = 0,
+    /** Month the budget card is measured against. */
+    val budgetRangeStart: LocalDate = LocalDate.now(),
+    val budgetRangeEnd: LocalDate = LocalDate.now(),
     val hideAmounts: Boolean = false,
 )
 
@@ -191,6 +200,8 @@ class AnalyticsViewModel @Inject constructor(
 
         val (startDate, endExclusiveDate) = resolveDateRange(ctrl)
         val totalDays = ChronoUnit.DAYS.between(startDate, endExclusiveDate).coerceAtLeast(1L)
+        // What the numbers actually describe: never claim days that have not happened yet.
+        val periodEnd = endExclusiveDate.minusDays(1).let { if (it.isAfter(LocalDate.now())) LocalDate.now() else it }
         val avgDivisor = when (ctrl.rangeMode) {
             AnalyticsRangeMode.YEAR -> 12L
             AnalyticsRangeMode.MONTH -> {
@@ -259,6 +270,14 @@ class AnalyticsViewModel @Inject constructor(
             budgetProgressList = budgetProgress,
             expenseRootCategories = ctx.categories.filter { it.flowType == FlowType.EXPENSE && it.parentId == null },
             netWorthSnapshots = ctx.snapshots,
+            periodStartDate = startDate,
+            periodEndDate = periodEnd,
+            periodTransactionCount = transactions.count { detail ->
+                !Instant.ofEpochMilli(detail.transaction.occurredAtEpochMs)
+                    .atZone(zone).toLocalDate().isAfter(periodEnd)
+            },
+            budgetRangeStart = budgetYm.atDay(1),
+            budgetRangeEnd = budgetYm.atEndOfMonth(),
             hideAmounts = prefs.hideAmounts,
         )
     }.stateIn(

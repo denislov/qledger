@@ -66,6 +66,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -76,6 +77,7 @@ import com.qmgrjx.ledger.core.model.BudgetProgress
 import com.qmgrjx.ledger.core.model.Category
 import com.qmgrjx.ledger.core.model.CategoryStat
 import com.qmgrjx.ledger.core.model.FlowType
+import com.qmgrjx.ledger.core.model.Ledger
 import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.ui.charts.BudgetRingChart
 import com.qmgrjx.ledger.core.ui.charts.DonutSlice
@@ -86,10 +88,11 @@ import com.qmgrjx.ledger.core.ui.components.IconRegistry
 import com.qmgrjx.ledger.core.ui.theme.LocalFinanceColors
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AnalyticsScreen(
     modifier: Modifier = Modifier,
@@ -107,6 +110,7 @@ fun AnalyticsScreen(
     var showDonutModeMenu by remember { mutableStateOf(false) }
     var showAssetFilterMenu by remember { mutableStateOf(false) }
     var showBudgetSelectorMenu by remember { mutableStateOf(false) }
+    var showLedgerDialog by remember { mutableStateOf(false) }
 
     var showDistributionSheet by remember { mutableStateOf(false) }
     var showBudgetSheet by remember { mutableStateOf(false) }
@@ -151,12 +155,14 @@ fun AnalyticsScreen(
                         modifier = Modifier.weight(1f),
                     ) {
                         Box(
-                            modifier = Modifier.padding(vertical = 8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 2.dp, vertical = 8.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 text = mode.label,
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelMedium,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                 color = if (selected) {
                                     MaterialTheme.colorScheme.onPrimary
@@ -164,6 +170,7 @@ fun AnalyticsScreen(
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 },
                                 maxLines = 1,
+                                textAlign = TextAlign.Center,
                             )
                         }
                     }
@@ -185,30 +192,51 @@ fun AnalyticsScreen(
                     expanded = showOverflowMenu,
                     onDismissRequest = { showOverflowMenu = false },
                 ) {
-                    if (state.ledgers.size > 1) {
-                        state.ledgers.forEach { ledger ->
-                            DropdownMenuItem(
-                                text = { Text("账本：${ledger.name}") },
-                                trailingIcon = if (ledger.id == state.activeLedger?.id) {
-                                    { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                                } else null,
-                                onClick = {
-                                    viewModel.selectLedger(ledger.id)
-                                    showOverflowMenu = false
-                                },
-                            )
-                        }
-                        HorizontalDivider()
-                    }
                     DropdownMenuItem(
-                        text = { Text(if (state.hideAmounts) "显示金额" else "隐藏金额") },
+                        text = {
+                            Column {
+                                Text("切换账本")
+                                Text(
+                                    text = state.activeLedger?.name ?: "默认账本",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        },
+                        onClick = {
+                            showOverflowMenu = false
+                            showLedgerDialog = true
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(if (state.hideAmounts) "显示金额" else "隐藏金额")
+                                Text(
+                                    text = if (state.hideAmounts) "现在是 ****，点一下恢复正常" else "出门在外用，把金额都变成 ****",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        },
                         onClick = {
                             viewModel.toggleHideAmounts()
                             showOverflowMenu = false
                         },
                     )
                     DropdownMenuItem(
-                        text = { Text("预算管理") },
+                        text = {
+                            Column {
+                                Text("预算管理")
+                                Text(
+                                    text = if (state.budgetProgressList.isEmpty()) "添加每月预算，花超了会提醒" else "查看 ${state.budgetProgressList.size} 项预算",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        },
                         onClick = {
                             showOverflowMenu = false
                             showBudgetSheet = true
@@ -218,79 +246,49 @@ fun AnalyticsScreen(
             }
         }
 
-        // Compact Period Selector Strip (shown for Month / Year / Custom modes)
-        if (state.rangeMode != AnalyticsRangeMode.DAILY) {
-            val dateFmt = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd") }
+        // Period stepper: month and year are the only modes that step a period.
+        if (state.rangeMode == AnalyticsRangeMode.MONTH || state.rangeMode == AnalyticsRangeMode.YEAR) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                when (state.rangeMode) {
-                    AnalyticsRangeMode.MONTH, AnalyticsRangeMode.YEAR -> {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = { viewModel.stepPeriod(-1) },
-                                modifier = Modifier.size(32.dp),
-                            ) {
-                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "上一周期")
-                            }
-                            Text(
-                                text = if (state.rangeMode == AnalyticsRangeMode.MONTH) {
-                                    "${state.yearMonth.year}年${state.yearMonth.monthValue}月"
-                                } else {
-                                    "${state.yearMonth.year}年"
-                                },
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            IconButton(
-                                onClick = { viewModel.stepPeriod(1) },
-                                modifier = Modifier.size(32.dp),
-                            ) {
-                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "下一周期")
-                            }
-                        }
-                    }
-                    AnalyticsRangeMode.CUSTOM -> {
-                        Surface(
-                            onClick = { showCustomRangeDialog = true },
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.CalendarMonth,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                                Text(
-                                    text = "${state.customStartDate.format(dateFmt)} - ${state.customEndDate.format(dateFmt)}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                            }
-                        }
-                    }
-                    AnalyticsRangeMode.DAILY -> Unit
+                IconButton(
+                    onClick = { viewModel.stepPeriod(-1) },
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "上一个")
                 }
-
-                state.activeLedger?.let { ledger ->
-                    Text(
-                        text = ledger.name,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                Text(
+                    text = if (state.rangeMode == AnalyticsRangeMode.MONTH) {
+                        "${state.yearMonth.year}年${state.yearMonth.monthValue}月"
+                    } else {
+                        "${state.yearMonth.year}年"
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                IconButton(
+                    onClick = { viewModel.stepPeriod(1) },
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "下一个")
                 }
             }
         }
+
+        // Answers "which days do these numbers describe?", in every mode.
+        PeriodEchoBar(
+            startDate = state.periodStartDate,
+            endDate = state.periodEndDate,
+            transactionCount = state.periodTransactionCount,
+            ledgerName = state.activeLedger?.name,
+            onOpenCustomRange = { showCustomRangeDialog = true },
+            showCustomHint = state.rangeMode == AnalyticsRangeMode.CUSTOM,
+        )
 
         LazyColumn(
             state = listState,
@@ -301,11 +299,21 @@ fun AnalyticsScreen(
             // Card 1: Trend Bar Chart + 2x2 Summary Metrics (Yimu top card)
             item(key = "trend_card") {
                 val trendTitle = when (state.rangeMode) {
-                    AnalyticsRangeMode.DAILY -> "近${state.dailyWindowDays}日统计"
-                    AnalyticsRangeMode.MONTH -> "本月每日统计"
-                    AnalyticsRangeMode.YEAR -> "本年月度统计"
-                    AnalyticsRangeMode.CUSTOM -> "区间收支统计"
+                    AnalyticsRangeMode.DAILY -> "近${state.dailyWindowDays}日走势"
+                    AnalyticsRangeMode.MONTH -> if (state.yearMonth == java.time.YearMonth.now()) {
+                        "本月每日走势"
+                    } else {
+                        "${state.yearMonth.monthValue}月每日走势"
+                    }
+                    AnalyticsRangeMode.YEAR -> if (state.yearMonth.year == LocalDate.now().year) {
+                        "本年月度走势"
+                    } else {
+                        "${state.yearMonth.year}年月度走势"
+                    }
+                    AnalyticsRangeMode.CUSTOM -> "区间走势"
                 }
+                val peakScaled = state.trendBuckets.maxOfOrNull { it.value } ?: 0L
+                val hasTrendData = peakScaled > 0L
 
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -319,10 +327,11 @@ fun AnalyticsScreen(
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Row(
                                 modifier = Modifier
+                                    .weight(1f)
                                     .clip(RoundedCornerShape(8.dp))
                                     .then(
                                         if (state.rangeMode == AnalyticsRangeMode.DAILY) {
@@ -339,6 +348,9 @@ fun AnalyticsScreen(
                                     text = trendTitle,
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
                                 )
                                 if (state.rangeMode == AnalyticsRangeMode.DAILY) {
                                     Icon(
@@ -356,15 +368,42 @@ fun AnalyticsScreen(
                             )
                         }
 
-                        LabeledTrendBarChart(
-                            buckets = state.trendBuckets,
-                            barColor = activeColor,
-                            chartHeight = 124.dp,
-                        )
+                        if (hasTrendData) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                ChartScaleRail(
+                                    height = 124.dp,
+                                    topText = scaleLabel(peakScaled, state.hideAmounts),
+                                    midText = scaleLabel(peakScaled / 2L, state.hideAmounts),
+                                    bottomText = "0",
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                LabeledTrendBarChart(
+                                    buckets = state.trendBuckets,
+                                    barColor = activeColor,
+                                    chartHeight = 124.dp,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        } else {
+                            CardEmptyHint(
+                                headline = "这段时间还没有${state.flowType.displayNameZh}记录",
+                                detail = if (state.rangeMode == AnalyticsRangeMode.DAILY) {
+                                    "在「账目」里记一笔，走势图就会按天长出来。也可以点上面的标题，换成近 30 天看看。"
+                                } else {
+                                    "在「账目」里记一笔，走势图就会按天长出来。"
+                                },
+                            )
+                        }
 
                         // Yimu-style 2x2 Totals & Daily/Monthly Averages Grid
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(modifier = Modifier.fillMaxWidth()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
                                 MetricInlineItem(
                                     label = "总支出",
                                     value = state.summary.totalExpense.format(
@@ -382,7 +421,10 @@ fun AnalyticsScreen(
                                     modifier = Modifier.weight(1f),
                                 )
                             }
-                            Row(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
                                 MetricInlineItem(
                                     label = "总收入",
                                     value = state.summary.totalIncome.format(
@@ -590,56 +632,79 @@ fun AnalyticsScreen(
                             }
                         }
 
-                        LeaderLineDonutChart(
-                            slices = donutSlices,
-                            centerLabel = centerLabel,
-                            centerSubLabel = if (donutSlices.isEmpty()) "暂无数据" else centerTotalText,
-                            onCenterClick = { donutShowPercent = !donutShowPercent },
-                            chartHeight = 232.dp,
-                            donutDiameter = 128.dp,
-                            strokeWidth = 24.dp,
-                        )
+                        if (donutSlices.isEmpty()) {
+                            CardEmptyHint(
+                                headline = if (isAssetMode) {
+                                    if (state.assetSliceFilter == AssetSliceFilter.TOTAL_ASSETS) "还没有可以统计的资产" else "没有欠款，很好"
+                                } else {
+                                    "这段时间没有${state.flowType.displayNameZh}记录"
+                                },
+                                detail = if (isAssetMode) {
+                                    if (state.assetSliceFilter == AssetSliceFilter.TOTAL_ASSETS) {
+                                        "在「资产」里添加一张银行卡或钱包，金额会自动汇总到这里。"
+                                    } else {
+                                        "当信用卡或贷款有欠款时，会按比例列在这里。"
+                                    }
+                                } else {
+                                    "在「账目」里记一笔带分类的${state.flowType.displayNameZh}，这里就会按分类拆分。"
+                                },
+                            )
+                        } else {
+                            LeaderLineDonutChart(
+                                slices = donutSlices,
+                                centerLabel = centerLabel,
+                                centerSubLabel = centerTotalText,
+                                onCenterClick = { donutShowPercent = !donutShowPercent },
+                                // Inset the canvas so the outermost leader label keeps a real margin
+                                // from the card edge instead of sitting on it.
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                chartHeight = 232.dp,
+                                donutDiameter = 128.dp,
+                                strokeWidth = 24.dp,
+                            )
+                        }
 
                         // Bottom controls: filter <1% checkbox + L2 detail link (exact Yimu footer)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.End,
+                            horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Row(
                                 modifier = Modifier
+                                    .weight(1f)
                                     .clip(RoundedCornerShape(8.dp))
-                                    .clickable { filterSmallSlices = !filterSmallSlices }
+                                    .clickable(enabled = donutSlices.isNotEmpty()) { filterSmallSlices = !filterSmallSlices }
                                     .padding(end = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Checkbox(
                                     checked = filterSmallSlices,
                                     onCheckedChange = { filterSmallSlices = it },
+                                    enabled = donutSlices.isNotEmpty(),
                                     modifier = Modifier.size(32.dp),
                                 )
                                 Text(
-                                    text = if (isAssetMode) "过滤占比小于1%的资产" else "过滤占比小于1%的分类",
+                                    text = if (isAssetMode) "隐藏占比不足 1% 的资产" else "隐藏占比不足 1% 的分类",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f, fill = false),
                                 )
                             }
-                        }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
-                        ) {
                             Text(
                                 text = if (isAssetMode) "查看资产分布" else "查看分类排行",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.primary,
                                 textDecoration = TextDecoration.Underline,
+                                maxLines = 1,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
-                                    .clickable { showDistributionSheet = true }
-                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                                    .clickable {
+                                        showDistributionSheet = true
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 6.dp),
                             )
                         }
                     }
@@ -660,31 +725,41 @@ fun AnalyticsScreen(
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Box {
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable(enabled = state.budgetProgressList.size > 1) {
-                                            showBudgetSelectorMenu = true
+                            Box(modifier = Modifier.weight(1f)) {
+                                Column {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable(enabled = state.budgetProgressList.size > 1) {
+                                                showBudgetSelectorMenu = true
+                                            }
+                                            .padding(vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "预算",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                        )
+                                        if (state.budgetProgressList.size > 1) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                                contentDescription = "切换预算项",
+                                                modifier = Modifier.size(18.dp),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
                                         }
-                                        .padding(vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = activeBudget?.let { "预算占比 · ${it.categoryName}" } ?: "预算占比",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (state.budgetProgressList.size > 1) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                                            contentDescription = "切换预算项",
-                                            modifier = Modifier.size(18.dp),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    }
+                                    if (activeBudget != null) {
+                                        Text(
+                                            text = "${activeBudget.categoryName} · ${activeBudget.budget.period.displayNameZh}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                 }
@@ -694,7 +769,10 @@ fun AnalyticsScreen(
                                 ) {
                                     state.budgetProgressList.forEachIndexed { idx, bp ->
                                         DropdownMenuItem(
-                                            text = { Text("${bp.categoryName} (${bp.budget.period.displayNameZh})") },
+                                            text = { Text("${bp.categoryName} · ${bp.budget.period.displayNameZh}") },
+                                            trailingIcon = if (idx == selectedBudgetIndex) {
+                                                { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                            } else null,
                                             onClick = {
                                                 selectedBudgetIndex = idx
                                                 showBudgetSelectorMenu = false
@@ -705,13 +783,15 @@ fun AnalyticsScreen(
                             }
 
                             Text(
-                                text = "查看详情 >",
+                                text = "查看详情 →",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
                                     .clickable { showBudgetSheet = true }
-                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                                    .padding(horizontal = 4.dp, vertical = 6.dp),
                             )
                         }
 
@@ -725,7 +805,7 @@ fun AnalyticsScreen(
                                     progressRatio = 0f,
                                     ringColor = MaterialTheme.colorScheme.primary,
                                     centerPrimary = "未设置",
-                                    centerSecondary = "月度预算",
+                                    centerSecondary = "预算",
                                     chartSize = 112.dp,
                                     strokeWidth = 14.dp,
                                 )
@@ -734,7 +814,7 @@ fun AnalyticsScreen(
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     Text(
-                                        text = "设置月度总预算或分类预算，自动追踪消费进度与结余滚存",
+                                        text = "还没有设置预算，所以看不出这个月花得快不快。设一个每月上限，花超了会提醒你。",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -744,7 +824,7 @@ fun AnalyticsScreen(
                                     ) {
                                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text("添加预算", style = MaterialTheme.typography.labelMedium)
+                                        Text("设置预算", style = MaterialTheme.typography.labelMedium)
                                     }
                                 }
                             }
@@ -812,8 +892,8 @@ fun AnalyticsScreen(
                 }
             }
 
-            // Card 4: Compact Top Categories Preview (in Month / Year / Custom when categories exist)
-            if (state.rangeMode != AnalyticsRangeMode.DAILY && state.categoryStats.isNotEmpty()) {
+            // Card 4: Compact Top Categories Preview (in Month / Year / Custom)
+            if (state.rangeMode != AnalyticsRangeMode.DAILY) {
                 item(key = "top_categories_preview") {
                     val topItems = state.categoryStats.take(4)
                     Card(
@@ -834,65 +914,129 @@ fun AnalyticsScreen(
                                     text = "${state.flowType.displayNameZh}分类排行",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
-                                Text(
-                                    text = "全部(${state.categoryStats.size}) >",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .clickable {
-                                            viewModel.setDonutCardMode(DonutCardMode.CATEGORY)
-                                            showDistributionSheet = true
-                                        }
-                                        .padding(horizontal = 4.dp, vertical = 2.dp),
-                                )
+                                if (state.categoryStats.isNotEmpty()) {
+                                    Text(
+                                        text = "全部 ${state.categoryStats.size} 项 →",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .clickable {
+                                                viewModel.setDonutCardMode(DonutCardMode.CATEGORY)
+                                                showDistributionSheet = true
+                                            }
+                                            .padding(horizontal = 4.dp, vertical = 6.dp),
+                                    )
+                                }
                             }
 
-                            topItems.forEach { stat ->
-                                CategoryRankRow(
-                                    stat = stat,
-                                    currencyCode = state.summary.currencyCode,
-                                    hideAmounts = state.hideAmounts,
+                            if (topItems.isEmpty()) {
+                                CardEmptyHint(
+                                    headline = "这段时间没有分类数据",
+                                    detail = "记一笔并选好分类后，这里会按金额排出前几名，一眼看出钱主要花在哪。",
                                 )
+                            } else {
+                                topItems.forEach { stat ->
+                                    CategoryRankRow(
+                                        stat = stat,
+                                        currencyCode = state.summary.currencyCode,
+                                        hideAmounts = state.hideAmounts,
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // Card 5: Net Worth Historical Curve (if snapshots exist)
-            if (state.netWorthSnapshots.isNotEmpty()) {
-                item(key = "net_worth_curve") {
-                    val latest = state.netWorthSnapshots.last()
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            // Card 5: Net Worth Historical Curve
+            item(key = "net_worth_curve") {
+                val snapshots = state.netWorthSnapshots
+                val latest = snapshots.lastOrNull()
+                val distinctDays = snapshots.map { it.dateEpochDay }.distinct().size
+                val enoughHistory = distinctDays >= 4
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "净资产历史",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f),
+                            )
+                            latest?.let {
                                 Text(
-                                    text = "净资产历史曲线",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    text = latest.netWorth.format(latest.currencyCode, hideAmount = state.hideAmounts),
+                                    text = it.netWorth.format(it.currencyCode, hideAmount = state.hideAmounts),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = financeColors.income,
+                                    maxLines = 1,
                                 )
                             }
-                            Spacer(Modifier.height(10.dp))
-                            NetWorthLineChart(
-                                snapshots = state.netWorthSnapshots,
-                                lineColor = MaterialTheme.colorScheme.primary,
+                        }
+
+                        when {
+                            snapshots.isEmpty() -> CardEmptyHint(
+                                headline = "还没有净资产记录",
+                                detail = "净资产是「所有资产 减去 所有欠款」。在「资产」里录入账户后，从明天起每天会自动留一个点。",
                             )
+                            !enoughHistory -> {
+                                CardEmptyHint(
+                                    headline = "目前只有 $distinctDays 天的记录",
+                                    detail = "至少要有几天的数据才看得出涨跌。每天打开一次清账就会自动记一个点，过几天再来看这条曲线。",
+                                )
+                            }
+                            else -> {
+                                val maxScaled = snapshots.maxOf { it.netWorth.scaled }
+                                val minScaled = snapshots.minOf { it.netWorth.scaled }
+                                val currency = latest?.currencyCode ?: state.baseCurrency
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.Top,
+                                ) {
+                                    ChartScaleRail(
+                                        height = 148.dp,
+                                        topText = scaleLabel(maxScaled, state.hideAmounts),
+                                        midText = null,
+                                        bottomText = scaleLabel(minScaled, state.hideAmounts),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        NetWorthLineChart(
+                                            snapshots = snapshots,
+                                            lineColor = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                }
+                                val first = snapshots.first()
+                                val change = (latest?.netWorth ?: Money.ZERO) - first.netWorth
+                                Text(
+                                    text = buildString {
+                                        append("这段时间")
+                                        append(if (change.isNegative) "减少" else "增加")
+                                        append(change.abs().format(currency, hideAmount = state.hideAmounts))
+                                        append("，共 $distinctDays 天")
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
@@ -907,93 +1051,125 @@ fun AnalyticsScreen(
             onDismissRequest = { showDistributionSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
-            Column(
+            // One scrolling list: header, summary and rows travel together, so the sheet
+            // never strands a header above a clipped list.
+            val assetItems = if (isAsset) {
+                if (state.assetSliceFilter == AssetSliceFilter.TOTAL_ASSETS) state.assetAllocations else state.liabilityAllocations
+            } else {
+                emptyList()
+            }
+            val statItems = if (isAsset) emptyList() else state.categoryStats
+            val totalText = if (isAsset) {
+                val total = if (state.assetSliceFilter == AssetSliceFilter.TOTAL_ASSETS) {
+                    state.totalAssets
+                } else {
+                    state.totalLiabilities
+                }
+                total.format(state.baseCurrency, hideAmount = state.hideAmounts)
+            } else {
+                val total = if (state.flowType == FlowType.EXPENSE) {
+                    state.summary.totalExpense
+                } else {
+                    state.summary.totalIncome
+                }
+                total.format(state.summary.currencyCode, hideAmount = state.hideAmounts)
+            }
+            val rowCount = if (isAsset) assetItems.size else statItems.size
+
+            LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = if (isAsset) "${state.assetSliceFilter.label}分布明细" else "${state.flowType.displayNameZh}分类完整排行",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = if (isAsset) {
-                            val total = if (state.assetSliceFilter == AssetSliceFilter.TOTAL_ASSETS) {
-                                state.totalAssets
-                            } else {
-                                state.totalLiabilities
-                            }
-                            total.format(state.baseCurrency, hideAmount = state.hideAmounts)
-                        } else {
-                            val total = if (state.flowType == FlowType.EXPENSE) {
-                                state.summary.totalExpense
-                            } else {
-                                state.summary.totalIncome
-                            }
-                            total.format(state.summary.currencyCode, hideAmount = state.hideAmounts)
-                        },
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                item(key = "sheet_header") {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = if (isAsset) "${state.assetSliceFilter.label}明细" else "${state.flowType.displayNameZh}分类排行",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "合计 $totalText",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
 
-                if (isAsset) {
-                    val items = if (state.assetSliceFilter == AssetSliceFilter.TOTAL_ASSETS) {
-                        state.assetAllocations
-                    } else {
-                        state.liabilityAllocations
-                    }
-                    if (items.isEmpty()) {
-                        Text(
-                            text = "暂无${state.assetSliceFilter.label}记录",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 24.dp),
-                        )
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            contentPadding = PaddingValues(bottom = 28.dp),
-                        ) {
-                            items(items, key = { it.id }) { item ->
-                                AssetAllocationRow(
-                                    item = item,
-                                    currencyCode = state.baseCurrency,
-                                    hideAmounts = state.hideAmounts,
-                                )
-                            }
+                if (rowCount == 0) {
+                    item(key = "sheet_empty") {
+                        if (isAsset) {
+                            SheetEmptyHint(
+                                headline = if (state.assetSliceFilter == AssetSliceFilter.TOTAL_ASSETS) {
+                                    "还没有可以统计的资产"
+                                } else {
+                                    "没有欠款，很好"
+                                },
+                                detail = if (state.assetSliceFilter == AssetSliceFilter.TOTAL_ASSETS) {
+                                    "在「资产」里添加银行卡、钱包或投资账户，这里会按金额从大到小排好。"
+                                } else {
+                                    "信用卡或贷款有欠款时，会按欠款金额列在这里。"
+                                },
+                            )
+                        } else {
+                            SheetEmptyHint(
+                                headline = "这段时间没有${state.flowType.displayNameZh}记录",
+                                detail = "在「账目」里记一笔并选好分类，这里会按金额排出完整名次。",
+                            )
                         }
                     }
                 } else {
-                    if (state.categoryStats.isEmpty()) {
-                        Text(
-                            text = "该周期暂无${state.flowType.displayNameZh}记录",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 24.dp),
-                        )
+                    item(key = "sheet_summary") {
+                        if (isAsset) {
+                            val largest = assetItems.maxByOrNull { it.amount.scaled }
+                            SheetSummaryBlock(
+                                facts = listOf(
+                                    "共几项" to "${assetItems.size} 项",
+                                    "最多的一项" to (
+                                        largest?.let { "${it.name} ${it.amount.format(state.baseCurrency, hideAmount = state.hideAmounts)}" }
+                                            ?: "—"
+                                        ),
+                                    "统计范围" to "截至今天（${LocalDate.now().format(sheetDateFmt)}）的余额",
+                                ),
+                            )
+                        } else {
+                            val largest = statItems.firstOrNull()
+                            val coveredCount = statItems.sumOf { it.count }
+                            SheetSummaryBlock(
+                                facts = listOf(
+                                    "共几项" to "${statItems.size} 项（${coveredCount} 笔）",
+                                    "最多的一项" to (
+                                        largest?.let { "${it.categoryName} ${it.amount.format(state.summary.currencyCode, hideAmount = state.hideAmounts)}" }
+                                            ?: "—"
+                                        ),
+                                    "统计范围" to periodText(
+                                        state.periodStartDate,
+                                        state.periodEndDate,
+                                        sheetDateFmt,
+                                    ),
+                                ),
+                            )
+                        }
+                    }
+
+                    if (isAsset) {
+                        items(assetItems, key = { it.id }) { item ->
+                            AssetAllocationRow(
+                                item = item,
+                                currencyCode = state.baseCurrency,
+                                hideAmounts = state.hideAmounts,
+                            )
+                        }
                     } else {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            contentPadding = PaddingValues(bottom = 28.dp),
-                        ) {
-                            items(state.categoryStats, key = { it.categoryId }) { stat ->
-                                CategoryRankRow(
-                                    stat = stat,
-                                    currencyCode = state.summary.currencyCode,
-                                    hideAmounts = state.hideAmounts,
-                                )
-                            }
+                        items(statItems, key = { it.categoryId }) { stat ->
+                            CategoryRankRow(
+                                stat = stat,
+                                currencyCode = state.summary.currencyCode,
+                                hideAmounts = state.hideAmounts,
+                            )
                         }
                     }
                 }
@@ -1007,46 +1183,72 @@ fun AnalyticsScreen(
             onDismissRequest = { showBudgetSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
-            Column(
+            LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                    .padding(horizontal = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = "分级预算与超支预警",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    FilledTonalButton(
-                        onClick = { showBudgetDialog = true },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                item(key = "budget_header") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("新增预算", style = MaterialTheme.typography.labelMedium)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "预算管理",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "每月花多少、还剩多少，都在这里",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = { showBudgetDialog = true },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("新增", style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
 
                 if (state.budgetProgressList.isEmpty()) {
-                    Text(
-                        text = "暂未设置任何预算。点击右上角「新增预算」添加月度/年度总预算或分类预算（支持结余滚存）。",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 20.dp),
-                    )
+                    item(key = "budget_empty") {
+                        SheetEmptyHint(
+                            headline = "还没有设置预算",
+                            detail = "给每月花费定一个上限（可以只管某个分类，也可以管整个账本），花超了这里会变成红色提醒。",
+                        )
+                    }
                 } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        contentPadding = PaddingValues(bottom = 28.dp),
-                    ) {
-                        items(state.budgetProgressList, key = { it.budget.id }) { bp ->
+                    item(key = "budget_summary") {
+                        val overCount = state.budgetProgressList.count { it.isOverBudget }
+                        val topUsed = state.budgetProgressList.maxByOrNull { it.progressRatio }
+                        SheetSummaryBlock(
+                            facts = listOf(
+                                "共几项" to "${state.budgetProgressList.size} 项预算",
+                                "最多的一项" to (
+                                    topUsed?.let {
+                                        "${it.categoryName} 已用 ${(it.progressRatio * 100f).roundToInt()}%" +
+                                            if (it.isOverBudget) "（已超支）" else ""
+                                    } ?: "—"
+                                    ),
+                                "统计范围" to periodText(
+                                    state.budgetRangeStart,
+                                    state.budgetRangeEnd,
+                                    sheetDateFmt,
+                                ),
+                            ),
+                            footnote = if (overCount > 0) "有 $overCount 项已经花超了。" else null,
+                        )
+                    }
+                    items(state.budgetProgressList, key = { it.budget.id }) { bp ->
                             val barColor = when {
                                 bp.isOverBudget -> financeColors.expense
                                 bp.progressRatio > 0.8f -> Color(0xFFEF6C00)
@@ -1064,41 +1266,50 @@ fun AnalyticsScreen(
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
                                     ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(
-                                                text = "${bp.categoryName} (${bp.budget.period.displayNameZh})",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                            )
-                                            if (bp.rolloverCarry.isPositive) {
-                                                Spacer(Modifier.width(6.dp))
-                                                Text(
-                                                    text = "+滚存${bp.rolloverCarry.format(bp.currencyCode, hideAmount = state.hideAmounts)}",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                )
-                                            }
-                                            if (bp.isOverBudget) {
-                                                Spacer(Modifier.width(6.dp))
-                                                Text(
-                                                    text = "已超支",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = financeColors.expense,
-                                                    fontWeight = FontWeight.Bold,
-                                                )
-                                            }
-                                        }
+                                        Text(
+                                            text = bp.categoryName,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
                                         IconButton(
                                             onClick = { viewModel.deleteBudget(bp.budget.id) },
                                             modifier = Modifier.size(28.dp),
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.DeleteOutline,
-                                                contentDescription = "删除预算",
+                                                contentDescription = "删除这项预算",
                                                 modifier = Modifier.size(18.dp),
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                    // Badges wrap instead of pushing the name off the row.
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(
+                                            text = bp.budget.period.displayNameZh,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        if (bp.rolloverCarry.isPositive) {
+                                            Text(
+                                                text = "含上月剩余 ${bp.rolloverCarry.format(bp.currencyCode, hideAmount = state.hideAmounts)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                        if (bp.isOverBudget) {
+                                            Text(
+                                                text = "已超支",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = financeColors.expense,
+                                                fontWeight = FontWeight.Bold,
                                             )
                                         }
                                     }
@@ -1112,12 +1323,16 @@ fun AnalyticsScreen(
                                     )
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Text(
                                             text = "已用 ${bp.spent.format(bp.currencyCode, hideAmount = state.hideAmounts)} / ${bp.effectiveLimit.format(bp.currencyCode, hideAmount = state.hideAmounts)}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
                                         )
                                         Text(
                                             text = if (bp.isOverBudget) {
@@ -1127,6 +1342,7 @@ fun AnalyticsScreen(
                                             },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = if (bp.isOverBudget) financeColors.expense else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
                                         )
                                     }
                                 }
@@ -1135,7 +1351,6 @@ fun AnalyticsScreen(
                     }
                 }
             }
-        }
     }
 
     if (showBudgetDialog) {
@@ -1161,6 +1376,301 @@ fun AnalyticsScreen(
             },
         )
     }
+
+    if (showLedgerDialog) {
+        LedgerPickerDialog(
+            ledgers = state.ledgers,
+            activeLedgerId = state.activeLedger?.id,
+            onDismiss = { showLedgerDialog = false },
+            onSelect = { id ->
+                viewModel.selectLedger(id)
+                showLedgerDialog = false
+            },
+        )
+    }
+}
+
+private val sheetDateFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy/MM/dd")
+
+/** "2024/05/01 至 2024/05/31（共 31 天）" — the one phrasing used wherever a range is named. */
+private fun periodText(start: LocalDate, end: LocalDate, fmt: DateTimeFormatter): String {
+    val fullMonth = start.dayOfMonth == 1 && start.year == end.year && start.month == end.month &&
+        end == start.withDayOfMonth(start.lengthOfMonth())
+    val fullYear = start.monthValue == 1 && start.dayOfMonth == 1 &&
+        end.monthValue == 12 && end.dayOfMonth == 31 && start.year == end.year
+    val days = ChronoUnit.DAYS.between(start, end) + 1
+    return when {
+        fullYear -> "${start.year}年全年"
+        fullMonth -> "${start.year}年${start.monthValue}月"
+        days <= 1L -> "${start.format(fmt)}（当天）"
+        else -> "${start.format(fmt)} 至 ${end.format(fmt)}（共 $days 天）"
+    }
+}
+
+/**
+ * Short scale label for a chart rail. "1.2万" fits on a phone where "12,345.00" would be cut off.
+ */
+private fun scaleLabel(scaled: Long, hideAmounts: Boolean): String {
+    if (hideAmounts) return "****"
+    val major = kotlin.math.abs(scaled).toDouble() / Money.FACTOR.toDouble()
+    val sign = if (scaled < 0) "-" else ""
+    return when {
+        major < 10_000.0 -> String.format(Locale.US, "%s%,.0f", sign, major)
+        major < 100_000_000.0 -> String.format(Locale.US, "%s%.1f万", sign, major / 10_000.0)
+        else -> String.format(Locale.US, "%s%.2f亿", sign, major / 100_000_000.0)
+    }
+}
+
+/**
+ * One quiet line above the cards stating which days the numbers below describe.
+ * Without it a user who picked a range cannot tell what they are looking at.
+ */
+@Composable
+private fun PeriodEchoBar(
+    startDate: LocalDate,
+    endDate: LocalDate,
+    transactionCount: Int,
+    ledgerName: String?,
+    onOpenCustomRange: () -> Unit,
+    showCustomHint: Boolean,
+) {
+    val fmt = remember { DateTimeFormatter.ofPattern("yyyy/MM/dd") }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.CalendarMonth,
+            contentDescription = null,
+            modifier = Modifier.size(14.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = buildString {
+                ledgerName?.takeIf { it.isNotBlank() }?.let { append("$it · ") }
+                append(periodText(startDate, endDate, fmt))
+                if (transactionCount > 0) append(" · $transactionCount 笔") else append(" · 没有记录")
+            },
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            modifier = Modifier.weight(1f),
+        )
+        if (showCustomHint) {
+            Text(
+                text = "改区间",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onOpenCustomRange)
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Left rail of value labels for a chart that draws its own canvas but no scale.
+ * A bar height or a slope means nothing to a user without one.
+ */
+@Composable
+private fun ChartScaleRail(
+    height: androidx.compose.ui.unit.Dp,
+    topText: String,
+    midText: String?,
+    bottomText: String,
+) {
+    Column(
+        modifier = Modifier
+            .height(height)
+            .width(52.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+        horizontalAlignment = Alignment.End,
+    ) {
+        Text(
+            text = topText,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (midText != null) {
+            Text(
+                text = midText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Text(
+            text = bottomText,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** A sentence plus the next step, in place of a blank card body. */
+@Composable
+private fun CardEmptyHint(
+    headline: String,
+    detail: String,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = headline,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** At-a-glance block above a long sheet list: how many, which is biggest, over what dates. */
+@Composable
+private fun SheetSummaryBlock(
+    facts: List<Pair<String, String>>,
+    footnote: String? = null,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            facts.forEach { (label, value) ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = value,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            footnote?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SheetEmptyHint(headline: String, detail: String) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = headline,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+        )
+        Text(
+            text = detail,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** Which ledger the numbers come from — a plain list, not a nested menu. */
+@Composable
+private fun LedgerPickerDialog(
+    ledgers: List<Ledger>,
+    activeLedgerId: Long?,
+    onDismiss: () -> Unit,
+    onSelect: (Long) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("切换账本") },
+        text = {
+            if (ledgers.isEmpty()) {
+                Text("还没有账本。在「我的 → 账本管理」里新建一个，就能分开记两本账。")
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "下面的统计只统计选中的账本。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    ledgers.forEach { ledger ->
+                        val selected = ledger.id == activeLedgerId
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onSelect(ledger.id) }
+                                .padding(vertical = 10.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = ledger.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "当前账本",
+                                    modifier = Modifier.size(18.dp),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("关闭") }
+        },
+    )
 }
 
 @Composable
@@ -1203,19 +1713,19 @@ private fun MetricInlineItem(
     value: String,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    // Label above the number, not beside it: at a large system font a side-by-side pair
+    // squeezes the amount until the last digits are cut off.
+    Column(modifier = modifier) {
         Text(
-            text = "$label：",
+            text = label,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
         Text(
             text = value,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
@@ -1245,6 +1755,7 @@ private fun BudgetStatRow(
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.SemiBold,
             color = valueColor,
+            maxLines = 1,
         )
     }
 }
@@ -1286,6 +1797,7 @@ private fun AssetAllocationRow(
                     text = item.amount.format(currencyCode, hideAmount = hideAmounts),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
                 )
             }
             Row(
@@ -1339,17 +1851,22 @@ private fun CategoryRankRow(
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = "${stat.categoryName} · ${stat.count}笔",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
                 Text(
                     text = stat.amount.format(currencyCode, hideAmount = hideAmounts),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
                 )
             }
             Row(
@@ -1389,18 +1906,22 @@ private fun CustomDateRangeDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("自定义统计区间") },
+        title = { Text("选择统计区间") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("快捷区间", style = MaterialTheme.typography.labelMedium)
+                Text(
+                    text = "快捷区间",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     val presets = listOf(
-                        "近7天" to (today.minusDays(6) to today),
-                        "近30天" to (today.minusDays(29) to today),
-                        "近90天" to (today.minusDays(89) to today),
+                        "近 7 天" to (today.minusDays(6) to today),
+                        "近 30 天" to (today.minusDays(29) to today),
+                        "近 90 天" to (today.minusDays(89) to today),
                         "本季度" to (LocalDate.of(today.year, ((today.monthValue - 1) / 3) * 3 + 1, 1) to today),
                         "今年以来" to (LocalDate.of(today.year, 1, 1) to today),
                     )
@@ -1411,30 +1932,64 @@ private fun CustomDateRangeDialog(
                                 start = range.first
                                 end = range.second
                             },
-                            label = { Text(label) },
+                            label = { Text(label, maxLines = 1) },
                         )
                     }
                 }
 
                 HorizontalDivider()
 
+                Text(
+                    text = "也可以手动调。开始不能晚于结束，也不能选到今天以后。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
                 DateStepperRow(
                     label = "开始日期",
                     dateText = start.format(fmt),
-                    onStepDay = { delta -> start = start.plusDays(delta) },
-                    onStepMonth = { delta -> start = start.plusMonths(delta) },
+                    onStepDay = { delta -> start = start.plusDays(delta).coerceAtMost(end) },
+                    onStepMonth = { delta -> start = start.plusMonths(delta).coerceAtMost(end) },
                 )
                 DateStepperRow(
                     label = "结束日期",
                     dateText = end.format(fmt),
-                    onStepDay = { delta -> end = end.plusDays(delta) },
-                    onStepMonth = { delta -> end = end.plusMonths(delta) },
+                    onStepDay = { delta -> end = end.plusDays(delta).coerceIn(start, today) },
+                    onStepMonth = { delta -> end = end.plusMonths(delta).coerceIn(start, today) },
                 )
+
+                // Echo before applying, so the user never has to guess what they picked.
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "将统计",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "${start.format(fmt)} 至 ${end.format(fmt)}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "共 ${ChronoUnit.DAYS.between(start, end) + 1} 天",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
             Button(onClick = { onApply(start, end) }) {
-                Text("应用")
+                Text("按这个区间统计")
             }
         },
         dismissButton = {
@@ -1443,6 +1998,7 @@ private fun CustomDateRangeDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DateStepperRow(
     label: String,
@@ -1450,23 +2006,29 @@ private fun DateStepperRow(
     onStepDay: (Long) -> Unit,
     onStepMonth: (Long) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Text(dateText, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+        // Wrap, not a single squeezed row: four text buttons side by side clip their last
+        // label at a large system font.
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
-            TextButton(onClick = { onStepMonth(-1) }) { Text("-1月") }
-            TextButton(onClick = { onStepDay(-1) }) { Text("-1天") }
-            TextButton(onClick = { onStepDay(1) }) { Text("+1天") }
-            TextButton(onClick = { onStepMonth(1) }) { Text("+1月") }
+            TextButton(onClick = { onStepMonth(-1) }) { Text("−1 月") }
+            TextButton(onClick = { onStepDay(-1) }) { Text("−1 天") }
+            TextButton(onClick = { onStepDay(1) }) { Text("+1 天") }
+            TextButton(onClick = { onStepMonth(1) }) { Text("+1 月") }
         }
     }
 }
@@ -1519,7 +2081,7 @@ private fun AddBudgetDialog(
                 OutlinedTextField(
                     value = limitInput,
                     onValueChange = { limitInput = it },
-                    label = { Text("预算限额 ($currencyCode)") },
+                    label = { Text("每月上限（$currencyCode）") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -1529,7 +2091,7 @@ private fun AddBudgetDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text("启用结余滚存到下月", style = MaterialTheme.typography.bodyMedium)
+                        Text("用不完的钱留到下个月", style = MaterialTheme.typography.bodyMedium)
                         Switch(checked = rollover, onCheckedChange = { rollover = it })
                     }
                 }
