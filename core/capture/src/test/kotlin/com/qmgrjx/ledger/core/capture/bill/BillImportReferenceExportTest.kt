@@ -103,6 +103,36 @@ class BillImportReferenceExportTest {
         assertEquals(Money.parse("96493.12")!!.scaled, expense)
     }
 
+    /**
+     * Every stored row must have its own identity.
+     *
+     * Hashing the content alone collapsed this export from 788 rows to 786: two genuine payments
+     * were byte-identical to others and would have been rejected by the unique index as duplicates,
+     * and reported to the user as "already there". The occurrence counter is what keeps them apart.
+     */
+    @Test
+    fun all788RowsCarryDistinctIdentities() {
+        val preview = parseFixture("yimu-bills-desensitized.csv")
+        val hashes = preview.drafts.map { it.dedupHash.orEmpty() }
+
+        assertEquals(788, hashes.size)
+        assertEquals("没有哈希的行会被当成无身份反复插入", 0, hashes.count { it.isBlank() })
+        assertEquals(
+            "任何一行都不能与另一行同哈希，否则它会被静默当成重复丢掉",
+            hashes.size,
+            hashes.toSet().size,
+        )
+    }
+
+    /** Re-parsing the same export must reproduce every hash, or re-importing would double the ledger. */
+    @Test
+    fun reparsingTheExportReproducesEveryHash() {
+        val first = parseFixture("yimu-bills-desensitized.csv").drafts.map { it.dedupHash }
+        val second = parseFixture("yimu-bills-desensitized.csv").drafts.map { it.dedupHash }
+
+        assertEquals("同一文件重导必须幂等", first, second)
+    }
+
     /** Nothing that reaches a draft is allowed to carry a negative magnitude. */
     @Test
     fun noStoredMagnitudeIsNegative() {

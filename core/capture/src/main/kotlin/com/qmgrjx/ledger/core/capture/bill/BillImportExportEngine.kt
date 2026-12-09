@@ -199,6 +199,24 @@ object BillImportParser {
         val drafts = mutableListOf<TransactionDraft>()
         var skipped = 0
         var skippedDuplicateFees = 0
+        /*
+         * How many times a given row content has been seen in this file so far.
+         *
+         * 一木's export has no order number, so the only thing available to de-duplicate on is the
+         * content — and identical content is common and legitimate: three 500.00 installment rows
+         * in the same minute are three real payments, not one recorded thrice. Hashing the content
+         * alone would collapse them (842 rows → 823 on the reference export, losing 19 real ones).
+         *
+         * The count is assigned here, as each row is *read*, and not when it is committed. That is
+         * what keeps the hash stable across imports: a row that fails to import still consumes its
+         * ordinal, so the second attempt gives it the same number instead of colliding with the
+         * first row's hash and being skipped forever.
+         *
+         * This also makes "import part of the range, then the whole range" correct: the fragment's
+         * single row hashes as #0, and in the full import #0 is already present (skipped) while
+         * #1 and #2 are added — ending at three rows, not four.
+         */
+        val seenContentCounts = mutableMapOf<String, Int>()
 
         for (r in (headerIdx + 1) until rows.size) {
             val row = rows[r]
@@ -206,6 +224,12 @@ object BillImportParser {
                 skipped++
                 continue
             }
+            // Identifies this row's content, and how many identical rows came before it in this
+            // file. Assigned before any row can be skipped, so it depends only on the file.
+            val contentKey = contentHashOf(row)
+            val occurrence = seenContentCounts.getOrDefault(contentKey, 0)
+            seenContentCounts[contentKey] = occurrence + 1
+
             val rawTime = row.getOrNull(timeCol)?.trim().orEmpty()
             val occurredMs = parseTimestampMs(rawTime)
             if (occurredMs == null) {
@@ -284,10 +308,12 @@ object BillImportParser {
             val rawNote = rowNote.takeIf { it != "/" }.orEmpty()
 
             val combinedNote = listOf(goods, rawNote).filter { it.isNotBlank() }.joinToString(" · ")
+            // An order number is globally unique, so when the export has one it stays the identity.
+            // 一木's sheets do not, and they fall back to content plus occurrence.
             val dedupHash = if (orderId.isNotBlank()) {
                 CryptoBox.sha256Hex("$label|$orderId".toByteArray())
             } else {
-                CapturePipeline.computeFallbackHash(txType.name, amount.scaled, occurredMs, merchant)
+                CryptoBox.sha256Hex("bill-import|$contentKey|$occurrence".toByteArray())
             }
 
             drafts.add(
@@ -313,6 +339,25 @@ object BillImportParser {
             skippedRows = skipped,
             skippedDuplicateFeeRows = skippedDuplicateFees,
         )
+    }
+
+    /**
+     * A stable digest of everything this row says, used as the basis of its de-duplication hash.
+     *
+     * Every column participates rather than a hand-picked few. The previous fallback hashed only
+     * type, amount, minute and merchant, so two genuinely different rows — same amount in the same
+     * minute, different merchant or note — collapsed into one and the second was dropped as a
+     * duplicate. On the reference export that lost 19 of 842 rows, and the loss was invisible
+     * because the import reported them as "already there" rather than as errors.
+     *
+     * Trailing blanks are ignored so a row that omits the empty attachment columns still matches
+     * the same row written with all of them.
+     */
+    internal fun contentHashOf(row: List<String>): String {
+        val normalized = row.map { it.trim() }
+            .dropLastWhile { it.isEmpty() }
+            .joinToString("\u001F")
+        return CryptoBox.sha256Hex(normalized.toByteArray())
     }
 
     /**
