@@ -269,7 +269,18 @@ class CapturePipeline @Inject constructor(
         // 2. Fuzzy deduplication (same type, amount and account, within 3 minutes).
         //    Runs after enrichment because the account is what makes the check meaningful.
         //    Exact-hash duplicates are rejected later by the unique index, atomically.
-        if (enriched.accountId != null &&
+        //
+        //    Only for callers that arrive without a stable identity. A row that carries its own
+        //    dedupHash has already said exactly which row it is, and the unique index enforces
+        //    that: running the heuristic on top of it overrides the better answer with a worse one.
+        //    一木's export is full of the exact shape the heuristic misfires on — several equal
+        //    installments repaid in the same minute, or one bill split into two payments — and
+        //    each misfire is reported to the user as "已跳过重复", which looks like the dedupe
+        //    working. On the reference export this swallowed 19 of 81 repayment rows and 8 of 788
+        //    bill rows, hiding 1,617.53 of fee and 13,642.78 of principal on rows that never
+        //    reached the ledger.
+        if (shouldConsultFuzzyDedupe(raw.dedupHash) &&
+            enriched.accountId != null &&
             isFuzzyDuplicate(txType.name, enriched.accountId, amount.scaled, raw.occurredAtEpochMs)
         ) {
             return CaptureAttempt(CaptureResult.SKIPPED_DUPLICATE)
@@ -387,7 +398,15 @@ class CapturePipeline @Inject constructor(
      *
      * Exact-hash duplicates no longer need a lookup: the unique `dedupHash` index rejects them
      * atomically on insert. What remains here is the *fuzzy* safety net for captures that arrive
-     * without a stable hash (same amount, same direction, same account, within a few minutes).
+     * without a stable hash (same amount, same direction, same account, within a few minutes) — the
+     * accessibility and notification paths, whose hash is derived from `type|amount|minute|merchant`
+     * and therefore cannot tell two equal payments apart on its own.
+     *
+     * Callers must only reach this when the draft has no hash: a row that named itself has a better
+     * answer available than a four-field heuristic, and the heuristic misfires precisely on the
+     * shapes a real ledger produces (several equal installments in one minute, one bill split into
+     * two). See the call site for the measured cost of getting that wrong.
+     *
      * Including the account stops two unrelated payments of equal value from different wallets
      * from silently swallowing each other.
      */
@@ -457,6 +476,23 @@ class CapturePipeline @Inject constructor(
     }
 
     companion object {
+        /**
+         * Whether the fuzzy heuristic is even allowed to look at this draft.
+         *
+         * The heuristic compares four fields — type, account, amount, and a three-minute window —
+         * which is exactly the shape a real ledger repeats: several equal installments repaid in
+         * one minute, or one bill split into two payments. It exists for the accessibility and
+         * notification paths, whose hash is `type|amount|minute|merchant` and therefore cannot tell
+         * two equal payments apart by itself.
+         *
+         * A caller that supplies its own hash has already answered the question better, and the
+         * unique index enforces that answer. Letting the heuristic overrule it produced
+         * "已跳过重复" over rows that were never imported, which reads as the dedupe working.
+         * Named so the rule can be asserted directly, with no database in the way.
+         */
+        internal fun shouldConsultFuzzyDedupe(inheritedHash: String?): Boolean =
+            inheritedHash.isNullOrBlank()
+
         fun computeFallbackHash(
             type: String,
             amountScaled: Long,

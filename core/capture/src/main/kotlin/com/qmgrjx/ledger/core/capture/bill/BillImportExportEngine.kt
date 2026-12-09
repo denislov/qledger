@@ -71,6 +71,14 @@ data class BillImportUnmatchedAccount(
     val accountHint: String,
     val rowCount: Int,
     val isTargetSide: Boolean,
+    /**
+     * Fee carried by these rows, same fixed-point scale as [BillImportCommitSummary.feeScaledTotal].
+     *
+     * Reported alongside the row count because the count alone understates the loss: 50 of the 81
+     * repayment rows in the reference export have no paying account, and they carry 6,418.09 of
+     * the 8,403.73 total fee. "50 笔" reads as a rounding error; "76% of the fees" does not.
+     */
+    val feeScaled: Long = 0L,
 )
 
 data class BillImportCommitSummary(
@@ -86,10 +94,48 @@ data class BillImportCommitSummary(
     val failures: List<BillImportFailure> = emptyList(),
     /** Account names from the file that this ledger does not have, most rows first. */
     val unmatchedAccounts: List<BillImportUnmatchedAccount> = emptyList(),
+    /**
+     * Fee across every draft in this batch. Denominator for the share that [unmatchedAccounts]
+     * alone would lose, so the UI never has to hardcode a number that only fits one export.
+     */
+    val feeScaledTotal: Long = 0L,
 ) {
     companion object {
         const val FAILURE_SAMPLE_LIMIT = 20
     }
+}
+
+/**
+ * What the rows with no identified payer cost, and how much of the total fee that is.
+ *
+ * Split out of the UI so it can be pinned by a test: showing the row count alone makes the loss
+ * look like a rounding error ("50 笔而已"), while the same rows carry most of the fee — the
+ * unnamed payers are exactly the large monthly repayments. Both halves come from the committed
+ * file, never from a constant, so the same sentence stays true on another export.
+ *
+ * Null when nothing was lost on the paying side. Target-side gaps are excluded on purpose: when
+ * the receiving card is unknown nothing has been charged yet, so there is no lost fee to warn
+ * about and saying otherwise would be false.
+ */
+data class BillImportPayerlessCost(
+    val rowCount: Int,
+    val feeScaled: Long,
+    /** 0.0..1.0 against [BillImportCommitSummary.feeScaledTotal]; null when that total is 0. */
+    val shareOfFee: Double?,
+) {
+    val percentOfFee: Int? get() = shareOfFee?.let { (it * 100).toInt() }
+}
+
+/** Fee actually lost because the *paying* account of those rows could not be resolved. */
+fun BillImportCommitSummary.payerlessCost(): BillImportPayerlessCost? {
+    val lost = unmatchedAccounts.filter { !it.isTargetSide && it.feeScaled > 0L }
+    if (lost.isEmpty()) return null
+    val fee = lost.sumOf { it.feeScaled }
+    return BillImportPayerlessCost(
+        rowCount = lost.sumOf { it.rowCount },
+        feeScaled = fee,
+        shareOfFee = if (feeScaledTotal > 0L) fee.toDouble() / feeScaledTotal.toDouble() else null,
+    )
 }
 
 /**
@@ -719,17 +765,25 @@ class BillImportExportService @Inject constructor(
         /** Row (1-based) whose storage write threw, when the batch had to be abandoned. */
         var failedRow: Int? = null
         val failures = mutableListOf<BillImportFailure>()
-        val unmatched = linkedMapOf<Pair<String, Boolean>, Int>()
+        /*
+         * Row count and fee per unresolved account name. The fee is what makes the report
+         * actionable: the 50 unnamed payers in the reference export carry 6,418.09 of 8,403.73,
+         * so "50 笔" and "50 笔、占手续费七成" are different messages to a user deciding whether
+         * to bother creating an account for them.
+         */
+        val unmatchedRows = linkedMapOf<Pair<String, Boolean>, Int>()
+        val unmatchedFees = mutableMapOf<Pair<String, Boolean>, Long>()
 
-        fun noteUnmatched(hint: String, isTarget: Boolean) {
+        fun noteUnmatched(hint: String, isTarget: Boolean, feeScaled: Long = 0L) {
             /*
              * A blank hint is recorded too. "the source app left the account column empty" is a
              * real thing on migrated data — 2 of the 788 usable rows in the reference export are
              * like that — and dropping it from the report leaves those rows failing forever with
              * nothing in the UI saying why or offering a way to fix it.
              */
-            val key = hint.trim()
-            unmatched[key to isTarget] = (unmatched[key to isTarget] ?: 0) + 1
+            val key = hint.trim() to isTarget
+            unmatchedRows[key] = (unmatchedRows[key] ?: 0) + 1
+            unmatchedFees[key] = (unmatchedFees[key] ?: 0L) + feeScaled
         }
 
         try {
@@ -778,10 +832,18 @@ class BillImportExportService @Inject constructor(
                             val failure = attempt.failure
                                 ?: CaptureFailure(CaptureFailureReason.INVALID_AMOUNT)
                             if (failure.reason == CaptureFailureReason.UNKNOWN_SOURCE_ACCOUNT) {
-                                noteUnmatched(failure.accountHint, isTarget = false)
+                                noteUnmatched(
+                                    failure.accountHint,
+                                    isTarget = false,
+                                    feeScaled = draft.feeScaled,
+                                )
                             }
                             if (failure.reason == CaptureFailureReason.UNKNOWN_TARGET_ACCOUNT) {
-                                noteUnmatched(failure.accountHint, isTarget = true)
+                                noteUnmatched(
+                                    failure.accountHint,
+                                    isTarget = true,
+                                    feeScaled = draft.feeScaled,
+                                )
                             }
                             if (failures.size < BillImportCommitSummary.FAILURE_SAMPLE_LIMIT) {
                                 failures += BillImportFailure(
@@ -829,9 +891,17 @@ class BillImportExportService @Inject constructor(
             duplicateCount = duplicates,
             failedCount = failed,
             failures = failures,
-            unmatchedAccounts = unmatched.entries
-                .map { (key, count) -> BillImportUnmatchedAccount(key.first, count, key.second) }
+            unmatchedAccounts = unmatchedRows.entries
+                .map { (key, count) ->
+                    BillImportUnmatchedAccount(
+                        accountHint = key.first,
+                        rowCount = count,
+                        isTargetSide = key.second,
+                        feeScaled = unmatchedFees[key] ?: 0L,
+                    )
+                }
                 .sortedByDescending { it.rowCount },
+            feeScaledTotal = drafts.sumOf { it.feeScaled },
         )
     }
 

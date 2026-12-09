@@ -1,6 +1,7 @@
 package com.qmgrjx.ledger.core.capture.bill
 
 import com.qmgrjx.ledger.core.model.Money
+import com.qmgrjx.ledger.core.model.TransactionDraft
 import com.qmgrjx.ledger.core.model.TransactionType
 import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeTrue
@@ -322,6 +323,118 @@ class BillImportReferenceExportTest {
             Money.parse("8403.73")!!.scaled,
             transfer.drafts.sumOf { it.feeScaled },
         )
+    }
+
+    /**
+     * The 50 payerless rows carry 6,418.09 of the 8,403.73 fee — the number the UI must report.
+     *
+     * This is why the guidance card is priced rather than counted: losing 50 rows sounds trivial,
+     * losing three quarters of the fee does not. Pinned here so the split cannot drift when the
+     * parser changes.
+     */
+    @Test
+    fun thePayerlessRowsCarryThreeQuartersOfTheFee() {
+        val drafts = parseFixture("yimu-transfers-desensitized.csv").drafts
+        val payerless = drafts.filter { it.suggestedAccountHint.trim() == "无账户" }
+
+        assertEquals(50, payerless.size)
+        assertEquals(
+            "这 50 行的手续费合计，改一位数字用户就会看到不一样的金额",
+            Money.parse("6418.09")!!.scaled,
+            payerless.sumOf { it.feeScaled },
+        )
+        assertEquals(
+            "剩下 31 行的手续费",
+            Money.parse("1985.64")!!.scaled,
+            drafts.filter { it.suggestedAccountHint.trim() != "无账户" }.sumOf { it.feeScaled },
+        )
+    }
+
+    /**
+     * Every imported row carries its own identity, so none of them may be judged by the fuzzy
+     * four-field heuristic.
+     *
+     * That heuristic (type + account + amount + three minutes) misfires on exactly what a real
+     * ledger produces: several equal installments repaid in one minute, or one bill split into two
+     * payments. Applied to imported rows it swallowed 19 of the 81 repayment rows and 8 of the 788
+     * bill rows in this export, and reported every one of them to the user as 「已跳过重复」 — the
+     * dedupe looking like it worked while 1,617.53 of fee and 13,642.78 of principal never landed.
+     *
+     * The invariant is asserted from the file itself, not from a hand-built case: if this export
+     * ever gains a row without an identity, the rule stops protecting it and this fails.
+     */
+    @Test
+    fun noImportedRowIsLeftToTheFuzzyHeuristic() {
+        val drafts = parseFixture("yimu-bills-desensitized.csv").drafts +
+            parseFixture("yimu-transfers-desensitized.csv").drafts
+
+        assertEquals(869, drafts.size)
+        assertEquals(
+            "每一行都必须自带身份，否则模糊判重会接管它",
+            0,
+            drafts.count {
+                com.qmgrjx.ledger.core.capture.CapturePipeline.shouldConsultFuzzyDedupe(it.dedupHash)
+            },
+        )
+    }
+
+    /**
+     * The shapes the heuristic cannot tell apart, measured by running it.
+     *
+     * The check is sequential, not a group-by: a row is swallowed only when a row that already
+     * *landed* matches it, so the outcome depends on order. Simulated that way, the 81 repayment
+     * rows collapse to 62 — 19 lost. Two of the losing shapes are exactly what a real ledger
+     * produces: eight equal 500.00 repayments to 分付 in one minute, and five equal 1,111.11
+     * installments in another.
+     *
+     * Asserted so the protection above cannot become vacuous: if the export ever stops containing
+     * these shapes, this test fails and says so rather than passing for the wrong reason.
+     */
+    @Test
+    fun theExportContainsTheRepeatedShapesThatTheHeuristicCannotTellApart() {
+        val drops = simulateFuzzyDedupe(parseFixture("yimu-transfers-desensitized.csv").drafts)
+
+        assertEquals(
+            "这 19 行是启发式会吞掉的量，修好之后必须全部落库",
+            19,
+            drops.size,
+        )
+        assertEquals(
+            "被吞掉的手续费，这些钱真的花了",
+            Money.parse("1617.53")!!.scaled,
+            drops.sumOf { it.feeScaled },
+        )
+        assertEquals(
+            "被吞掉的本金——净资产上基本无痕，因为还款两边同时减",
+            Money.parse("13642.78")!!.scaled,
+            drops.sumOf { it.amountScaled },
+        )
+        assertEquals(
+            "其中 10 行是没有写付款账户的那些",
+            10,
+            drops.count { it.suggestedAccountHint.trim() == "无账户" },
+        )
+    }
+
+    /**
+     * Runs `isFuzzyDuplicate`'s rule over a batch in order, returning the rows it would swallow.
+     *
+     * Same four fields and same three-minute window as the real query; what makes it a faithful
+     * simulation is that each accepted row joins the pool for the rows after it.
+     */
+    private fun simulateFuzzyDedupe(drafts: List<TransactionDraft>): List<TransactionDraft> {
+        val landed = mutableListOf<TransactionDraft>()
+        val dropped = mutableListOf<TransactionDraft>()
+        for (draft in drafts) {
+            val collides = landed.any {
+                it.typeName == draft.typeName &&
+                    it.suggestedAccountHint.trim() == draft.suggestedAccountHint.trim() &&
+                    it.amountScaled == draft.amountScaled &&
+                    kotlin.math.abs(it.occurredAtEpochMs - draft.occurredAtEpochMs) <= 3 * 60 * 1000L
+            }
+            if (collides) dropped += draft else landed += draft
+        }
+        return dropped
     }
 
     /** Nothing that reaches a draft is allowed to carry a negative magnitude. */

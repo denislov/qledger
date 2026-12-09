@@ -16,11 +16,13 @@ import com.qmgrjx.ledger.core.capture.sync.WebDavBackupEngine
 import com.qmgrjx.ledger.core.datastore.UserPreferencesRepository
 import com.qmgrjx.ledger.core.domain.LedgerEngine
 import com.qmgrjx.ledger.core.model.Account
+import com.qmgrjx.ledger.core.model.AccountType
 import com.qmgrjx.ledger.core.model.AiConfig
 import com.qmgrjx.ledger.core.model.AutoCaptureRule
 import com.qmgrjx.ledger.core.model.BackupManifest
 import com.qmgrjx.ledger.core.model.Category
 import com.qmgrjx.ledger.core.model.FlowType
+import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.PendingDraft
 import com.qmgrjx.ledger.core.model.TransactionSource
 import com.qmgrjx.ledger.core.model.WebDavConfig
@@ -39,6 +41,18 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.inject.Inject
 import kotlin.coroutines.cancellation.CancellationException
+
+/**
+ * The stand-in account for repayment rows whose paying side the export never recorded.
+ *
+ * Named after what it means rather than after 一木's `无账户` sentinel: that string is data, and a
+ * renamed sentinel on the next export would silently stop matching. The user is shown this name
+ * and may point the rows somewhere else instead, so nothing depends on the two agreeing.
+ */
+internal const val UNSPECIFIED_PAYER_NAME = "未指定付款来源"
+
+/** Last in the list on purpose: a placeholder should not sit among the accounts used every day. */
+internal const val UNSPECIFIED_PAYER_SORT_ORDER = 999
 
 /**
  * The two halves of a 一木 export, and which one a file is.
@@ -593,6 +607,72 @@ class AutomationViewModel @Inject constructor(
     fun clearImportResult() { importResult.value = null }
 
     fun clearImportPreview() { importPreview.value = null }
+
+    /**
+     * Creates the stand-in payer if it is missing, points every unresolved payer at it, and runs
+     * the import again — one click instead of four screens.
+     *
+     * Creating the account alone would accomplish nothing: an account hint resolves by *name*
+     * (`resolveAccountId` prefers an explicit mapping, then an exact name, then a contained name),
+     * and 一木's `无账户` or a blank cell equals "未指定付款来源" under none of those rules. So the
+     * mapping is what actually lets those rows land; the account is just its destination.
+     *
+     * Only *payer-side* gaps are mapped. A missing receiving card has charged nothing yet, and
+     * quietly parking it would invent a destination the user never chose.
+     *
+     * Balance starts at zero on purpose. The rows replay their own delta when they land
+     * (`BalanceDeltaCalculator` takes amount + fee out of the paying side), so seeding the total
+     * here as well would count it twice. Verified against the transfer sheet: the 50 unnamed payers
+     * are 55,615.15 principal + 6,418.09 fee = exactly 62,033.24.
+     */
+    fun createUnspecifiedPayerAccount() {
+        viewModelScope.launch {
+            val hints = importResult.value
+                ?.unmatchedAccounts
+                ?.filter { !it.isTargetSide }
+                ?.map { it.accountHint }
+                ?.distinct()
+                ?: emptyList()
+
+            val existing = uiState.value.accounts.firstOrNull {
+                it.name == UNSPECIFIED_PAYER_NAME && it.type == AccountType.PAYABLE
+            }
+            val payerId = existing?.id ?: runCatching {
+                ledgerEngine.saveAccount(
+                    Account(
+                        name = UNSPECIFIED_PAYER_NAME,
+                        type = AccountType.PAYABLE,
+                        balance = Money.ZERO,
+                        creditLimit = Money.ZERO,
+                        // Counted in net worth: that money really is owed. Hiding it because the
+                        // paying card was not recorded would understate a real debt.
+                        includeInNetWorth = true,
+                        icon = "payments",
+                        // The red of the account palette, so it does not read as a normal wallet.
+                        colorArgb = 0xFFC62828L,
+                        // Last in the list: a placeholder has no business among accounts used
+                        // every day.
+                        sortOrder = UNSPECIFIED_PAYER_SORT_ORDER,
+                    ),
+                )
+            }.getOrNull()
+
+            if (payerId == null || payerId <= 0L) {
+                statusMessage.value = "这个账户没建成，稍后再试一次"
+                return@launch
+            }
+
+            if (hints.isEmpty()) {
+                statusMessage.value =
+                    "「$UNSPECIFIED_PAYER_NAME」已经建好了，下次导入时没有写付款账户的那些会落到它里面"
+                return@launch
+            }
+
+            accountMapping.value = accountMapping.value + hints.associateWith { payerId }
+            statusMessage.value = "建好了，正在把那 ${hints.size} 组没有付款账户的还款补进来"
+            commitBillPreview()
+        }
+    }
 
     /** Returns null when the export could not be produced, so the screen can explain it. */
     suspend fun exportCsvBytes(): ByteArray? =

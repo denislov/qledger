@@ -139,6 +139,87 @@ class BillImportCommitSummaryTest {
         assertEquals(null, mapping.accountId)
     }
 
+    /**
+     * The guidance card is priced, not just counted, and every number in it comes from the file.
+     *
+     * On the reference export this is the shape: 50 unnamed payers carrying 6,418.09 of 8,403.73.
+     * "50 笔" alone reads as a rounding error and users skip it; "占这次手续费的 76%" is what makes
+     * them go and create the account.
+     */
+    @Test
+    fun payerlessFeeIsPricedAgainstTheWholeImport() {
+        val summary = BillImportCommitSummary(
+            importedCount = 31,
+            duplicateCount = 0,
+            failedCount = 50,
+            unmatchedAccounts = listOf(
+                BillImportUnmatchedAccount("无账户", 50, isTargetSide = false, feeScaled = Money.parse("6418.09")!!.scaled),
+                BillImportUnmatchedAccount("", 2, isTargetSide = false, feeScaled = 0L),
+            ),
+            feeScaledTotal = Money.parse("8403.73")!!.scaled,
+        )
+
+        val cost = summary.payerlessCost()
+
+        assertEquals(50, cost?.rowCount)
+        assertEquals(Money.parse("6418.09")!!.scaled, cost?.feeScaled)
+        assertEquals("76% 的手续费长在这 50 行上", 76, cost?.percentOfFee)
+    }
+
+    /** A fee-less unknown account is still worth reporting, just not worth pricing. */
+    @Test
+    fun anUnmatchedAccountWithoutAFeeIsNotPriced() {
+        val summary = BillImportCommitSummary(
+            importedCount = 700,
+            duplicateCount = 0,
+            failedCount = 2,
+            unmatchedAccounts = listOf(
+                BillImportUnmatchedAccount("", 2, isTargetSide = false, feeScaled = 0L),
+            ),
+            feeScaledTotal = 0L,
+        )
+
+        assertEquals(null, summary.payerlessCost())
+    }
+
+    /**
+     * A gap on the receiving side has not charged anything yet, so it must never be counted as
+     * lost fee — that would invent a number the user cannot find anywhere in their statement.
+     */
+    @Test
+    fun aMissingReceivingAccountIsNotCountedAsLostFee() {
+        val summary = BillImportCommitSummary(
+            importedCount = 60,
+            duplicateCount = 0,
+            failedCount = 3,
+            unmatchedAccounts = listOf(
+                BillImportUnmatchedAccount("招商银行", 3, isTargetSide = true, feeScaled = Money.parse("120.00")!!.scaled),
+            ),
+            feeScaledTotal = Money.parse("120.00")!!.scaled,
+        )
+
+        assertEquals(null, summary.payerlessCost())
+    }
+
+    /** A share with no denominator must be absent, not 0% or a divide-by-zero. */
+    @Test
+    fun aShareWithoutATotalIsUnknownRatherThanZero() {
+        val summary = BillImportCommitSummary(
+            importedCount = 10,
+            duplicateCount = 0,
+            failedCount = 1,
+            unmatchedAccounts = listOf(
+                BillImportUnmatchedAccount("无账户", 1, isTargetSide = false, feeScaled = 500L),
+            ),
+            feeScaledTotal = 0L,
+        )
+
+        val cost = summary.payerlessCost()
+        assertEquals(1, cost?.rowCount)
+        assertEquals(null, cost?.shareOfFee)
+        assertEquals("没有分母时不能写成 0%", null, cost?.percentOfFee)
+    }
+
     private fun testContext(accountMapping: Map<String, Long> = emptyMap()): CaptureContext {
         val accounts = listOf(
             com.qmgrjx.ledger.core.model.Account(
