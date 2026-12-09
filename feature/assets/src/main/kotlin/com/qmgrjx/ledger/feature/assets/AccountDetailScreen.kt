@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Tune
@@ -33,6 +36,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -54,6 +58,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -74,11 +79,12 @@ import kotlin.math.roundToInt
  * - Month stepper + 全部 / 支出 / 收入 filter
  * - Day-grouped records with zero horizontal overflow
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AccountDetailScreen(
     onBack: () -> Unit,
     onEditTransaction: (Long) -> Unit,
+    onAddTransaction: () -> Unit = { onEditTransaction(-1L) },
     modifier: Modifier = Modifier,
     viewModel: AccountDetailViewModel = hiltViewModel(),
 ) {
@@ -116,6 +122,9 @@ fun AccountDetailScreen(
                 }
             },
             actions = {
+                IconButton(onClick = onAddTransaction) {
+                    Icon(Icons.Rounded.Add, contentDescription = "记一笔")
+                }
                 IconButton(onClick = viewModel::toggleHideAmounts) {
                     Icon(
                         imageVector = if (state.hideAmounts) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
@@ -136,7 +145,16 @@ fun AccountDetailScreen(
                             },
                         )
                         DropdownMenuItem(
-                            text = { Text("归档账户", color = MaterialTheme.colorScheme.error) },
+                            text = {
+                                Column {
+                                    Text("收起到已归档", color = MaterialTheme.colorScheme.error)
+                                    Text(
+                                        text = "账户不再计入净资产，随时可以恢复",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            },
                             leadingIcon = {
                                 Icon(
                                     Icons.Rounded.Archive,
@@ -182,7 +200,7 @@ fun AccountDetailScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                                 Box(
                                     modifier = Modifier
                                         .size(30.dp)
@@ -205,10 +223,12 @@ fun AccountDetailScreen(
                                 )
                             }
                             if (state.isCreditCard && account?.creditLimit?.isPositive == true) {
+                                Spacer(Modifier.width(8.dp))
                                 Text(
                                     text = "额度 ${account.creditLimit.format(account.currencyCode, hideAmount = state.hideAmounts)}",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
                                 )
                             }
                         }
@@ -265,9 +285,10 @@ fun AccountDetailScreen(
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
 
-                        Row(
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(24.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             HeroMetric(
                                 label = "${state.yearMonth.monthValue}月流入",
@@ -295,6 +316,8 @@ fun AccountDetailScreen(
             }
 
             state.creditBill?.let { bill ->
+                // A card whose 额度 was never filled in still gets a readable block:
+                // we simply leave out 可用额度 instead of claiming a meaningless number.
                 item(key = "credit_bill") {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
@@ -314,11 +337,20 @@ fun AccountDetailScreen(
                                     text = "信用卡账单",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f),
                                 )
                                 Text(
-                                    text = "距还款 ${bill.daysUntilDue} 天",
+                                    text = when {
+                                        bill.daysUntilDue > 0 -> "距还款 ${bill.daysUntilDue} 天"
+                                        bill.daysUntilDue == 0L -> "今天该还款"
+                                        else -> "还款日已过 ${-bill.daysUntilDue} 天"
+                                    },
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    color = if (bill.daysUntilDue <= 0L) {
+                                        financeColors.expense
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    },
                                 )
                             }
                             BillRow(
@@ -329,59 +361,81 @@ fun AccountDetailScreen(
                                 "未出账消费",
                                 bill.unbilledAmount.format(state.currencyCode, hideAmount = state.hideAmounts),
                             )
-                            BillRow(
-                                "可用额度",
-                                bill.availableCredit.format(state.currencyCode, hideAmount = state.hideAmounts),
-                            )
+                            if (account?.creditLimit?.isPositive == true) {
+                                BillRow(
+                                    "可用额度",
+                                    bill.availableCredit.format(state.currencyCode, hideAmount = state.hideAmounts),
+                                )
+                            }
                             BillRow("最后还款日", bill.nextRepaymentDate.toString())
+                            if (account?.creditLimit?.isPositive != true) {
+                                Text(
+                                    text = "还没填这张卡的额度，填上就能看到可用额度还剩多少。",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
             }
 
             item(key = "month_controls") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = viewModel::previousMonth, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "上一月")
-                        }
-                        Text(
-                            text = "${state.yearMonth.year}年${state.yearMonth.monthValue}月",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        IconButton(
-                            onClick = viewModel::nextMonth,
-                            modifier = Modifier.size(32.dp),
-                            enabled = state.canStepForward,
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                contentDescription = "下一月",
-                                tint = if (state.canStepForward) {
-                                    MaterialTheme.colorScheme.onSurface
-                                } else {
-                                    MaterialTheme.colorScheme.outlineVariant
-                                },
-                            )
-                        }
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(9.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Row(modifier = Modifier.padding(2.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = viewModel::previousMonth, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "上一月")
+                                }
+                                Text(
+                                    text = "${state.yearMonth.year}年${state.yearMonth.monthValue}月",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                IconButton(
+                                    onClick = viewModel::nextMonth,
+                                    modifier = Modifier.size(32.dp),
+                                    enabled = state.canStepForward,
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = "下一月",
+                                        tint = if (state.canStepForward) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant
+                                        },
+                                    )
+                                }
+                            }
+                        }
+
+                        // The filter sits on its own line: at a larger text size it would
+                        // otherwise be pushed off the right edge by the month stepper.
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
                             FlowFilter.entries.forEach { filter ->
                                 val selected = state.flowFilter == filter
                                 Surface(
                                     onClick = { viewModel.setFlowFilter(filter) },
-                                    shape = RoundedCornerShape(7.dp),
-                                    color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
                                 ) {
                                     Text(
                                         text = filter.label,
@@ -392,45 +446,66 @@ fun AccountDetailScreen(
                                         } else {
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         },
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                     )
                                 }
                             }
                         }
                     }
+                    Text(
+                        text = "这个账户的记录会按日期归到这里，切换月份就能翻看历史。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline,
+                    )
                 }
             }
 
             if (state.dayGroups.isEmpty()) {
                 item(key = "empty") {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 48.dp),
-                        contentAlignment = Alignment.Center,
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                     ) {
                         Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
+                            val hasAnyRecordThisMonth = state.totalRecordCount > 0
                             Text(
-                                text = when (state.flowFilter) {
-                                    FlowFilter.ALL -> "该月暂无流水"
-                                    FlowFilter.EXPENSE -> "该月暂无支出记录"
-                                    FlowFilter.INCOME -> "该月暂无收入记录"
+                                text = when {
+                                    state.flowFilter == FlowFilter.EXPENSE && hasAnyRecordThisMonth ->
+                                        "这个月没有支出，只有收入"
+                                    state.flowFilter == FlowFilter.INCOME && hasAnyRecordThisMonth ->
+                                        "这个月没有收入，只有支出"
+                                    state.flowFilter == FlowFilter.ALL ->
+                                        "${state.yearMonth.monthValue}月还没有记录"
+                                    else -> "这个月没有${state.flowFilter.label}记录"
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.Medium,
                             )
                             Text(
-                                text = if (state.totalRecordCount == 0) {
-                                    "可切换月份查看历史或新增记账"
-                                } else {
-                                    "该月共 ${state.totalRecordCount} 条记录"
+                                text = when {
+                                    hasAnyRecordThisMonth -> "点「全部」可以看到这个月其他 ${state.totalRecordCount} 条记录。"
+                                    state.canStepForward -> "还没走到今天，先记一笔就会出现在这里。"
+                                    else -> "可以往前翻看之前的月份，或者现在就记一笔。"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.outline,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
                             )
+                            Spacer(Modifier.height(4.dp))
+                            if (hasAnyRecordThisMonth) {
+                                FilledTonalButton(onClick = { viewModel.setFlowFilter(FlowFilter.ALL) }) {
+                                    Text("看全部记录")
+                                }
+                            } else {
+                                FilledTonalButton(onClick = onAddTransaction) { Text("记一笔") }
+                            }
                         }
                     }
                 }
@@ -459,13 +534,16 @@ fun AccountDetailScreen(
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f, fill = false),
                                 )
+                                Spacer(Modifier.width(10.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     if (group.inflow.isPositive) {
                                         Text(
                                             text = "入 ${group.inflow.format(state.currencyCode, hideAmount = state.hideAmounts)}",
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
                                         )
                                     }
                                     if (group.outflow.isPositive) {
@@ -473,6 +551,7 @@ fun AccountDetailScreen(
                                             text = "出 ${group.outflow.format(state.currencyCode, hideAmount = state.hideAmounts)}",
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
                                         )
                                     }
                                 }
@@ -582,11 +661,14 @@ private fun BillRow(label: String, value: String) {
             text = label,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f, fill = false),
         )
+        Spacer(Modifier.width(12.dp))
         Text(
             text = value,
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.Medium,
+            maxLines = 2,
         )
     }
 }
@@ -671,6 +753,13 @@ private fun AccountRecordRow(
                 RecordDirection.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
             },
             maxLines = 1,
+        )
+
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = "查看这笔",
+            tint = MaterialTheme.colorScheme.outlineVariant,
+            modifier = Modifier.size(16.dp),
         )
     }
 }

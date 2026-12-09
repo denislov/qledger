@@ -22,7 +22,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.MoreVert
@@ -88,6 +90,7 @@ import com.qmgrjx.ledger.core.ui.theme.LocalFinanceColors
 fun AssetsScreen(
     onOpenInvestments: () -> Unit = {},
     onOpenAccount: (Long) -> Unit = {},
+    onAddTransaction: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: AssetsViewModel = hiltViewModel(),
 ) {
@@ -107,11 +110,16 @@ fun AssetsScreen(
     var showNewDebtDialog by remember { mutableStateOf(false) }
     var repayingDebt by remember { mutableStateOf<DebtRecord?>(null) }
     var showNewInstallmentDialog by remember { mutableStateOf(false) }
+    var showArchivedSheet by remember { mutableStateOf(false) }
     val collapsedGroups = remember { mutableStateMapOf<String, Boolean>() }
 
     val currentScopeLabel = state.selectedIsolatedLedgerId?.let { id ->
         state.isolatedLedgers.firstOrNull { it.id == id }?.let { "${it.name}（独立）" }
     } ?: "个人总资产"
+
+    val visibleAccounts = state.overview.groupedAccounts.values.flatten()
+    /** Accounts the user told us to keep out of 净资产; the banner and the group headers both skip them. */
+    val excludedFromNetWorth = visibleAccounts.count { !state.countsTowardNetWorth(it) }
 
     val pendingReimbTotal = remember(state.pendingReimbursements) {
         state.pendingReimbursements.fold(Money.ZERO) { acc, item -> acc + item.transaction.accountAmount }
@@ -183,7 +191,9 @@ fun AssetsScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // 1. Compact Net Worth Banner (Yimu-inspired split left/right layout)
+            // 1. Net worth banner.
+            // Stacked rather than side-by-side: at a larger text size the amount and the two
+            // secondary figures each get the full width instead of fighting for it.
             item(key = "net_worth_banner") {
                 Box(
                     modifier = Modifier
@@ -199,43 +209,37 @@ fun AssetsScreen(
                         )
                         .padding(horizontal = 18.dp, vertical = 18.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(modifier = Modifier.weight(1.1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = "净资产(${state.overview.baseCurrency})",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Icon(
-                                    imageVector = if (state.hideAmounts) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                    contentDescription = "隐藏金额",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier
-                                        .size(18.dp)
-                                        .clickable(onClick = viewModel::toggleHideAmounts),
-                                )
-                            }
-                            Spacer(Modifier.height(6.dp))
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = state.overview.netWorth.format(
-                                    currencyCode = state.overview.baseCurrency,
-                                    hideAmount = state.hideAmounts,
-                                ),
-                                style = MaterialTheme.typography.headlineMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
+                                text = "净资产(${state.overview.baseCurrency})",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Icon(
+                                imageVector = if (state.hideAmounts) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (state.hideAmounts) "显示金额" else "隐藏金额",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clickable(onClick = viewModel::toggleHideAmounts),
                             )
                         }
-
-                        Column(
-                            horizontalAlignment = Alignment.End,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = state.overview.netWorth.format(
+                                currencyCode = state.overview.baseCurrency,
+                                hideAmount = state.hideAmounts,
+                            ),
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("总资产  ", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -256,61 +260,135 @@ fun AssetsScreen(
                                 )
                             }
                         }
+                        if (excludedFromNetWorth > 0) {
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = "另有 $excludedFromNetWorth 个账户未计入净资产（账户设置里可改）",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
 
-            // 2. Three equal-width quick metric cards: 报销 / 债务分期 / 理财
+            // 2. Quick metric rows: 报销 / 债务分期 / 理财
+            // Stacked full-width so the copy can breathe and never clips at a larger text size.
             if (state.selectedIsolatedLedgerId == null) {
                 item(key = "three_pillar_cards") {
                     val po = state.portfolioOverview
                     val pnlColor = if (po.totalPnL.scaled >= 0L) financeColors.income else financeColors.expense
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
+                    val reimburseCount = state.pendingReimbursements.size
+                    val openDebts = state.debts.count { it.status == DebtStatus.OPEN }
+                    val holdingCount = po.holdings.size
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         PillarCard(
                             title = "报销",
-                            line1Label = "待报",
-                            line1Value = pendingReimbTotal.format(state.overview.baseCurrency, showSymbol = false, hideAmount = state.hideAmounts),
-                            line1Color = MaterialTheme.colorScheme.onSurface,
-                            line2Label = "单据",
-                            line2Value = "${state.pendingReimbursements.size} 笔",
-                            line2Color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
+                            metrics = if (reimburseCount == 0) {
+                                emptyList()
+                            } else {
+                                listOf(
+                                    PillarMetric(
+                                        "待报",
+                                        pendingReimbTotal.format(state.overview.baseCurrency, showSymbol = false, hideAmount = state.hideAmounts),
+                                        MaterialTheme.colorScheme.onSurface,
+                                    ),
+                                    PillarMetric("单据", "$reimburseCount 笔", MaterialTheme.colorScheme.onSurfaceVariant),
+                                )
+                            },
+                            emptyLine = "还没有垫付记录",
+                            emptyHint = "记支出时打开「标记报销」，垫付的钱就会归到这里",
+                            emptyAction = "记一笔带报销的支出",
                             onClick = { showReimburseSheet = true },
+                            onEmptyAction = onAddTransaction,
                         )
                         PillarCard(
                             title = "债务分期",
-                            line1Label = "应付",
-                            line1Value = openPayableTotal.format(state.overview.baseCurrency, showSymbol = false, hideAmount = state.hideAmounts),
-                            line1Color = financeColors.expense,
-                            line2Label = "应收",
-                            line2Value = openReceivableTotal.format(state.overview.baseCurrency, showSymbol = false, hideAmount = state.hideAmounts),
-                            line2Color = financeColors.income,
-                            modifier = Modifier.weight(1f),
+                            metrics = if (openDebts == 0 && state.installmentPlans.isEmpty()) {
+                                emptyList()
+                            } else {
+                                listOf(
+                                    PillarMetric(
+                                        "应付",
+                                        openPayableTotal.format(state.overview.baseCurrency, showSymbol = false, hideAmount = state.hideAmounts),
+                                        financeColors.expense,
+                                    ),
+                                    PillarMetric(
+                                        "应收",
+                                        openReceivableTotal.format(state.overview.baseCurrency, showSymbol = false, hideAmount = state.hideAmounts),
+                                        financeColors.income,
+                                    ),
+                                )
+                            },
+                            emptyLine = "还没有借钱往来或分期",
+                            emptyHint = "借出、借入和购物分期都能记在这里，到期会提醒你",
+                            emptyAction = "记一笔借贷往来",
                             onClick = { showDebtInstallmentSheet = true },
+                            onEmptyAction = { showDebtInstallmentSheet = true },
                         )
                         PillarCard(
                             title = "理财",
-                            line1Label = "市值",
-                            line1Value = po.totalMarketValue.format(po.baseCurrency, showSymbol = false, hideAmount = state.hideAmounts),
-                            line1Color = MaterialTheme.colorScheme.onSurface,
-                            line2Label = "盈亏",
-                            line2Value = po.totalPnL.format(po.baseCurrency, showSign = true, showSymbol = false, hideAmount = state.hideAmounts),
-                            line2Color = pnlColor,
-                            modifier = Modifier.weight(1f),
+                            metrics = if (holdingCount == 0) {
+                                emptyList()
+                            } else {
+                                listOf(
+                                    PillarMetric(
+                                        "市值",
+                                        po.totalMarketValue.format(po.baseCurrency, showSymbol = false, hideAmount = state.hideAmounts),
+                                        MaterialTheme.colorScheme.onSurface,
+                                    ),
+                                    PillarMetric(
+                                        "盈亏",
+                                        po.totalPnL.format(po.baseCurrency, showSign = true, showSymbol = false, hideAmount = state.hideAmounts),
+                                        pnlColor,
+                                    ),
+                                )
+                            },
+                            emptyLine = "还没有持仓",
+                            emptyHint = "添加一笔股票、基金或加密货币，就能看到市值和盈亏",
+                            emptyAction = "去理财添加持仓",
                             onClick = onOpenInvestments,
+                            onEmptyAction = onOpenInvestments,
                         )
                     }
                 }
             }
 
-            // 3. Clean Collapsible Account Group Cards (Yimu style)
+            // 3. Nothing at all yet — say so instead of showing three zeroes and no accounts.
+            if (state.hasNoAccounts) {
+                item(key = "no_accounts") {
+                    if (state.archivedAccounts.isNotEmpty()) {
+                        EmptyPanel(
+                            title = "账户都收起来了",
+                            body = "你现在有 ${state.archivedAccounts.size} 个已归档的账户，净资产里暂时什么都没有。" +
+                                "在下面的「已归档账户」里恢复，或者新建一个账户。",
+                            actionLabel = "添加账户",
+                            onAction = {
+                                editingAccount = null
+                                showAccountDialog = true
+                            },
+                        )
+                    } else {
+                        EmptyPanel(
+                            title = "还没有添加账户",
+                            body = "把常用的银行卡、现金、电子钱包和信用卡加进来，资产和收支才会开始统计。",
+                            actionLabel = "添加第一个账户",
+                            onAction = {
+                                editingAccount = null
+                                showAccountDialog = true
+                            },
+                        )
+                    }
+                }
+            }
+
+            // 4. Collapsible account group cards
             state.overview.groupedAccounts.forEach { (groupTitle, accounts) ->
                 item(key = "group_$groupTitle") {
                     val isCollapsed = collapsedGroups[groupTitle] == true
-                    val groupSum = accounts.fold(Money.ZERO) { acc, item -> acc + state.convertToBase(item) }
+                    val counted = accounts.filter { state.countsTowardNetWorth(it) }
+                    val excludedCount = accounts.size - counted.size
+                    val groupSum = counted.fold(Money.ZERO) { acc, item -> acc + state.convertToBase(item) }
 
                     Card(
                         modifier = Modifier.fillMaxWidth(),
@@ -326,23 +404,43 @@ fun AssetsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Text(
-                                    text = groupTitle,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = groupSum.format(state.overview.baseCurrency, showSymbol = false, hideAmount = state.hideAmounts),
+                                        text = groupTitle,
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = if (groupSum.isNegative) financeColors.expense else financeColors.income,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
+                                    Text(
+                                        text = if (excludedCount == 0) {
+                                            "${accounts.size} 个账户 · 计入净资产"
+                                        } else {
+                                            "${accounts.size} 个账户 · 其中 $excludedCount 个不计入净资产"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.outline,
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (counted.isEmpty()) {
+                                        Text(
+                                            text = "不计入净资产",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.outline,
+                                        )
+                                    } else {
+                                        Text(
+                                            text = groupSum.format(state.overview.baseCurrency, showSymbol = false, hideAmount = state.hideAmounts),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (groupSum.isNegative) financeColors.expense else financeColors.income,
+                                        )
+                                    }
                                     Spacer(Modifier.width(4.dp))
                                     Icon(
                                         imageVector = if (isCollapsed) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess,
-                                        contentDescription = null,
+                                        contentDescription = if (isCollapsed) "展开" else "收起",
                                         tint = MaterialTheme.colorScheme.outline,
                                         modifier = Modifier.size(18.dp),
                                     )
@@ -350,6 +448,14 @@ fun AssetsScreen(
                             }
 
                             if (!isCollapsed) {
+                                if (accounts.isEmpty()) {
+                                    Text(
+                                        text = "这一类还没有账户",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.outline,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                    )
+                                }
                                 accounts.forEachIndexed { idx, acc ->
                                     AccountRowCompact(
                                         account = acc,
@@ -357,6 +463,7 @@ fun AssetsScreen(
                                         convertedBalance = state.convertToBase(acc),
                                         creditBill = state.creditCardBills[acc.id],
                                         hideAmounts = state.hideAmounts,
+                                        countsTowardNetWorth = state.countsTowardNetWorth(acc),
                                         onClick = { onOpenAccount(acc.id) },
                                         onMore = { actionSheetAccount = acc },
                                     )
@@ -368,6 +475,51 @@ fun AssetsScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            // 5. Put-away accounts. The whole block stays invisible until something is archived.
+            if (state.archivedAccounts.isNotEmpty()) {
+                item(key = "archived_entry") {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showArchivedSheet = true },
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Archive,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.outline,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "已归档账户（${state.archivedAccounts.size}）",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Text(
+                                    text = "已收起的账户不参与净资产，可随时恢复",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = "查看已归档账户",
+                                tint = MaterialTheme.colorScheme.outline,
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
                     }
                 }
@@ -387,13 +539,15 @@ fun AssetsScreen(
             ) {
                 Text(acc.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text(
-                    text = "${acc.type.displayNameZh} · ${acc.currencyCode} · 当前余额 ${acc.balance.format(acc.currencyCode)}",
+                    text = "${acc.type.displayNameZh} · ${acc.currencyCode} · 当前余额 ${acc.balance.format(acc.currencyCode, hideAmount = state.hideAmounts)}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (bill != null) {
                     Text(
-                        text = "本期已出账单 ${bill.billedDueAmount.format(acc.currencyCode)} · 未出 ${bill.unbilledAmount.format(acc.currencyCode)} · 距还款日 ${bill.daysUntilDue} 天",
+                        text = "本期已出账单 ${bill.billedDueAmount.format(acc.currencyCode, hideAmount = state.hideAmounts)} · " +
+                            "未出 ${bill.unbilledAmount.format(acc.currencyCode, hideAmount = state.hideAmounts)} · " +
+                            "距还款日 ${bill.daysUntilDue} 天",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -412,9 +566,23 @@ fun AssetsScreen(
                     FilledTonalButton(
                         onClick = {
                             actionSheetAccount = null
+                            repayingBill = bill
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("信用卡还款") }
+                }
+                // Two or three actions that wrap instead of squeezing each other at a larger text size.
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilledTonalButton(onClick = { onOpenAccount(acc.id) }) { Text("看这个账户的明细") }
+                    OutlinedButton(
+                        onClick = {
+                            actionSheetAccount = null
                             calibratingAccount = acc
                         },
-                        modifier = Modifier.weight(1f),
                     ) { Text("余额校准") }
                     OutlinedButton(
                         onClick = {
@@ -422,10 +590,77 @@ fun AssetsScreen(
                             editingAccount = acc
                             showAccountDialog = true
                         },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("编辑 / 归档") }
+                    ) { Text("编辑账户") }
                 }
                 Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+
+    // Archived accounts: the only place a put-away account can be seen or brought back.
+    if (showArchivedSheet) {
+        ModalBottomSheet(onDismissRequest = { showArchivedSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("已归档账户", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(
+                    text = "归档的账户不再计入净资产，历史记录都还在。恢复后它会回到原来的分组里。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (state.archivedAccounts.isEmpty()) {
+                    Text(
+                        text = "没有已归档的账户。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    state.archivedAccounts.forEach { acc ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(acc.colorArgb).copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = IconRegistry.resolve(acc.icon),
+                                    contentDescription = null,
+                                    tint = Color(acc.colorArgb),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = acc.name,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${acc.type.displayNameZh} · ${acc.currencyCode} · " +
+                                        acc.balance.format(acc.currencyCode, hideAmount = state.hideAmounts),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            FilledTonalButton(onClick = { viewModel.restoreAccount(acc) }) { Text("恢复") }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(20.dp))
             }
         }
     }
@@ -441,7 +676,15 @@ fun AssetsScreen(
             ) {
                 Text("待报销单据 (${state.pendingReimbursements.size})", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 if (state.pendingReimbursements.isEmpty()) {
-                    Text("暂无待报销垫付记录。记支出时开启「标记报销」即可归集于此。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        text = "还没有垫付记录。记支出时打开「标记报销」，垫付的钱就会归到这里。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(onClick = {
+                        showReimburseSheet = false
+                        onAddTransaction()
+                    }, modifier = Modifier.fillMaxWidth()) { Text("记一笔带报销的支出") }
                 } else {
                     state.pendingReimbursements.forEach { detail ->
                         val tx = detail.transaction
@@ -457,7 +700,7 @@ fun AssetsScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            Text(tx.accountAmount.format(tx.originalCurrency), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(tx.accountAmount.format(tx.originalCurrency, hideAmount = state.hideAmounts), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.width(8.dp))
                             FilledTonalButton(onClick = {
                                 showReimburseSheet = false
@@ -490,13 +733,26 @@ fun AssetsScreen(
                     TextButton(onClick = { showDebtInstallmentSheet = false; showNewDebtDialog = true }) { Text("+ 记借贷") }
                 }
                 if (state.debts.isEmpty()) {
-                    Text("暂无借贷记录", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        text = "还没有借贷往来。朋友间借钱、向机构借款，都可以记在这里，剩余多少一目了然。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(
+                        onClick = { showDebtInstallmentSheet = false; showNewDebtDialog = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("记一笔借贷往来") }
                 } else {
                     state.debts.forEach { debt ->
                         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("${debt.counterparty} · ${debt.direction.displayNameZh}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                Text("剩余 ${debt.remainingAmount.format(debt.currencyCode)} / 本金 ${debt.principal.format(debt.currencyCode)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    text = "剩余 ${debt.remainingAmount.format(debt.currencyCode, hideAmount = state.hideAmounts)}" +
+                                        " / 本金 ${debt.principal.format(debt.currencyCode, hideAmount = state.hideAmounts)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                             if (debt.status == DebtStatus.OPEN) {
                                 FilledTonalButton(onClick = { showDebtInstallmentSheet = false; repayingDebt = debt }) {
@@ -519,13 +775,25 @@ fun AssetsScreen(
                     TextButton(onClick = { showDebtInstallmentSheet = false; showNewInstallmentDialog = true }) { Text("+ 新分期") }
                 }
                 if (state.installmentPlans.isEmpty()) {
-                    Text("暂无分期计划", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        text = "还没有分期计划。大额消费改成按月还款，每期还多少会列在这里。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(
+                        onClick = { showDebtInstallmentSheet = false; showNewInstallmentDialog = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("新建分期计划") }
                 } else {
                     state.installmentPlans.forEach { plan ->
                         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("${plan.title} (${plan.completedPeriods}/${plan.totalPeriods}期)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                Text("每期本息 ${plan.perPeriodTotal.format(plan.currencyCode)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    text = "每期本息 ${plan.perPeriodTotal.format(plan.currencyCode, hideAmount = state.hideAmounts)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                             if (!plan.isCompleted) {
                                 FilledTonalButton(onClick = { viewModel.postNextInstallment(plan.id) }) { Text("入账下期") }
@@ -656,7 +924,7 @@ fun AssetsScreen(
             title = { Text("记录借贷往来") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         DebtDirection.entries.forEach { d ->
                             FilterChip(selected = direction == d, onClick = { direction = d }, label = { Text(d.displayNameZh) })
                         }
@@ -728,10 +996,8 @@ fun AssetsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("分期项目") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(value = totalStr, onValueChange = { totalStr = it }, label = { Text("总本金") }, singleLine = true, modifier = Modifier.weight(1f))
-                        OutlinedTextField(value = periodsStr, onValueChange = { periodsStr = it }, label = { Text("期数") }, singleLine = true, modifier = Modifier.weight(1f))
-                    }
+                    OutlinedTextField(value = totalStr, onValueChange = { totalStr = it }, label = { Text("总本金") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = periodsStr, onValueChange = { periodsStr = it }, label = { Text("分几期还") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = feeStr, onValueChange = { feeStr = it }, label = { Text("每期手续费") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         (state.creditAccounts + state.cashAccounts).forEach { acc ->
@@ -756,50 +1022,136 @@ fun AssetsScreen(
     }
 }
 
+private data class PillarMetric(val label: String, val value: String, val color: Color)
+
+/**
+ * One of the 报销 / 债务分期 / 理财 shortcut cards.
+ *
+ * An empty card never shows 0.00 with no explanation: it says what is missing and offers the one
+ * action that fills it. Metrics wrap instead of clipping when the text scale grows.
+ */
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun PillarCard(
     title: String,
-    line1Label: String,
-    line1Value: String,
-    line1Color: Color,
-    line2Label: String,
-    line2Value: String,
-    line2Color: Color,
-    modifier: Modifier = Modifier,
+    metrics: List<PillarMetric>,
+    emptyLine: String,
+    emptyHint: String,
+    emptyAction: String,
     onClick: () -> Unit,
+    onEmptyAction: () -> Unit,
 ) {
+    val isEmpty = metrics.isEmpty()
     Card(
-        modifier = modifier.clickable(onClick = onClick),
+        modifier = Modifier.fillMaxWidth(),
+        onClick = if (isEmpty) onEmptyAction else onClick,
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "$line1Label: $line1Value",
-                style = MaterialTheme.typography.labelSmall,
-                color = line1Color,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = "$line2Label: $line2Value",
-                style = MaterialTheme.typography.labelSmall,
-                color = line2Color,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = if (isEmpty) emptyAction else "查看$title",
+                    tint = MaterialTheme.colorScheme.outline,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            if (isEmpty) {
+                Text(
+                    text = emptyLine,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = emptyHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = emptyAction,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            } else {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    metrics.forEach { metric ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = metric.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = metric.value,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = metric.color,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
+/** A plain, honest empty state with exactly one way forward. */
+@Composable
+private fun EmptyPanel(
+    title: String,
+    body: String,
+    actionLabel: String,
+    onAction: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(2.dp))
+            FilledTonalButton(onClick = onAction, modifier = Modifier.fillMaxWidth()) { Text(actionLabel) }
+        }
+    }
+}
+
+/**
+ * One account. Two separate targets on purpose:
+ * the row on the left opens the account's records, the ⋮ on the right opens account actions,
+ * and the chevron sits with the balance so nobody has to guess.
+ */
 @Composable
 private fun AccountRowCompact(
     account: Account,
@@ -807,6 +1159,7 @@ private fun AccountRowCompact(
     convertedBalance: Money,
     creditBill: CreditCardBillSummary?,
     hideAmounts: Boolean,
+    countsTowardNetWorth: Boolean,
     onClick: () -> Unit,
     onMore: () -> Unit,
 ) {
@@ -843,30 +1196,43 @@ private fun AccountRowCompact(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (account.type == AccountType.CREDIT_CARD && account.billingDay != null && account.repaymentDay != null) {
+                val detailParts = buildList {
+                    if (!countsTowardNetWorth) add("不计入净资产")
+                    if (account.type == AccountType.CREDIT_CARD && account.billingDay != null && account.repaymentDay != null) {
+                        add("账单${account.billingDay}日 · 还款${account.repaymentDay}日")
+                        creditBill?.let { add("距还款${it.daysUntilDue}天") }
+                    } else if (!account.currencyCode.equals(baseCurrency, ignoreCase = true)) {
+                        add("${account.currencyCode} · 折合 ${convertedBalance.format(baseCurrency, hideAmount = hideAmounts)}")
+                    }
+                }
+                if (detailParts.isNotEmpty()) {
                     Text(
-                        text = "账单${account.billingDay}日 · 还款${account.repaymentDay}日" +
-                            (creditBill?.let { " · 距还款${it.daysUntilDue}天" }.orEmpty()),
+                        text = detailParts.joinToString(" · "),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else if (!account.currencyCode.equals(baseCurrency, ignoreCase = true)) {
-                    Text(
-                        text = "${account.currencyCode} · 折合 ${convertedBalance.format(baseCurrency, hideAmount = hideAmounts)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
-            Text(
-                text = account.balance.format(account.currencyCode, showSymbol = false, hideAmount = hideAmounts),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = if (account.balance.isNegative) financeColors.expense else financeColors.income,
-            )
+            Spacer(Modifier.width(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = account.balance.format(account.currencyCode, showSymbol = false, hideAmount = hideAmounts),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (account.balance.isNegative) financeColors.expense else financeColors.income,
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = "查看明细",
+                    tint = MaterialTheme.colorScheme.outline,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
             IconButton(
                 onClick = onMore,
-                modifier = Modifier.size(28.dp),
+                modifier = Modifier.size(32.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.MoreVert,
@@ -928,8 +1294,12 @@ private fun AccountEditorDialog(
                 }
                 Text("币种", style = MaterialTheme.typography.labelMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    CurrencyCatalog.supported.take(8).forEach { cur ->
-                        FilterChip(selected = currency == cur.code, onClick = { currency = cur.code }, label = { Text(cur.code) })
+                    CurrencyCatalog.supported.forEach { cur ->
+                        FilterChip(
+                            selected = currency == cur.code,
+                            onClick = { currency = cur.code },
+                            label = { Text("${cur.nameZh} ${cur.code}") },
+                        )
                     }
                 }
                 OutlinedTextField(
@@ -941,17 +1311,23 @@ private fun AccountEditorDialog(
                 )
                 if (type == AccountType.CREDIT_CARD) {
                     OutlinedTextField(value = limitStr, onValueChange = { limitStr = it }, label = { Text("授信额度") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(value = billDayStr, onValueChange = { billDayStr = it }, label = { Text("账单日") }, singleLine = true, modifier = Modifier.weight(1f))
-                        OutlinedTextField(value = repayDayStr, onValueChange = { repayDayStr = it }, label = { Text("还款日") }, singleLine = true, modifier = Modifier.weight(1f))
-                    }
+                    // One per line: at a larger text size a half-width field clips its own label.
+                    OutlinedTextField(value = billDayStr, onValueChange = { billDayStr = it }, label = { Text("账单日（每月几号出账单）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = repayDayStr, onValueChange = { repayDayStr = it }, label = { Text("还款日（每月几号还款）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text("计入个人总净资产")
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("计入个人总净资产")
+                        Text(
+                            text = "关掉后这个账户的钱不算进净资产，适合临时记账或代管的账户",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     Switch(checked = includeNetWorth, onCheckedChange = { includeNetWorth = it })
                 }
             }
@@ -976,7 +1352,9 @@ private fun AccountEditorDialog(
         dismissButton = {
             Row {
                 if (onArchive != null) {
-                    TextButton(onClick = onArchive) { Text("归档", color = MaterialTheme.colorScheme.error) }
+                    TextButton(onClick = onArchive) {
+                        Text("先收起来", color = MaterialTheme.colorScheme.error)
+                    }
                 }
                 TextButton(onClick = onDismiss) { Text("取消") }
             }

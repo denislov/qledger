@@ -43,6 +43,15 @@ class LedgerEngine @Inject constructor(
     fun observeAccounts(): Flow<List<Account>> =
         db.accountDao().observeActive().map { list -> list.map { it.toDomain() } }
 
+    /**
+     * Accounts the user has put away. They stop counting towards 净资产 but keep their records,
+     * so the assets screen must still be able to show and restore them.
+     */
+    fun observeArchivedAccounts(): Flow<List<Account>> =
+        db.accountDao().observeAll().map { list ->
+            list.map { it.toDomain() }.filter { it.isArchived }
+        }
+
     fun observeAccountsForLedger(ledger: Ledger): Flow<List<Account>> =
         observeAccounts().map { all ->
             if (ledger.isIsolatedAssets) {

@@ -40,12 +40,24 @@ data class AssetsUiState(
     val selectedIsolatedLedgerId: Long? = null,
     val cashAccounts: List<Account> = emptyList(),
     val creditAccounts: List<Account> = emptyList(),
+    /** Accounts the user has put away. Kept separate so they never inflate any total. */
+    val archivedAccounts: List<Account> = emptyList(),
     val fxRates: List<FxRate> = emptyList(),
     val hideAmounts: Boolean = false,
     val activeLedgerId: Long = 1L,
 ) {
     fun convertToBase(account: Account): Money =
         FxConverter.convert(account.balance, account.currencyCode, overview.baseCurrency, fxRates)
+
+    /** True when the user has no accounts at all, so the screen owes them a way in. */
+    val hasNoAccounts: Boolean get() = overview.groupedAccounts.isEmpty()
+
+    /**
+     * Whether an account's money is part of 净资产. Mirrors AnalyticsCalculator: inside a
+     * standalone ledger every account counts, otherwise only the ones the user kept in.
+     */
+    fun countsTowardNetWorth(account: Account): Boolean =
+        selectedIsolatedLedgerId != null || account.includeInNetWorth
 }
 
 @HiltViewModel
@@ -72,8 +84,13 @@ class AssetsViewModel @Inject constructor(
         engine.observeLedgers(),
         engine.observeFxRates(),
         prefsRepo.preferences,
-        combine(selectedIsolatedLedgerId, phase2Flow) { iso, p2 -> iso to p2 },
-    ) { accounts, ledgers, fxRates, prefs, (isolatedId, p2) ->
+        combine(selectedIsolatedLedgerId, phase2Flow, engine.observeArchivedAccounts()) { iso, p2, archived ->
+            ScopeBundle(iso, p2, archived)
+        },
+    ) { accounts, ledgers, fxRates, prefs, scope ->
+        val isolatedId = scope.isolatedId
+        val p2 = scope.phase2
+        val archived = scope.archived
         val isolatedLedgers = ledgers.filter { it.isIsolatedAssets }
         val validIsolatedId = isolatedId?.takeIf { id -> isolatedLedgers.any { it.id == id } }
         val overview = AnalyticsCalculator.computeAssetOverview(
@@ -103,6 +120,9 @@ class AssetsViewModel @Inject constructor(
             },
             creditAccounts = accounts.filter {
                 !it.isArchived && it.scopeLedgerId == null && it.type == AccountType.CREDIT_CARD
+            },
+            archivedAccounts = archived.filter {
+                if (validIsolatedId == null) it.scopeLedgerId == null else it.scopeLedgerId == validIsolatedId
             },
             fxRates = fxRates,
             hideAmounts = prefs.hideAmounts,
@@ -190,6 +210,14 @@ class AssetsViewModel @Inject constructor(
         }
     }
 
+    /** Brings an archived account back into the list, with its history intact. */
+    fun restoreAccount(account: Account) {
+        viewModelScope.launch {
+            engine.saveAccount(account.copy(isArchived = false))
+            phase2Engine.captureTodayNetWorthSnapshot()
+        }
+    }
+
     fun repayCreditCard(fromAccountId: Long, cardAccountId: Long, amount: Money) {
         viewModelScope.launch {
             phase2Engine.repayCreditCard(
@@ -261,6 +289,12 @@ class AssetsViewModel @Inject constructor(
     fun postNextInstallment(planId: Long) {
         viewModelScope.launch { phase2Engine.postNextInstallmentPeriod(planId) }
     }
+
+    private data class ScopeBundle(
+        val isolatedId: Long?,
+        val phase2: Phase2Bundle,
+        val archived: List<Account>,
+    )
 
     private data class Phase2Bundle(
         val holdings: List<com.qmgrjx.ledger.core.model.Holding>,
