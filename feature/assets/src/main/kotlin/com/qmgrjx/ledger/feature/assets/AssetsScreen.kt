@@ -1408,12 +1408,13 @@ private fun AccountEditorDialog(
     val hasLimit = type in LIMITED_TYPES
     val parsedBillDay = billDayStr.trim().toIntOrNull()
     val parsedRepayDay = repayDayStr.trim().toIntOrNull()
-    val billDayBad = billDayStr.isNotBlank() && parsedBillDay == null
-    val repayDayBad = repayDayStr.isNotBlank() && parsedRepayDay == null
-    val billDayFolded = parsedBillDay != null && parsedBillDay > 28
-    val repayDayFolded = parsedRepayDay != null && parsedRepayDay > 28
-    val billDaySaved = parsedBillDay?.coerceAtMost(28)
-    val repayDaySaved = parsedRepayDay?.coerceAtMost(28)
+    // Anything outside 1..28 is refused at the field instead of quietly being turned into
+    // the 28th on save: a number the user typed must never come back different.
+    val billDayBad = billDayStr.isNotBlank() && (parsedBillDay == null || parsedBillDay !in 1..28)
+    val repayDayBad = repayDayStr.isNotBlank() && (parsedRepayDay == null || parsedRepayDay !in 1..28)
+    val billDaySaved = parsedBillDay?.takeIf { it in 1..28 }
+    val repayDaySaved = parsedRepayDay?.takeIf { it in 1..28 }
+    val dayFieldsOk = !billDayBad && !repayDayBad
 
     val effectiveIcon = iconKey.ifBlank { AssetsViewModel.defaultIconFor(type) }
 
@@ -1533,10 +1534,8 @@ private fun AccountEditorDialog(
                     )
                     Text(
                         text = when {
-                            billDayBad -> "请输入 1 到 31 之间的数字。"
-                            billDayFolded ->
-                                "29–31 号这次先记成 28 号：账单周期按 28 号算，基本等于月末，只有跨月那几笔可能差一两天。存好后这里会显示 28。"
-                            else -> "每月 1–28 号。29 号及以后会记成 28 号（约等于月末），不会报错。"
+                            billDayBad -> "账单日只能填 1 到 28 号。29 号及以后在这栏填不进来——账单周期本身也按 28 号算，填 29 会算出错的日期。"
+                            else -> "每月 1–28 号。大多数卡出账在 25 号前后，按实际出账日填。"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (billDayBad) {
@@ -1555,10 +1554,8 @@ private fun AccountEditorDialog(
                     )
                     Text(
                         text = when {
-                            repayDayBad -> "请输入 1 到 31 之间的数字。"
-                            repayDayFolded ->
-                                "29–31 号这次先记成 28 号：还款提醒会在 28 号提前一点到，不会晚于你的宽限期。存好后这里会显示 28。"
-                            else -> "每月 1–28 号。29 号及以后会记成 28 号（提醒提前一点点）。"
+                            repayDayBad -> "还款日只能填 1 到 28 号。29 号及以后在这栏填不进来——提醒按 28 号算，不会漏。"
+                            else -> "每月 1–28 号。银行宽限期之后的那天，按实际还款日填。"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (repayDayBad) {
@@ -1692,7 +1689,7 @@ private fun AccountEditorDialog(
                 }
                 TextButton(onClick = onDismiss) { Text("取消") }
                 FilledTonalButton(
-                    enabled = name.isNotBlank(),
+                    enabled = name.isNotBlank() && dayFieldsOk,
                     onClick = {
                         onSave(
                             AccountDraft(
