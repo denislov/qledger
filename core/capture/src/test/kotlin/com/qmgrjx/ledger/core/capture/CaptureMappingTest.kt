@@ -397,6 +397,48 @@ class CaptureMappingTest {
         assertEquals(3L, mapping.accountId)
     }
 
+    /**
+     * The type an account gets when it is created from a file's account name.
+     *
+     * It is a guess and it is allowed to be one: nothing in the balance arithmetic reads the type,
+     * only the grouping and the icon on the assets screen. What it must not do is throw a wallet
+     * into 负债 or a lender into 流动资金 — the first makes net worth wrong-looking, the second
+     * hides a debt.
+     *
+     * Names taken from the reference export; the expectation is what a person would pick.
+     *
+     * `美团` is deliberately not here. In this export it is a credit line (it carries a balance of
+     * its own), but the name itself says only "a platform" — the same string is a wallet to most
+     * people. Filing it under liabilities on that evidence would put a phantom credit limit and a
+     * bill card on an account that has neither, so it lands on the wallet fallback and the user can
+     * change the type afterwards. Being wrong in the direction that shows less is the cheaper error.
+     *
+     * `联通` and `度满满` are out for the same reason: they are liabilities in this export, but
+     * nothing in the string says so. Guessing 网贷 from "联通" (a telecom) would be a coincidence
+     * dressed as knowledge — right for this file and wrong for the next. They fall back to the
+     * wallet, and the user can change the type in one tap. A guess is only allowed where the name
+     * carries the evidence.
+     */
+    @Test
+    fun aNameFromTheFileIsGuessedIntoAReasonableAccountType() {
+        val expected = mapOf(
+            "花呗" to AccountType.CREDIT_PAY,
+            "白条" to AccountType.CREDIT_PAY,
+            "微信钱包-分付" to AccountType.CREDIT_PAY,
+            "抖音放心借" to AccountType.CREDIT_PAY,
+            "招行信用卡" to AccountType.CREDIT_CARD,
+            "分期乐" to AccountType.LOAN,
+            "余额宝" to AccountType.INVESTMENT,
+            "工商银行7232" to AccountType.BANK,
+            "农业银行5777" to AccountType.BANK,
+            "微信钱包-零钱" to AccountType.E_WALLET,
+        )
+
+        expected.forEach { (name, type) ->
+            assertEquals("「$name」该建成 $type", type, guessAccountTypeForImportedName(name))
+        }
+    }
+
     @Test
     fun newDraftFieldsDefaultSoExistingConstructorsKeepCompiling() {
         val draft = TransactionDraft(

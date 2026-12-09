@@ -1,5 +1,6 @@
 package com.qmgrjx.ledger.core.capture
 
+import com.qmgrjx.ledger.core.model.AccountType
 import com.qmgrjx.ledger.core.model.FlowType
 import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.Transaction
@@ -25,6 +26,31 @@ internal data class ResolvedMapping(
 
 /** Hint terms that name a wallet or card kind rather than a specific account name. */
 private val walletKeywords = listOf("微信", "零钱", "tencent.mm", "支付宝", "余额宝", "花呗", "alipay", "信用卡", "招商", "招行")
+
+/**
+ * Which kind of account a name from a migrated file probably is.
+ *
+ * Only ever used to *create* an account the user asked for by pressing a button, and only for that
+ * one decision: the grouping and the icon on the assets screen. No balance arithmetic looks at the
+ * type, so a wrong guess here reorders a row and does nothing else. That is why this may guess at
+ * all, and why it does not need to be clever.
+ *
+ * Order matters: `微信钱包-零钱` names a wallet, not a bank, `分期乐` is a lender rather than a
+ * wallet, and `花呗` is credit-pay rather than a card — that last one decides which group it shows
+ * up in and whether it grows a bill card.
+ */
+fun guessAccountTypeForImportedName(name: String): AccountType {
+    val n = name.lowercase()
+    return when {
+        n.contains("信用卡") -> AccountType.CREDIT_CARD
+        listOf("花呗", "白条", "分付", "放心借", "信用付", "京东").any { n.contains(it) } ->
+            AccountType.CREDIT_PAY
+        listOf("分期", "贷款", "借款", "网贷").any { n.contains(it) } -> AccountType.LOAN
+        listOf("余额宝", "理财", "基金", "股票").any { n.contains(it) } -> AccountType.INVESTMENT
+        listOf("银行", "储蓄", "一卡通").any { n.contains(it) } -> AccountType.BANK
+        else -> AccountType.E_WALLET
+    }
+}
 
 /**
  * Resolves one account hint to an id, or null when nothing genuinely matches.
