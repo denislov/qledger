@@ -627,6 +627,7 @@ fun AutomationScreen(
                                     accounts = state.accounts,
                                     onMapAccount = viewModel::mapAccountAndRetry,
                                     onCreateAccountForHint = viewModel::createAccountForHint,
+                                    onCreateAllAccountHints = viewModel::createAccountsForEveryUnmatchedHint,
                                     onCreatePayerAccount = viewModel::createUnspecifiedPayerAccount,
                                     onDismiss = viewModel::clearImportResult,
                                 )
@@ -1473,6 +1474,7 @@ private fun ImportResultBlock(
     accounts: List<Account>,
     onMapAccount: (hint: String, accountId: Long) -> Unit,
     onCreateAccountForHint: (hint: String) -> Unit,
+    onCreateAllAccountHints: () -> Unit,
     onCreatePayerAccount: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1522,6 +1524,21 @@ private fun ImportResultBlock(
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.Medium,
                 )
+                val creatable = summary.unmatchedAccounts
+                    .filter { !it.isTargetSide && it.accountHint.isNotBlank() }
+                if (creatable.size > 1) {
+                    // One press for the whole list. Eighteen separate presses would each re-run the
+                    // file, which means eighteen passes over 869 rows before anything looks done.
+                    OutlinedButton(onClick = onCreateAllAccountHints) {
+                        Text("把这 ${creatable.size} 个账户一起建好")
+                    }
+                    Text(
+                        text = "会按文件里的名字原样建账户，余额从 0 开始，类型按名字猜——" +
+                            "建完自动再导一次，之前已经导进来的不会重复。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 summary.unmatchedAccounts.take(5).forEach { acc ->
                     UnmatchedAccountRow(
                         account = acc,
