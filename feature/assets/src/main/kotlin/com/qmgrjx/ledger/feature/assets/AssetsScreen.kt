@@ -1517,10 +1517,13 @@ private fun AccountEditorDialog(
                 )
                 // Only when the account does not exist yet. Editing an existing account and
                 // changing its balance is deliberate, so the warning would just be noise there.
+                // The last sentence matters as much as the warning: 填 0 must not read as
+                // "give up your real number", so it names the tool that puts it back, and
+                // 余额校准 leaves a traceable line behind instead of a mystery balance.
                 if (initial == null) {
                     Text(
                         text = "如果之后要导入历史流水，这里填 0 —— 导入会把这些流水一笔笔加上去，" +
-                            "先填了余额就会算两遍。",
+                            "先填了余额就会算两遍。导入完再按「余额校准」调到你要的数就行。",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.tertiary,
                     )
