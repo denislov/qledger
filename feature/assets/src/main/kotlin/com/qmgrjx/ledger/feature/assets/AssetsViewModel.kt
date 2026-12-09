@@ -116,10 +116,11 @@ class AssetsViewModel @Inject constructor(
             selectedIsolatedLedgerId = validIsolatedId,
             cashAccounts = accounts.filter {
                 !it.isArchived && it.scopeLedgerId == null &&
-                    it.type in setOf(AccountType.BANK, AccountType.E_WALLET, AccountType.CASH)
+                    it.type in CASH_ACCOUNT_TYPES
             },
             creditAccounts = accounts.filter {
-                !it.isArchived && it.scopeLedgerId == null && it.type == AccountType.CREDIT_CARD
+                !it.isArchived && it.scopeLedgerId == null &&
+                    it.type in CREDIT_ACCOUNT_TYPES
             },
             archivedAccounts = archived.filter {
                 if (validIsolatedId == null) it.scopeLedgerId == null else it.scopeLedgerId == validIsolatedId
@@ -153,27 +154,15 @@ class AssetsViewModel @Inject constructor(
         repaymentDay: Int?,
         scopeLedgerId: Long?,
         includeInNetWorth: Boolean,
+        /** What the user picked. null / blank means "not chosen", and the type decides. */
+        icon: String? = null,
+        colorArgb: Long? = null,
+        /** Puts the account above the others in its group. */
+        isPinned: Boolean = false,
     ) {
-        val icon = when (type) {
-            AccountType.CASH -> "cash"
-            AccountType.BANK -> "bank"
-            AccountType.E_WALLET -> "pay_wallet"
-            AccountType.CREDIT_CARD -> "credit_card"
-            AccountType.INVESTMENT -> "trending_up"
-            AccountType.RECEIVABLE -> "savings"
-            AccountType.PAYABLE -> "payments"
-            AccountType.FIXED_ASSET -> "home"
-        }
-        val color = when (type) {
-            AccountType.CASH -> 0xFF0E7C66L
-            AccountType.BANK -> 0xFF1565C0L
-            AccountType.E_WALLET -> 0xFF07C160L
-            AccountType.CREDIT_CARD -> 0xFF6B4EFFL
-            AccountType.INVESTMENT -> 0xFFEF6C00L
-            AccountType.RECEIVABLE -> 0xFF00838FL
-            AccountType.PAYABLE -> 0xFFC62828L
-            AccountType.FIXED_ASSET -> 0xFF546E7AL
-        }
+        val resolvedIcon = icon?.takeIf { it.isNotBlank() } ?: defaultIconFor(type)
+        val resolvedColor = colorArgb?.takeIf { it != 0L } ?: defaultColorFor(type)
+        val resolvedSortOrder = resolveSortOrder(id, isPinned)
         viewModelScope.launch {
             engine.saveAccount(
                 Account(
@@ -187,13 +176,29 @@ class AssetsViewModel @Inject constructor(
                     repaymentDay = repaymentDay,
                     scopeLedgerId = scopeLedgerId,
                     includeInNetWorth = includeInNetWorth,
-                    icon = icon,
-                    colorArgb = color,
+                    icon = resolvedIcon,
+                    colorArgb = resolvedColor,
+                    sortOrder = resolvedSortOrder,
                 ),
             )
             phase2Engine.captureTodayNetWorthSnapshot()
         }
     }
+
+    /**
+     * Pinned accounts sort to the very top (-1). Everything else keeps the slot it already had,
+     * or lands at the end of the list when it is new, so the user's order never gets reshuffled
+     * behind their back.
+     */
+    private fun resolveSortOrder(id: Long, isPinned: Boolean): Int {
+        val all = uiState.value.overview.groupedAccounts.values.flatten()
+        if (isPinned) return PINNED_SORT_ORDER
+        val existing = all.firstOrNull { it.id == id }
+        if (existing != null && existing.sortOrder >= 0) return existing.sortOrder
+        val maxOrder = all.maxOfOrNull { it.sortOrder } ?: 0
+        return if (maxOrder < 0) 0 else maxOrder + 1
+    }
+
 
     fun calibrateBalance(accountId: Long, targetBalance: Money) {
         val ledgerId = uiState.value.selectedIsolatedLedgerId ?: uiState.value.activeLedgerId
@@ -303,4 +308,61 @@ class AssetsViewModel @Inject constructor(
         val debts: List<DebtRecord>,
         val plans: List<InstallmentPlan>,
     )
+
+    companion object {
+        /** Accounts money can be paid *from*: 报销到账、还款、买入理财都从这里扣。 */
+        val CASH_ACCOUNT_TYPES: Set<AccountType> = setOf(
+            AccountType.CASH,
+            AccountType.BANK,
+            AccountType.E_WALLET,
+            AccountType.PREPAID,
+        )
+
+        /** Accounts that carry a limit and a statement: 还款、分期、账单都对着它们。 */
+        val CREDIT_ACCOUNT_TYPES: Set<AccountType> = setOf(
+            AccountType.CREDIT_CARD,
+            AccountType.CREDIT_PAY,
+            AccountType.LOAN,
+            AccountType.MORTGAGE,
+        )
+
+        /** Pinned accounts sort above every unpinned one. */
+        const val PINNED_SORT_ORDER: Int = -1
+
+        fun defaultIconFor(type: AccountType): String = when (type) {
+            AccountType.CASH -> "cash"
+            AccountType.BANK -> "bank"
+            AccountType.E_WALLET -> "pay_wallet"
+            AccountType.PREPAID -> "prepaid"
+            AccountType.CREDIT_CARD -> "credit_card"
+            AccountType.CREDIT_PAY -> "credit_pay"
+            AccountType.LOAN -> "loan"
+            AccountType.MORTGAGE -> "mortgage"
+            AccountType.INVESTMENT -> "trending_up"
+            AccountType.RECEIVABLE -> "savings"
+            AccountType.PAYABLE -> "payments"
+            AccountType.FIXED_ASSET -> "home"
+            AccountType.PROVIDENT_FUND -> "provident_fund"
+            AccountType.SOCIAL_SECURITY -> "social_security"
+            AccountType.VALUABLE -> "valuable"
+        }
+
+        fun defaultColorFor(type: AccountType): Long = when (type) {
+            AccountType.CASH -> 0xFF0E7C66L
+            AccountType.BANK -> 0xFF1565C0L
+            AccountType.E_WALLET -> 0xFF07C160L
+            AccountType.PREPAID -> 0xFF00897BL
+            AccountType.CREDIT_CARD -> 0xFF6B4EFFL
+            AccountType.CREDIT_PAY -> 0xFF8E24AAL
+            AccountType.LOAN -> 0xFFD81B60L
+            AccountType.MORTGAGE -> 0xFF5D4037L
+            AccountType.INVESTMENT -> 0xFFEF6C00L
+            AccountType.RECEIVABLE -> 0xFF00838FL
+            AccountType.PAYABLE -> 0xFFC62828L
+            AccountType.FIXED_ASSET -> 0xFF546E7AL
+            AccountType.PROVIDENT_FUND -> 0xFF558B2FL
+            AccountType.SOCIAL_SECURITY -> 0xFF2E7D32L
+            AccountType.VALUABLE -> 0xFF9E7C2AL
+        }
+    }
 }
