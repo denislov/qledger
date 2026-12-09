@@ -29,6 +29,7 @@ import com.qmgrjx.ledger.core.model.TransactionSource
 import com.qmgrjx.ledger.core.model.WebDavConfig
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -102,6 +103,14 @@ data class AutomationUiState(
     val autoCaptureSilent: Boolean = false,
     val privilegedMode: PrivilegedMode = PrivilegedMode.AUTO,
     val privilegedEnabled: Boolean = false,
+    /**
+     * 「隐藏金额」, which every other screen already honours and this one never did.
+     *
+     * A user who masks their ledger to use it in public still saw real amounts on the import card,
+     * and the failed-row list made that worse by adding one more real amount per line. Defaulted
+     * like the rest of this state, so nothing that builds it has to change.
+     */
+    val hideAmounts: Boolean = false,
     val privilegedEnv: PrivilegedEnvironmentStatus = PrivilegedEnvironmentStatus(),
     val importPreview: BillImportPreview? = null,
     /**
@@ -196,15 +205,34 @@ class AutomationViewModel @Inject constructor(
         ledgerEngine.observeCategories(),
     ) { drafts, rules, accounts, cats -> CoreData(drafts, rules, accounts, cats) }
 
+    /*
+     * 隐藏金额 folded in beside the silent flag rather than added as a sixth flow.
+     *
+     * `combine` has no typed overload past five, and the array form needs an unchecked cast — a
+     * price not worth paying to avoid one nested combine. The two presentation toggles are read
+     * together and handed on together.
+     */
+    private val displayPrefsFlow: Flow<Pair<Boolean, Boolean>> = combine(
+        prefsRepo.autoCaptureSilent,
+        prefsRepo.preferences,
+    ) { silent, prefs -> silent to prefs.hideAmounts }
+
     private val configFlow = combine(
         prefsRepo.aiConfig,
         prefsRepo.webDavConfig,
-        prefsRepo.autoCaptureSilent,
+        displayPrefsFlow,
         prefsRepo.privilegedMode,
         prefsRepo.privilegedCaptureEnabled,
-    ) { ai, dav, silent, privModeRaw, privEnabled ->
+    ) { ai, dav, display, privModeRaw, privEnabled ->
         val mode = runCatching { PrivilegedMode.valueOf(privModeRaw) }.getOrDefault(PrivilegedMode.AUTO)
-        ConfigBundle(ai, dav, silent, mode, privEnabled)
+        ConfigBundle(
+            ai = ai,
+            dav = dav,
+            silent = display.first,
+            privilegedMode = mode,
+            privilegedEnabled = privEnabled,
+            hideAmounts = display.second,
+        )
     }
 
     private val transientFlow = combine(
@@ -246,6 +274,7 @@ class AutomationViewModel @Inject constructor(
             autoCaptureSilent = cfg.silent,
             privilegedMode = cfg.privilegedMode,
             privilegedEnabled = cfg.privilegedEnabled,
+            hideAmounts = cfg.hideAmounts,
             privilegedEnv = tr.state.privilegedEnv,
             importPreview = tr.state.preview,
             remoteManifest = tr.state.manifest,
@@ -554,9 +583,38 @@ class AutomationViewModel @Inject constructor(
         }
     }
 
-    fun commitBillPreview() {
-        val preview = importPreview.value ?: return
-        if (importJob?.isActive == true) return
+    /**
+     * Runs the file currently in [importPreview] through the ledger.
+     *
+     * Returns false when it did nothing, and the two ways that happens are *not* interchangeable
+     * with "already running":
+     *
+     * - no preview (the file was dismissed with 「先不导入」 while a result was still on screen — the
+     *   result card is a sibling of the preview block, so a live summary and a null preview really
+     *   do coexist), or
+     * - an import is already in flight.
+     *
+     * Callers that announce an outcome before calling this have to ask first. Writing the message
+     * and calling regardless is how 「建好了，正在把那 50 笔补进来」 once appeared above a screen where
+     * nothing happened.
+     */
+    /**
+     * Whether one of the three 「create the account and import again」 buttons may start.
+     *
+     * All three end in [commitBillPreview], all three write a status message first, and all three
+     * used to return silently when an import was in flight — so the user pressed a button, was told
+     * 「正在补进来」, and watched nothing happen. The guard is the same condition [commitBillPreview]
+     * applies; asking it up front is what lets the screen say why instead of saying nothing.
+     */
+    private fun canStartImport(): Boolean {
+        if (importJob?.isActive != true) return true
+        statusMessage.value = "上一批还在导，等它跑完再按一次"
+        return false
+    }
+
+    fun commitBillPreview(): Boolean {
+        val preview = importPreview.value ?: return false
+        if (importJob?.isActive == true) return false
         importJob = viewModelScope.launch {
             isBusy.value = true
             importResult.value = null
@@ -600,6 +658,7 @@ class AutomationViewModel @Inject constructor(
                 isBusy.value = false
             }
         }
+        return true
     }
 
     /**
@@ -612,7 +671,13 @@ class AutomationViewModel @Inject constructor(
         // still has to be able to say where those rows belong.
         if (accountId <= 0L) return
         accountMapping.value = accountMapping.value + (hint.trim() to accountId)
-        commitBillPreview()
+        /*
+         * The mapping is kept either way — it is this name's destination from now on — but a
+         * press that cannot start the import must say so rather than look like it worked.
+         */
+        if (!commitBillPreview()) {
+            statusMessage.value = "对应关系记下了，等这一批导完再点一次就能补进来"
+        }
     }
 
     /**
@@ -692,6 +757,10 @@ class AutomationViewModel @Inject constructor(
      * purpose, so they land here too. Pinned by a test — every total closes either way.
      */
     fun createUnspecifiedPayerAccount() {
+        // Same guard as the other two creator buttons, and it was missing here. Without it the
+        // account is created, the mapping is written, and then commitBillPreview() quietly returns
+        // because an import is still running — so the screen promises rows that are not coming.
+        if (!canStartImport()) return
         viewModelScope.launch {
             val gaps = importResult.value
                 ?.unmatchedAccounts
@@ -744,8 +813,14 @@ class AutomationViewModel @Inject constructor(
             }
 
             accountMapping.value = accountMapping.value + hints.associateWith { payerId }
-            statusMessage.value = "建好了，正在把那 $gapRows 笔没写付款账户的记录补进来"
-            commitBillPreview()
+            /*
+             * The mapping is kept whatever happens next — it is what resolves these rows on any
+             * later press — but the sentence is only written once the import has actually started.
+             * Claiming 「正在补进来」 over a no-op is the one thing the user can see and disprove.
+             */
+            if (!commitBillPreview()) {
+                statusMessage.value = "账户和对应关系都记下了，等这一批导完再点一次就能补进来"
+            }
         }
     }
 
@@ -774,7 +849,7 @@ class AutomationViewModel @Inject constructor(
             statusMessage.value = "这几行一木没写账户名，用上面那个「$UNSPECIFIED_PAYER_NAME」"
             return
         }
-        if (importJob?.isActive == true) return
+        if (!canStartImport()) return
 
         viewModelScope.launch {
             val existing = uiState.value.accounts.firstOrNull { it.name == name }
@@ -796,8 +871,9 @@ class AutomationViewModel @Inject constructor(
             }
 
             accountMapping.value = accountMapping.value + (name to accountId)
-            statusMessage.value = "建好了，正在把「$name」的那些记录补进来"
-            commitBillPreview()
+            if (!commitBillPreview()) {
+                statusMessage.value = "「$name」建好了，对应关系也记下了，等这一批导完再点一次就能补进来"
+            }
         }
     }
 
@@ -816,7 +892,7 @@ class AutomationViewModel @Inject constructor(
      * names and row counts when they press this.
      */
     fun createAccountsForEveryUnmatchedHint() {
-        if (importJob?.isActive == true) return
+        if (!canStartImport()) return
         viewModelScope.launch {
             val pending = importResult.value
                 ?.unmatchedAccounts
@@ -878,7 +954,9 @@ class AutomationViewModel @Inject constructor(
                 if (failed > 0) append("，$failed 个没建成")
                 append("，正在把那 $rows 笔补进来")
             }
-            commitBillPreview()
+            if (!commitBillPreview()) {
+                statusMessage.value = "账户都建好了，等这一批导完再点一次就能补进来"
+            }
         }
     }
 
@@ -1068,6 +1146,7 @@ class AutomationViewModel @Inject constructor(
         val silent: Boolean,
         val privilegedMode: PrivilegedMode,
         val privilegedEnabled: Boolean,
+        val hideAmounts: Boolean,
     )
 
     private data class TransientState(

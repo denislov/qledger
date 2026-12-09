@@ -1,6 +1,7 @@
 package com.qmgrjx.ledger.feature.automation
 
 import com.qmgrjx.ledger.core.model.Account
+import com.qmgrjx.ledger.core.model.Money
 
 /**
  * The sentences the import screen says, as plain functions.
@@ -214,4 +215,38 @@ internal fun resultExplainsCompanion(
     committed: Set<BillSheetKind>,
 ): Boolean = hasResult && missingCompanionSentence(committed) != null
 
+/**
+ * One line of the 「没能导入」 list: what the row was, never where it sat.
+ *
+ * It used to read 「第 N 行」, computed as `index + 1` among the drafts. That is not the line in the
+ * user's spreadsheet — the parser drops rows first, and on the reference export 54 dropped fee rows
+ * sit among the 788 kept ones, so the number was wrong for every single row, by up to 55. A row
+ * number that is off by a few is worse than no row number: the user checks one line in Excel, sees
+ * the wrong transaction, and stops believing the count as well as the row.
+ *
+ * The amount is what is left that can actually be searched for.
+ *
+ * [hideAmount] is passed to [Money.format] rather than masking here, so 「隐藏金额」 behaves exactly
+ * as it does everywhere else in the app instead of growing a second definition of "hidden". It
+ * matters more on this line than anywhere else: a failed row is an amount the user really does have,
+ * printed on a screen they may well be holding in public — which is the entire reason the setting
+ * exists. A batch-level failure carries no amount (0), and then the line is the reason alone rather
+ * than a masked zero.
+ *
+ * Known gap, left deliberately: the rest of the import screen still prints amounts without this flag
+ * (the preview rows and the fee note). Fixing those touches three unrelated call sites and belongs in
+ * its own round; this signature is where that work will land.
+ */
+internal fun failedRowSentence(
+    amountScaled: Long,
+    reasonText: String,
+    detail: String = "",
+    hideAmount: Boolean = false,
+): String {
+    val tail = if (detail.isNotBlank() && detail != reasonText) "（$detail）" else ""
+    return when {
+        amountScaled == 0L -> "· $reasonText$tail"
+        else -> "· ${Money(amountScaled).format(hideAmount = hideAmount)}：$reasonText$tail"
+    }
+}
 

@@ -326,4 +326,95 @@ class ImportWordingTest {
             ),
         )
     }
+
+    /**
+     * The failure line names the amount, never a row number.
+     *
+     * It used to say 「第 N 行」 from `index + 1` among the drafts. On the reference export that number
+     * was wrong for all 788 rows, because 54 dropped fee rows sit among them (drift 1..55, never 0).
+     * A wrong row number is worse than none: it sends the user to a real, different transaction.
+     */
+    @Test
+    fun aFailedRowIsNamedByItsAmountNotByAPosition() {
+        val sentence = failedRowSentence(
+            // Money keeps four decimals, so 1_265_000 is 126.50 — the unit is not "cents".
+            amountScaled = 1_265_000,
+            reasonText = "账户在清账里不存在",
+            detail = "微信钱包-零钱",
+        )
+
+        assertTrue(sentence, sentence.contains("126.50"))
+        assertTrue(sentence, sentence.contains("账户在清账里不存在"))
+        assertTrue(sentence, sentence.contains("微信钱包-零钱"))
+        assertFalse("不能出现行号", sentence.contains("行"))
+    }
+
+    /** A batch-level failure has no amount, so the line is the reason rather than 「¥0.00」. */
+    @Test
+    fun aFailureWithNoAmountDoesNotPrintZero() {
+        val sentence = failedRowSentence(
+            amountScaled = 0L,
+            reasonText = "写入时出错",
+            detail = "有 2 行没有落进任何统计，已按没进来计",
+        )
+
+        assertFalse(sentence, sentence.contains("0.00"))
+        assertTrue(sentence, sentence.contains("写入时出错"))
+        assertTrue(sentence, sentence.contains("有 2 行没有落进任何统计"))
+    }
+
+    /** The detail is dropped when it merely repeats the reason, rather than printed twice. */
+    @Test
+    fun aDetailThatRepeatsTheReasonIsNotPrintedTwice() {
+        val sentence = failedRowSentence(
+            amountScaled = 100,
+            reasonText = "金额读不出来",
+            detail = "金额读不出来",
+        )
+
+        assertEquals("· ¥0.01：金额读不出来", sentence)
+    }
+    /**
+     * 「隐藏金额」 masks the amount on a failed row too.
+     *
+     * This screen never honoured the setting, and a failed row is the worst place to leak: it quotes
+     * an amount the user really does have, on a phone they may be holding in public. Asserting the
+     * digits are *absent* rather than asserting a literal mask — the mask has one definition and it
+     * is not this test's business; leaking the number is what this test is for.
+     */
+    @Test
+    fun aHiddenFailureLineDoesNotShowTheAmount() {
+        val sentence = failedRowSentence(
+            amountScaled = 1_265_000,
+            reasonText = "账户在清账里不存在",
+            detail = "微信钱包-零钱",
+            hideAmount = true,
+        )
+
+        assertFalse("隐藏金额时不能出现数字", sentence.contains("126.50"))
+        assertFalse("隐藏金额时不能出现数字", sentence.contains("126.5"))
+        assertTrue("原因仍然要说", sentence.contains("账户在清账里不存在"))
+    }
+
+    /** And with the setting off, the amount is back — the flag must not be a permanent mask. */
+    @Test
+    fun aShownFailureLineStillCarriesTheAmount() {
+        val sentence = failedRowSentence(
+            amountScaled = 1_265_000,
+            reasonText = "账户在清账里不存在",
+            detail = "微信钱包-零钱",
+            hideAmount = false,
+        )
+
+        assertTrue(sentence, sentence.contains("126.50"))
+    }
+
+    /** A batch-level failure has no amount, so hiding changes nothing about it. */
+    @Test
+    fun hidingDoesNotAlterAFailureThatHasNoAmount() {
+        val shown = failedRowSentence(0L, "写入时出错", "有 2 行没有落进任何统计")
+        val hidden = failedRowSentence(0L, "写入时出错", "有 2 行没有落进任何统计", hideAmount = true)
+
+        assertEquals(shown, hidden)
+    }
 }

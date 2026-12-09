@@ -623,7 +623,9 @@ fun AutomationScreen(
                                         ) {
                                             Button(
                                                 enabled = !state.isBusy,
-                                                onClick = viewModel::commitBillPreview,
+                                                // Not a method reference: the function reports
+                                                // whether it started, and Compose wants Unit.
+                                                onClick = { viewModel.commitBillPreview() },
                                             ) { Text("确认导入 ${preview.drafts.size} 条") }
                                             OutlinedButton(onClick = viewModel::clearImportPreview) {
                                                 Text("先不导入")
@@ -639,6 +641,7 @@ fun AutomationScreen(
 
                                 ImportResultBlock(
                                     summary = state.importResult,
+                                    hideAmounts = state.hideAmounts,
                                     accounts = state.accounts,
                                     previewSheetKind = state.importSheetKind,
                                     committedSheetKinds = state.committedSheetKinds,
@@ -1490,6 +1493,7 @@ private fun ImportProgressBlock(
 @Composable
 private fun ImportResultBlock(
     summary: BillImportCommitSummary?,
+    hideAmounts: Boolean,
     accounts: List<Account>,
     previewSheetKind: BillSheetKind?,
     committedSheetKinds: Set<BillSheetKind>,
@@ -1620,12 +1624,15 @@ private fun ImportResultBlock(
                 )
                 summary.failures.forEach { failure ->
                     Text(
-                        text = "· 第 ${failure.rowNumber} 行：${failure.reason.explainZh()}" +
-                            if (failure.detail.isNotBlank() && failure.detail != failure.reason.explainZh()) {
-                                "（${failure.detail}）"
-                            } else {
-                                ""
-                            },
+                        // Not 「第 N 行」: the number the engine can produce is the row's position
+                        // among the attempted drafts, and on the reference export that was wrong for
+                        // all 788 rows. The amount is the one thing the user can find in their file.
+                        text = failedRowSentence(
+                            amountScaled = failure.amountScaled,
+                            reasonText = failure.reason.explainZh(),
+                            detail = failure.detail,
+                            hideAmount = hideAmounts,
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
