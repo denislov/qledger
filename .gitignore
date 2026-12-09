@@ -40,3 +40,6 @@ Thumbs.db
 captures/
 .navigation/
 .externalNativeBuild/
+
+# Kotlin incremental session data
+.kotlin/
