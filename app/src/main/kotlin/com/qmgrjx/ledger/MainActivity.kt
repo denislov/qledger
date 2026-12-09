@@ -567,6 +567,9 @@ private fun QLedgerRoot(
                 AssetsScreen(
                     onOpenInvestments = { navController.navigate(ROUTE_INVESTMENT) },
                     onOpenAccount = { accountId -> navController.navigate("account/$accountId") },
+                    // Wires the 报销 card and the whole-screen empty state to the editor; without
+                    // it those two primary buttons render but do nothing.
+                    onAddTransaction = openEditor,
                 )
             }
             composable(
@@ -585,6 +588,9 @@ private fun QLedgerRoot(
                 AccountDetailScreen(
                     onBack = { navController.popBackStack() },
                     onEditTransaction = { txId -> navController.navigate("editor?txId=$txId") },
+                    // Explicit rather than relying on the parameter's default, which falls
+                    // back to onEditTransaction(-1L).
+                    onAddTransaction = openEditor,
                 )
             }
             composable(
