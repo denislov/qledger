@@ -7,6 +7,7 @@ import com.qmgrjx.ledger.core.capture.CaptureResult
 import com.qmgrjx.ledger.core.capture.accessibility.PaymentNodeTextParser
 import com.qmgrjx.ledger.core.capture.ai.AiBookkeepingClient
 import com.qmgrjx.ledger.core.capture.bill.BillImportExportService
+import com.qmgrjx.ledger.core.capture.bill.BillImportCommitSummary
 import com.qmgrjx.ledger.core.capture.bill.BillImportPreview
 import com.qmgrjx.ledger.core.capture.privileged.PrivilegedEnvironmentStatus
 import com.qmgrjx.ledger.core.capture.privileged.PrivilegedMode
@@ -24,6 +25,7 @@ import com.qmgrjx.ledger.core.model.PendingDraft
 import com.qmgrjx.ledger.core.model.TransactionSource
 import com.qmgrjx.ledger.core.model.WebDavConfig
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -36,6 +38,39 @@ import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.inject.Inject
+import kotlin.coroutines.cancellation.CancellationException
+
+/**
+ * The two halves of a 一木 export, and which one a file is.
+ *
+ * 一木 exports spending and repayments separately. Neither file alone is a migration: without the
+ * transfer sheet every repayment is missing and no credit line's debt ever moves, and without the
+ * bill sheet all the spending is missing. Both outcomes still look like a successful import, which
+ * is why the screen has to say which half it just read.
+ */
+enum class BillSheetKind {
+    BILLS,
+    TRANSFERS,
+    ;
+
+    /**
+     * The other half of the export.
+     *
+     * Computed rather than passed to the constructor: naming TRANSFERS from BILLS's own constructor
+     * is a forward reference, which Kotlin rejects as an uninitialised entry.
+     */
+    val companion: BillSheetKind
+        get() = if (this == BILLS) TRANSFERS else BILLS
+
+    companion object {
+        /** The kind of an already-parsed file, or null when it is not a 一木 sheet at all. */
+        fun of(formatLabel: String): BillSheetKind? = when (formatLabel) {
+            "一木记账导出的账单" -> BILLS
+            "一木记账导出的转账还款" -> TRANSFERS
+            else -> null
+        }
+    }
+}
 
 /**
  * Everything the screen draws. Every string here is written for the person using the app:
@@ -54,16 +89,42 @@ data class AutomationUiState(
     val privilegedEnabled: Boolean = false,
     val privilegedEnv: PrivilegedEnvironmentStatus = PrivilegedEnvironmentStatus(),
     val importPreview: BillImportPreview? = null,
+    /**
+     * Which of 一木's two sheets the preview on screen came from, or null for a third-party file.
+     *
+     * 一木 splits its export: a bill sheet of ordinary spending, and a separate transfer sheet of
+     * repayments and transfers. Importing only one leaves the ledger half-migrated in a way that
+     * looks finished — with only the bill sheet every repayment is missing and no credit line's
+     * debt ever changes, while the result screen still says the import succeeded.
+     */
+    val importSheetKind: BillSheetKind? = null,
+    /**
+     * True when the previewed sheet is one of 一木's pair and the other one has not been imported.
+     *
+     * Derived from the sheets actually read rather than from what the user believes they own, so
+     * it clears by itself as soon as the companion file arrives.
+     */
+    val importCompanionMissing: Boolean = false,
     val remoteManifest: BackupManifest? = null,
     /** Plain sentence shown when the cloud backup list could not be read. */
     val remoteManifestError: String? = null,
     val isBusy: Boolean = false,
+    /** "正在导入 1200 / 3000", null when no import is running. */
+    val importProgress: Pair<Int, Int>? = null,
+    /** Kept after a finished import so the user can still read it while fixing an account. */
+    val importResult: BillImportCommitSummary? = null,
     val statusMessage: String? = null,
     /** Raw technical detail, for the collapsed 详情 block only. */
     val diagnostic: String? = null,
 ) {
     val isAiReady: Boolean get() = aiConfig.isConfigured
     val isCloudReady: Boolean get() = webDavConfig.isConfigured
+
+    /** 0f..1f for the import bar, or null when nothing is being imported. */
+    val importProgressFraction: Float?
+        get() = importProgress?.let { (done, total) ->
+            if (total <= 0) null else (done.toFloat() / total).coerceIn(0f, 1f)
+        }
 }
 
 @HiltViewModel
@@ -78,12 +139,21 @@ class AutomationViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val importPreview = MutableStateFlow<BillImportPreview?>(null)
+    /** Sheets already seen this session, so the companion warning clears once both have arrived. */
+    private val seenSheetKinds = MutableStateFlow<Set<BillSheetKind>>(emptySet())
     private val remoteManifest = MutableStateFlow<BackupManifest?>(null)
     private val remoteManifestError = MutableStateFlow<String?>(null)
     private val privilegedEnv = MutableStateFlow(PrivilegedEnvironmentStatus())
     private val isBusy = MutableStateFlow(false)
+    private val importProgress = MutableStateFlow<Pair<Int, Int>?>(null)
+    private val importResult = MutableStateFlow<BillImportCommitSummary?>(null)
+    /** "name in the file -> account id here", chosen by the user for accounts this ledger lacks. */
+    private val accountMapping = MutableStateFlow<Map<String, Long>>(emptyMap())
     private val statusMessage = MutableStateFlow<String?>(null)
     private val diagnostic = MutableStateFlow<String?>(null)
+
+    /** Non-null while an import is running, so the user can stop it. */
+    private var importJob: Job? = null
 
     private val coreDataFlow = combine(
         capturePipeline.observePendingDrafts(),
@@ -111,6 +181,12 @@ class AutomationViewModel @Inject constructor(
         statusMessage,
     ) { preview, manifest, env, busy, msg -> TransientState(preview, manifest, env, busy, msg) }
 
+    private val importStateFlow = combine(
+        importProgress,
+        importResult,
+        seenSheetKinds,
+    ) { progress, result, sheets -> Triple(progress, result, sheets) }
+
     private val transientExtFlow = combine(
         transientFlow,
         remoteManifestError,
@@ -121,7 +197,8 @@ class AutomationViewModel @Inject constructor(
         coreDataFlow,
         configFlow,
         transientExtFlow,
-    ) { core, cfg, tr ->
+        importStateFlow,
+    ) { core, cfg, tr, importState ->
         AutomationUiState(
             pendingDrafts = core.drafts,
             rules = core.rules,
@@ -137,6 +214,11 @@ class AutomationViewModel @Inject constructor(
             remoteManifest = tr.state.manifest,
             remoteManifestError = tr.manifestError,
             isBusy = tr.state.busy,
+            importProgress = importState.first,
+            importResult = importState.second,
+            importSheetKind = tr.state.preview?.let { BillSheetKind.of(it.formatLabel) },
+            importCompanionMissing = tr.state.preview?.let { BillSheetKind.of(it.formatLabel) }
+                ?.let { kind -> kind.companion !in importState.third } == true,
             statusMessage = tr.state.msg,
             diagnostic = tr.diag,
         )
@@ -423,6 +505,8 @@ class AutomationViewModel @Inject constructor(
                 statusMessage.value = "这个文件打不开，换一个账单文件试试"
             } else {
                 importPreview.value = preview
+                val kind = BillSheetKind.of(preview.formatLabel)
+                if (kind != null) seenSheetKinds.value = seenSheetKinds.value + kind
                 statusMessage.value = when {
                     preview.drafts.isEmpty() -> "这个文件里没找到能记账的内容，换一个试试"
                     preview.skippedRows > 0 -> "读出 ${preview.drafts.size} 条记录，另有 ${preview.skippedRows} 行没看懂、已跳过"
@@ -435,22 +519,78 @@ class AutomationViewModel @Inject constructor(
 
     fun commitBillPreview() {
         val preview = importPreview.value ?: return
-        viewModelScope.launch {
+        if (importJob?.isActive == true) return
+        importJob = viewModelScope.launch {
             isBusy.value = true
-            runCatching { billService.commitDrafts(preview.drafts) }.fold(
-                onSuccess = { summary ->
-                    importPreview.value = null
-                    statusMessage.value = "导入完成：新增 ${summary.importedCount} 条" +
-                        if (summary.duplicateCount > 0) "，${summary.duplicateCount} 条之前就有、已跳过" else ""
-                },
-                onFailure = { err ->
-                    diagnostic.value = describeErrorForSupport("导入账单", err)
-                    statusMessage.value = "导入没有完成，账单还在上面，可以再点一次"
-                },
-            )
-            isBusy.value = false
+            importResult.value = null
+            importProgress.value = 0 to preview.drafts.size
+            try {
+                val summary = billService.commitDrafts(
+                    drafts = preview.drafts,
+                    onProgress = { done, total -> importProgress.value = done to total },
+                    accountMapping = accountMapping.value,
+                )
+                importResult.value = summary
+                // Keep the preview while anything still needs the user's attention: it is what
+                // the retry button re-runs. Re-importing the same rows is safe — the dedup hash
+                // index skips what already landed and only the failed rows are inserted.
+                if (!summary.rolledBack && summary.failedCount == 0) importPreview.value = null
+                statusMessage.value = describeImportResult(summary)
+            } catch (cancel: CancellationException) {
+                // The rows are committed in one transaction, so a cancelled import left the
+                // ledger untouched. Saying "nothing was changed" is true here, not a comfort.
+                statusMessage.value = "已取消导入，账本没有变动，账单还在上面，可以重新导入"
+                importResult.value = null
+                throw cancel
+            } catch (err: Throwable) {
+                diagnostic.value = describeErrorForSupport("导入账单", err)
+                statusMessage.value = "导入没有完成，账本没有变动，账单还在上面，可以再点一次"
+            } finally {
+                importProgress.value = null
+                isBusy.value = false
+            }
         }
     }
+
+    /**
+     * Points one account name from the imported file at an account that exists here, then runs
+     * the import again. Already-imported rows are skipped as duplicates, so only the rows that
+     * were left out are written.
+     */
+    fun mapAccountAndRetry(hint: String, accountId: Long) {
+        // A blank hint is mappable: it means the file left the account column empty, and the user
+        // still has to be able to say where those rows belong.
+        if (accountId <= 0L) return
+        accountMapping.value = accountMapping.value + (hint.trim() to accountId)
+        commitBillPreview()
+    }
+
+    fun clearAccountMapping() {
+        accountMapping.value = emptyMap()
+    }
+
+    /** Stops a running import. The batch runs in one transaction, so this rolls back cleanly. */
+    fun cancelBillImport() {
+        importJob?.cancel()
+    }
+
+    private fun describeImportResult(summary: BillImportCommitSummary): String {
+        if (summary.rolledBack) {
+            return "导入没有完成，账本没有变动，账单还在上面，可以再点一次"
+        }
+        val parts = mutableListOf("导入完成：新增 ${summary.importedCount} 笔")
+        if (summary.duplicateCount > 0) parts += "${summary.duplicateCount} 笔之前就有、已跳过"
+        if (summary.failedCount > 0) parts += "${summary.failedCount} 笔还没进来"
+        val unmatched = summary.unmatchedAccounts
+        if (unmatched.isNotEmpty()) {
+            val names = unmatched.take(3).joinToString("、") { "「${it.accountHint}」" }
+            val more = if (unmatched.size > 3) " 等 ${unmatched.size} 个账户" else ""
+            parts += "$names$more 清账里还没有，对应一下再导一次就行"
+        }
+        return parts.joinToString("，")
+    }
+
+    fun clearImportResult() { importResult.value = null }
 
     fun clearImportPreview() { importPreview.value = null }
 

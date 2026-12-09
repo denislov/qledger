@@ -89,7 +89,11 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.qmgrjx.ledger.core.capture.accessibility.PaymentAccessibilityService
+import com.qmgrjx.ledger.core.capture.CaptureFailureReason
+import com.qmgrjx.ledger.core.capture.bill.BillImportCommitSummary
+import com.qmgrjx.ledger.core.capture.bill.BillImportUnmatchedAccount
 import com.qmgrjx.ledger.core.capture.privileged.PrivilegedMode
+import com.qmgrjx.ledger.core.model.Account
 import com.qmgrjx.ledger.core.model.FlowType
 import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.PendingDraft
@@ -294,7 +298,14 @@ fun AutomationScreen(
                 .padding(innerPadding),
         ) {
             if (state.isBusy) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                if (state.importProgress != null) {
+                    LinearProgressIndicator(
+                        progress = { state.importProgressFraction ?: 0f },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
             }
 
             // Wrap instead of scrolling sideways: at a large font size the row simply gets taller.
@@ -552,6 +563,17 @@ fun AutomationScreen(
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.SemiBold,
                                     )
+                                    if (preview.skippedDuplicateFeeRows > 0) {
+                                        Text(
+                                            text = "省了 ${preview.skippedDuplicateFeeRows} 条还款利息和转账手续费——" +
+                                                "它们在上面的账单里已经记过一次，再记一遍会重复算钱。",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    if (state.importCompanionMissing) {
+                                        ImportCompanionPrompt(kind = state.importSheetKind)
+                                    }
                                     preview.drafts.take(5).forEach { d ->
                                         Text(
                                             text = "· " +
@@ -591,6 +613,23 @@ fun AutomationScreen(
                                             }
                                         }
                                     }
+                                }
+
+                                ImportProgressBlock(
+                                    state = state,
+                                    onCancel = viewModel::cancelBillImport,
+                                )
+
+                                ImportResultBlock(
+                                    summary = state.importResult,
+                                    accounts = state.accounts,
+                                    onMapAccount = viewModel::mapAccountAndRetry,
+                                    onDismiss = viewModel::clearImportResult,
+                                )
+
+                                val importSummary = state.importResult
+                                if (importSummary != null && !importSummary.rolledBack) {
+                                    ImportResultNotes(accounts = state.accounts)
                                 }
                             }
                         }
@@ -1369,6 +1408,376 @@ private fun StatusLine(
         )
         FilledTonalButton(onClick = onAction) { Text(actionLabel) }
     }
+}
+
+/**
+ * Live import progress: "正在导入 1200 / 3000" plus a bar and a way out.
+ *
+ * A few thousand rows previously showed only an indeterminate spinner, which is exactly what
+ * a frozen app looks like. Showing the count makes it obvious that something is happening.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ImportProgressBlock(
+    state: AutomationUiState,
+    onCancel: () -> Unit,
+) {
+    val progress = state.importProgress ?: return
+    val (done, total) = progress
+    val fraction = state.importProgressFraction
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "正在导入 $done / $total",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            if (fraction != null) {
+                LinearProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            Text(
+                text = "可以随时停。停下的话这一批都不会进账本，账单还在上面。",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedButton(onClick = onCancel) { Text("停止导入") }
+        }
+    }
+}
+
+/**
+ * What came out of the import: how many landed, how many were already there, how many did not,
+ * and — the part that matters for a migration — which account names this ledger is missing.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ImportResultBlock(
+    summary: BillImportCommitSummary?,
+    accounts: List<Account>,
+    onMapAccount: (hint: String, accountId: Long) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    if (summary == null) return
+    val hasProblems = summary.failedCount > 0 || summary.unmatchedAccounts.isNotEmpty() || summary.rolledBack
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (hasProblems) {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            },
+        ),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "这次导入的结果",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = "进账本 ${summary.importedCount} 笔" +
+                    "，之前就有、跳过 ${summary.duplicateCount} 笔" +
+                    "，没能导入 ${summary.failedCount} 笔",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            if (summary.rolledBack) {
+                Text(
+                    text = "这次整体没有写入，账本是原来的样子，可以直接重试。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+
+            if (summary.unmatchedAccounts.isNotEmpty()) {
+                HorizontalDivider()
+                Text(
+                    text = "这些账户在一木里有，清账里没有：",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                )
+                summary.unmatchedAccounts.take(5).forEach { acc ->
+                    UnmatchedAccountRow(
+                        account = acc,
+                        candidates = accounts,
+                        onMap = { accountId -> onMapAccount(acc.accountHint, accountId) },
+                    )
+                }
+                if (summary.unmatchedAccounts.size > 5) {
+                    Text(
+                        text = "还有 ${summary.unmatchedAccounts.size - 5} 个账户没列出来，对应完看到的这些再导一次会接着报",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    text = "对应到已有账户后会自动再导一次。已经导进来的不会重复，只补这些没进来的。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            if (summary.failures.isNotEmpty()) {
+                HorizontalDivider()
+                Text(
+                    text = "没导进来的前 ${summary.failures.size} 笔：",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                )
+                summary.failures.forEach { failure ->
+                    Text(
+                        text = "· 第 ${failure.rowNumber} 行：${failure.reason.explainZh()}" +
+                            if (failure.detail.isNotBlank() && failure.detail != failure.reason.explainZh()) {
+                                "（${failure.detail}）"
+                            } else {
+                                ""
+                            },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            OutlinedButton(onClick = onDismiss) { Text("知道了") }
+        }
+    }
+}
+
+/**
+ * Says which half of a 一木 export is on screen, and what the other half is for.
+ *
+ * Not a blocking step: some people only ever record spending in 一木 and never use its repayment
+ * feature, and stopping them would be wrong. But staying silent is worse — importing only the bill
+ * sheet leaves every credit line's debt untouched, and the screen would still report success.
+ *
+ * The warning names what actually goes missing rather than saying "some records", because "81 笔还款
+ * 没导进来，欠款不会变成 0" is something a user can act on and "部分数据未导入" is not.
+ */
+@Composable
+private fun ImportCompanionPrompt(kind: BillSheetKind?) {
+    val (title, detail) = when (kind) {
+        BillSheetKind.BILLS -> "这只是账单，还差一张「转账还款」表" to
+            "一木把还款和转账单独导出成另一个文件。只导账单的话，消费都进来了，但还款和转账没有——" +
+            "信用卡和贷款的欠款不会跟着变成 0。"
+        BillSheetKind.TRANSFERS -> "这只是转账还款，还差一张「账单」表" to
+            "消费记录在另一个文件里。只导这一张的话，还款记上了，平日的消费一条都没有。"
+        else -> return
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "把另一张表也选进来，两张一起导才算完整。如果你在一木里从没用过还款，可以只导这张。",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/**
+ * The three things about the source app's numbers that are not obvious, and would otherwise look
+ * like bugs in 清账 the moment a migrated user opens the assets screen.
+ *
+ * All three are consequences of faithfully copying what 一木 recorded, not of this import:
+ *
+ * 1. 一木's net worth excludes installment fees it has already charged. Fees leave the paying
+ *    account and are never added to the debt account, so the migrated balances match 一木 while
+ *    the real debt is slightly higher.
+ * 2. The export only contains rows from the chosen start date. An account that already held money
+ *    before that date starts lower here than 一木 shows, because the opening balance is simply not
+ *    in the file.
+ * 3. 一木 records a reported balance as a *delta* from whatever the account held at the time,
+ *    and a freshly created account starts at zero. Copying that delta across leaves a few
+ *    borrowing accounts showing a positive balance.
+ * 4. 一木 has no way to tell borrowed money from earned money: a loan paid out to a bank card is
+ *    just an income row on one side and an expense on the other, so the income total reads high.
+ *
+ * Saying these once, plainly, at the end of an import is cheaper than answering "why does my debt
+ * not match my bank".
+ */
+@Composable
+private fun ImportResultNotes(accounts: List<Account>) {
+    val positiveLiabilityCount = countPositiveLiabilityAccounts(accounts)
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = "迁完之后，有三件事你会看到",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = "一木导出的流水从你选的开始日期算起。如果你的账户在那之前就有钱，" +
+                    "导入后清账显示的余额会比一木少那部分期初。这不是导入错了——期初余额不在导出文件里。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "一木的净资产不含已发生的分期手续费，如需精确负债请到各卡详情核对。" +
+                    "手续费会作为支出单独记一笔，所以两边账户余额应该对得上。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (positiveLiabilityCount > 0) {
+                Text(
+                    text = "有 " + positiveLiabilityCount + " 个借款或信用卡账户现在显示正余额。" +
+                        "这是因为一木在这些账户上做过「账户余额补齐」，而补齐记的是相对当时余额的变动量：" +
+                        "导入从零开始，差额就把它顶成了正数。不是导入出错。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                text = "一木分不出「借来的钱」和「挣来的钱」。如果你有过放款到银行卡、取现这类操作，" +
+                    "收入统计会比实际收入高，但净资产不受影响。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/**
+ * How many borrowing accounts currently show a positive balance.
+ *
+ * A positive balance here means "this credit line appears to hold money of its own", which is what
+ * copying 一木's "loan drawdown recorded as income" rows produces. Three such accounts is expected
+ * on the reference ledger; more than that usually means a row landed on the wrong account.
+ *
+ * Uses [AccountType.isLiability] rather than a hardcoded list of types on purpose. The list would
+ * have to be repeated in every module that asks the question, and it goes stale the moment a new
+ * borrowing kind is added — which is exactly what happened while this was being written (the
+ * credit-pay and loan kinds are being added in another branch, so a fixed list here would report
+ * zero after merging and the note would silently disappear).
+ */
+internal fun countPositiveLiabilityAccounts(accounts: List<Account>): Int =
+    accounts.count { it.type.isLiability && it.balance.isPositive }
+
+/**
+ * One account name from the imported file that this ledger does not have, plus a way to point it
+ * at a real account.
+ *
+ * The name is reported and settled by the user rather than guessed: no account name is
+ * special-cased anywhere in the import, so if the source app renames its "no account" sentinel
+ * this keeps working instead of silently falling back to "put it on the first account".
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun UnmatchedAccountRow(
+    account: BillImportUnmatchedAccount,
+    candidates: List<Account>,
+    onMap: (Long) -> Unit,
+) {
+    var expanded by remember(account.accountHint) { mutableStateOf(false) }
+    val sideLabel = if (account.isTargetSide) "（转入方）" else "（转出方）"
+    // An unnamed account is a normal outcome on migrated data, not a defect to hide: the source
+    // app simply left the column empty. It still needs a name here, or the user is asked to map a
+    // blank row.
+    val hintLabel = account.accountHint.ifBlank { "没写付款账户" }
+
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = "· $hintLabel$sideLabel — ${account.rowCount} 笔",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+            if (candidates.isNotEmpty()) {
+                TextButton(onClick = { expanded = true }) { Text("对应到已有账户") }
+            }
+        }
+
+        if (expanded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                candidates.take(12).forEach { candidate ->
+                    TextButton(
+                        onClick = {
+                            expanded = false
+                            onMap(candidate.id)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = candidate.name,
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+                if (candidates.size > 12) {
+                    Text(
+                        text = "还有 ${candidates.size - 12} 个账户，先用「资产」里的置顶把它们排到前面",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                TextButton(onClick = { expanded = false }) { Text("先不对应") }
+            }
+        }
+    }
+}
+
+/** Plain words for why a row was left out; never the enum name. */
+private fun CaptureFailureReason.explainZh(): String = when (this) {
+    CaptureFailureReason.INVALID_AMOUNT -> "金额读不出来"
+    CaptureFailureReason.UNKNOWN_SOURCE_ACCOUNT -> "账户在清账里不存在"
+    CaptureFailureReason.UNKNOWN_TARGET_ACCOUNT -> "转入账户在清账里不存在"
+    CaptureFailureReason.STORAGE_ERROR -> "写入时出错"
 }
 
 /** Quiet helper text with an optional inline action. */

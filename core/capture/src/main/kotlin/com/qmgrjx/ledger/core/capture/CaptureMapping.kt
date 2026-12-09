@@ -1,0 +1,184 @@
+package com.qmgrjx.ledger.core.capture
+
+import com.qmgrjx.ledger.core.model.FlowType
+import com.qmgrjx.ledger.core.model.Money
+import com.qmgrjx.ledger.core.model.Transaction
+import com.qmgrjx.ledger.core.model.TransactionDraft
+import com.qmgrjx.ledger.core.model.TransactionSource
+import com.qmgrjx.ledger.core.model.TransactionType
+
+/**
+ * Which accounts and category one draft resolved to.
+ *
+ * [accountId] and [targetAccountId] are nullable on purpose: "no account matched" is a real
+ * outcome the caller has to report, not something to paper over with a default.
+ */
+internal data class ResolvedMapping(
+    val accountId: Long?,
+    val accountName: String,
+    val targetAccountId: Long?,
+    val targetAccountName: String,
+    val categoryId: Long?,
+    val categoryName: String,
+    val ledgerId: Long,
+)
+
+/** Hint terms that name a wallet or card kind rather than a specific account name. */
+private val walletKeywords = listOf("微信", "零钱", "tencent.mm", "支付宝", "余额宝", "花呗", "alipay", "信用卡", "招商", "招行")
+
+/**
+ * Resolves one account hint to an id, or null when nothing genuinely matches.
+ *
+ * Order: explicit user mapping, exact name, contained name, then the built-in wallet keywords
+ * (WeChat / Alipay / credit card / bank), which are true matches rather than guesses.
+ *
+ * There is deliberately no "fall back to the first account": that turned every account a
+ * migrated file mentions but this ledger lacks into a silent entry on account #1. With a few
+ * thousand rows that is indistinguishable from success and impossible to unpick afterwards.
+ */
+internal fun resolveAccountId(hint: String, packageName: String, ctx: CaptureContext): Long? {
+    val trimmed = hint.trim()
+    ctx.mappedAccountId(trimmed)?.let { return it }
+
+    val globalAccounts = ctx.accounts.filter { it.scopeLedgerId == null }
+    if (trimmed.isNotEmpty()) {
+        globalAccounts.firstOrNull { it.name.equals(trimmed, ignoreCase = true) }?.let { return it.id }
+        globalAccounts.firstOrNull { it.name.contains(trimmed, ignoreCase = true) }?.let { return it.id }
+    }
+
+    val haystack = "$trimmed $packageName".lowercase()
+    return when {
+        haystack.contains("微信") || haystack.contains("零钱") || haystack.contains("tencent.mm") ->
+            globalAccounts.firstOrNull { it.name.contains("微信") }?.id
+        haystack.contains("支付宝") || haystack.contains("余额宝") || haystack.contains("花呗") || haystack.contains("alipay") ->
+            globalAccounts.firstOrNull { it.name.contains("支付宝") }?.id
+        haystack.contains("信用卡") ->
+            globalAccounts.firstOrNull { it.name.contains("信用卡") }?.id
+        haystack.contains("招商") || haystack.contains("招行") ->
+            globalAccounts.firstOrNull { it.name.contains("招") }?.id
+        else -> null
+    }
+}
+
+/**
+ * Maps a draft onto real accounts, categories and a ledger using a pre-fetched context.
+ *
+ * Pure: no storage access, so the same function serves the accessibility capture path, the AI
+ * path and bulk import, and can be exercised directly by unit tests.
+ */
+internal fun resolveMappings(
+    raw: TransactionDraft,
+    txType: TransactionType,
+    packageName: String,
+    defaultLedgerId: Long,
+    ctx: CaptureContext,
+): ResolvedMapping {
+    val flow = if (txType == TransactionType.INCOME) FlowType.INCOME else FlowType.EXPENSE
+    val haystack = "${raw.merchant} ${raw.note} ${raw.suggestedCategoryHint} ${raw.suggestedAccountHint}"
+
+    var matchedAccountId: Long? = null
+    var matchedCategoryId: Long? = null
+    var matchedLedgerId: Long = defaultLedgerId
+
+    // 1. User-configured priority regex rules
+    for (rule in ctx.rules) {
+        if (rule.packageFilter.isNotBlank() && !packageName.equals(rule.packageFilter, ignoreCase = true)) {
+            continue
+        }
+        val regex = runCatching { Regex(rule.keywordRegex, RegexOption.IGNORE_CASE) }.getOrNull() ?: continue
+        if (regex.containsMatchIn(haystack)) {
+            if (matchedCategoryId == null && rule.targetCategoryId != null) matchedCategoryId = rule.targetCategoryId
+            if (matchedAccountId == null && rule.targetAccountId != null) matchedAccountId = rule.targetAccountId
+            rule.targetLedgerId?.let { matchedLedgerId = it }
+            break
+        }
+    }
+
+    // 2. Account hint, then the other side of a two-sided movement.
+    if (matchedAccountId == null) {
+        matchedAccountId = resolveAccountId(raw.suggestedAccountHint, packageName, ctx)
+    }
+    val targetAccountId = if (txType.isTwoSided()) {
+        resolveAccountId(raw.targetAccountHint, packageName = "", ctx = ctx)
+            ?.takeIf { it != matchedAccountId }
+    } else {
+        null
+    }
+
+    // 3. Category hint + built-in Chinese semantic fallback
+    val flowCats = ctx.categories.filter { it.flowType == flow }
+    if (matchedCategoryId == null && raw.suggestedCategoryHint.isNotBlank()) {
+        matchedCategoryId = flowCats.firstOrNull {
+            it.name.equals(raw.suggestedCategoryHint, ignoreCase = true) ||
+                it.name.contains(raw.suggestedCategoryHint, ignoreCase = true) ||
+                raw.suggestedCategoryHint.contains(it.name, ignoreCase = true)
+        }?.id
+    }
+    if (matchedCategoryId == null) {
+        val semanticRoot = CapturePipeline.inferSemanticCategoryName(haystack, flow)
+        matchedCategoryId = flowCats.firstOrNull { it.name.contains(semanticRoot) }?.id
+            ?: flowCats.firstOrNull { it.parentId == null }?.id
+    }
+
+    return ResolvedMapping(
+        accountId = matchedAccountId,
+        accountName = ctx.account(matchedAccountId)?.name ?: "默认账户",
+        targetAccountId = targetAccountId,
+        targetAccountName = ctx.account(targetAccountId)?.name ?: "",
+        categoryId = matchedCategoryId,
+        categoryName = ctx.categories.firstOrNull { it.id == matchedCategoryId }?.name ?: "未分类",
+        ledgerId = matchedLedgerId,
+    )
+}
+
+/**
+ * Assembles the row that is actually stored.
+ *
+ * This is the single place where a draft's fields become a [Transaction], which is what stops
+ * the import path and the accessibility path from disagreeing about, say, whether a transfer
+ * carries its destination account.
+ */
+internal fun buildTransaction(
+    type: TransactionType,
+    amount: Money,
+    currencyCode: String,
+    occurredAtEpochMs: Long,
+    merchant: String,
+    note: String,
+    accountId: Long,
+    accountCurrencyCode: String,
+    targetAccountId: Long?,
+    feeAmount: Money,
+    categoryId: Long?,
+    ledgerId: Long,
+    source: TransactionSource,
+    dedupHash: String?,
+    ctx: CaptureContext,
+): Transaction {
+    val rate = ctx.fxRates.resolve(currencyCode, accountCurrencyCode)
+    val accountAmount = ctx.fxRates.convert(amount, currencyCode, accountCurrencyCode)
+
+    return Transaction(
+        ledgerId = ledgerId,
+        type = type,
+        accountId = accountId,
+        targetAccountId = targetAccountId,
+        categoryId = categoryId,
+        originalAmount = amount,
+        originalCurrency = currencyCode.uppercase(),
+        exchangeRate = rate.stripTrailingZeros().toPlainString(),
+        accountAmount = accountAmount,
+        feeAmount = feeAmount,
+        occurredAtEpochMs = occurredAtEpochMs,
+        merchant = merchant,
+        note = note,
+        source = source,
+        dedupHash = dedupHash,
+    )
+}
+
+/** True when [hint] names a wallet/card kind rather than an exact account name. */
+internal fun isWalletKeywordHint(hint: String): Boolean {
+    val lowered = hint.lowercase()
+    return walletKeywords.any { lowered.contains(it) }
+}
