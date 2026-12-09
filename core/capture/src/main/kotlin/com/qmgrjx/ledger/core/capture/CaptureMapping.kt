@@ -30,13 +30,26 @@ private val walletKeywords = listOf("微信", "零钱", "tencent.mm", "支付宝
  * Resolves one account hint to an id, or null when nothing genuinely matches.
  *
  * Order: explicit user mapping, exact name, contained name, then the built-in wallet keywords
- * (WeChat / Alipay / credit card / bank), which are true matches rather than guesses.
+ * (WeChat / Alipay / credit card / bank).
+ *
+ * The keyword step is a guess, and [allowKeywordFallback] is what tells it apart from a match. It
+ * exists for the accessibility path, where the text on screen says "微信支付" and carries no
+ * account name at all — picking the closest wallet is a reasonable degradation there. A bill
+ * import is the opposite situation: its hint is a whole account name copied out of a file, so it
+ * either matches or the account is genuinely missing. Left to guess, `微信钱包-零钱` lands on a
+ * seeded `微信零钱`, `花呗` on `支付宝`, and the import reports success while 682 rows of a real
+ * ledger sit in the wrong accounts.
  *
  * There is deliberately no "fall back to the first account": that turned every account a
  * migrated file mentions but this ledger lacks into a silent entry on account #1. With a few
  * thousand rows that is indistinguishable from success and impossible to unpick afterwards.
  */
-internal fun resolveAccountId(hint: String, packageName: String, ctx: CaptureContext): Long? {
+internal fun resolveAccountId(
+    hint: String,
+    packageName: String,
+    ctx: CaptureContext,
+    allowKeywordFallback: Boolean = true,
+): Long? {
     val trimmed = hint.trim()
     ctx.mappedAccountId(trimmed)?.let { return it }
 
@@ -45,6 +58,8 @@ internal fun resolveAccountId(hint: String, packageName: String, ctx: CaptureCon
         globalAccounts.firstOrNull { it.name.equals(trimmed, ignoreCase = true) }?.let { return it.id }
         globalAccounts.firstOrNull { it.name.contains(trimmed, ignoreCase = true) }?.let { return it.id }
     }
+
+    if (!allowKeywordFallback) return null
 
     val haystack = "$trimmed $packageName".lowercase()
     return when {
@@ -72,6 +87,7 @@ internal fun resolveMappings(
     packageName: String,
     defaultLedgerId: Long,
     ctx: CaptureContext,
+    allowKeywordFallback: Boolean = true,
 ): ResolvedMapping {
     val flow = if (txType == TransactionType.INCOME) FlowType.INCOME else FlowType.EXPENSE
     val haystack = "${raw.merchant} ${raw.note} ${raw.suggestedCategoryHint} ${raw.suggestedAccountHint}"
@@ -96,10 +112,20 @@ internal fun resolveMappings(
 
     // 2. Account hint, then the other side of a two-sided movement.
     if (matchedAccountId == null) {
-        matchedAccountId = resolveAccountId(raw.suggestedAccountHint, packageName, ctx)
+        matchedAccountId = resolveAccountId(
+            hint = raw.suggestedAccountHint,
+            packageName = packageName,
+            ctx = ctx,
+            allowKeywordFallback = allowKeywordFallback,
+        )
     }
     val targetAccountId = if (txType.isTwoSided()) {
-        resolveAccountId(raw.targetAccountHint, packageName = "", ctx = ctx)
+        resolveAccountId(
+            hint = raw.targetAccountHint,
+            packageName = "",
+            ctx = ctx,
+            allowKeywordFallback = allowKeywordFallback,
+        )
             ?.takeIf { it != matchedAccountId }
     } else {
         null

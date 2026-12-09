@@ -816,6 +816,10 @@ class BillImportExportService @Inject constructor(
                             ctx = ctx,
                             forceAutoCommit = true,
                             skipSnapshot = true,
+                            // A bill file spells out each account name. Letting the keyword
+                            // fallback guess here put 682 rows of the reference export into the
+                            // three seeded accounts and still reported success.
+                            allowKeywordFallback = false,
                         )
                     } catch (cancel: CancellationException) {
                         throw cancel
