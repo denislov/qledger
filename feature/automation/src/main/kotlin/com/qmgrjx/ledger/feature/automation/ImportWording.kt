@@ -216,6 +216,38 @@ internal fun resultExplainsCompanion(
 ): Boolean = hasResult && missingCompanionSentence(committed) != null
 
 /**
+ * What happened when the screen asked to run the file it already has.
+ *
+ * Three outcomes, not a Boolean, because the two ways of doing nothing need *opposite* advice:
+ *
+ * - [BUSY]: another import is in flight — wait, then press again.
+ * - [NO_PREVIEW]: no file is selected at all — nothing is coming, so waiting would be waiting
+ *   forever. The file has to be chosen again.
+ *
+ * Collapsing them into "did not start" produced a sentence that told the user to wait for a batch
+ * that did not exist. [NO_PREVIEW] is reachable with no import running: import a file that leaves
+ * failures behind, press 「先不导入」, and the result card stays on screen with no preview under it.
+ */
+/*
+ * Public, not internal: `AutomationViewModel.commitBillPreview` returns it, and a public
+ * function cannot expose an internal type. It is a UI contract either way.
+ */
+enum class CommitOutcome { STARTED, BUSY, NO_PREVIEW }
+
+/**
+ * Which outcome a commit attempt would have, from the only two things that decide it.
+ *
+ * Split out of the view model so the easily-mistaken case is asserted without a database: no preview
+ * with nothing running is [NO_PREVIEW], not [BUSY]. Writing that branch as BUSY is the whole bug this
+ * exists to prevent — it compiles, it reads fine, and it tells the user to wait for nothing.
+ */
+internal fun commitOutcomeFor(hasPreview: Boolean, isActive: Boolean): CommitOutcome = when {
+    !hasPreview -> CommitOutcome.NO_PREVIEW
+    isActive -> CommitOutcome.BUSY
+    else -> CommitOutcome.STARTED
+}
+
+/**
  * One line of the 「没能导入」 list: what the row was, never where it sat.
  *
  * It used to read 「第 N 行」, computed as `index + 1` among the drafts. That is not the line in the
@@ -233,9 +265,10 @@ internal fun resultExplainsCompanion(
  * exists. A batch-level failure carries no amount (0), and then the line is the reason alone rather
  * than a masked zero.
  *
- * Known gap, left deliberately: the rest of the import screen still prints amounts without this flag
- * (the preview rows and the fee note). Fixing those touches three unrelated call sites and belongs in
- * its own round; this signature is where that work will land.
+ * Known gap, left deliberately. Three other places on this screen still print an amount unmasked —
+ * the preview rows, the payerless-fee note, and the pending-draft row — and none of them is this
+ * function. Fixing them is its own round; this signature is where that work will land, so the flag
+ * already exists and does not have to be invented a second time.
  */
 internal fun failedRowSentence(
     amountScaled: Long,
@@ -249,4 +282,5 @@ internal fun failedRowSentence(
         else -> "· ${Money(amountScaled).format(hideAmount = hideAmount)}：$reasonText$tail"
     }
 }
+
 

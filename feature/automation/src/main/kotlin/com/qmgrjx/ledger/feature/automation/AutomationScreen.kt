@@ -623,8 +623,14 @@ fun AutomationScreen(
                                         ) {
                                             Button(
                                                 enabled = !state.isBusy,
-                                                // Not a method reference: the function reports
-                                                // whether it started, and Compose wants Unit.
+                                                /*
+                                                 * Not a method reference: the function returns
+                                                 * an outcome and Compose wants Unit. Here the
+                                                 * button is already disabled while busy and only
+                                                 * drawn with a preview present, so the outcome is
+                                                 * deliberately ignored — the callers that must act
+                                                 * on it are the ones that write a mapping first.
+                                                 */
                                                 onClick = { viewModel.commitBillPreview() },
                                             ) { Text("确认导入 ${preview.drafts.size} 条") }
                                             OutlinedButton(onClick = viewModel::clearImportPreview) {

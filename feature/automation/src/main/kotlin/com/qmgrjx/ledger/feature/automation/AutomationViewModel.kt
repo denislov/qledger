@@ -584,27 +584,12 @@ class AutomationViewModel @Inject constructor(
     }
 
     /**
-     * Runs the file currently in [importPreview] through the ledger.
+     * Whether one of the four 「write the mapping and import again」 buttons may start.
      *
-     * Returns false when it did nothing, and the two ways that happens are *not* interchangeable
-     * with "already running":
-     *
-     * - no preview (the file was dismissed with 「先不导入」 while a result was still on screen — the
-     *   result card is a sibling of the preview block, so a live summary and a null preview really
-     *   do coexist), or
-     * - an import is already in flight.
-     *
-     * Callers that announce an outcome before calling this have to ask first. Writing the message
-     * and calling regardless is how 「建好了，正在把那 50 笔补进来」 once appeared above a screen where
-     * nothing happened.
-     */
-    /**
-     * Whether one of the three 「create the account and import again」 buttons may start.
-     *
-     * All three end in [commitBillPreview], all three write a status message first, and all three
-     * used to return silently when an import was in flight — so the user pressed a button, was told
-     * 「正在补进来」, and watched nothing happen. The guard is the same condition [commitBillPreview]
-     * applies; asking it up front is what lets the screen say why instead of saying nothing.
+     * They end in [commitBillPreview], they write a status message first, and they used to return
+     * silently when an import was in flight — so the user pressed a button, was told 「正在补进来」,
+     * and watched nothing happen. This is the *first* of the two reasons an import cannot start;
+     * asking here is what lets the screen say why at the moment the press is refused.
      */
     private fun canStartImport(): Boolean {
         if (importJob?.isActive != true) return true
@@ -612,9 +597,37 @@ class AutomationViewModel @Inject constructor(
         return false
     }
 
-    fun commitBillPreview(): Boolean {
-        val preview = importPreview.value ?: return false
-        if (importJob?.isActive == true) return false
+    /**
+     * What to tell the user when a mapping was written but the import it was written for did not
+     * start. One function so every call site gives the same advice for the same reason — and so the
+     * two very different instructions cannot quietly collapse back into one.
+     *
+     * [recount] is what the user was about to import, already phrased for the sentence.
+     */
+    private fun announceNotStarted(outcome: CommitOutcome, recount: String) {
+        statusMessage.value = when (outcome) {
+            CommitOutcome.STARTED -> return
+            CommitOutcome.BUSY -> "对应关系记下了，等这一批导完再点一次就能补进来"
+            // Nothing is running, so waiting would be waiting forever: the file has to be chosen again.
+            CommitOutcome.NO_PREVIEW -> "对应关系记下了。再把一木那份账单选一次，$recount 就会补进来"
+        }
+    }
+
+    /**
+     * Runs the file currently in [importPreview] through the ledger.
+     *
+     * Callers that announce an outcome have to ask first: writing the message and calling regardless
+     * is how 「建好了，正在把那 50 笔补进来」 once appeared above a screen where nothing happened.
+     */
+    fun commitBillPreview(): CommitOutcome {
+        val preview = importPreview.value
+        val outcome = commitOutcomeFor(
+            hasPreview = preview != null,
+            isActive = importJob?.isActive == true,
+        )
+        if (outcome != CommitOutcome.STARTED) return outcome
+        // Non-null here: that is exactly what STARTED means.
+        preview ?: return CommitOutcome.NO_PREVIEW
         importJob = viewModelScope.launch {
             isBusy.value = true
             importResult.value = null
@@ -658,7 +671,7 @@ class AutomationViewModel @Inject constructor(
                 isBusy.value = false
             }
         }
-        return true
+        return CommitOutcome.STARTED
     }
 
     /**
@@ -675,9 +688,7 @@ class AutomationViewModel @Inject constructor(
          * The mapping is kept either way — it is this name's destination from now on — but a
          * press that cannot start the import must say so rather than look like it worked.
          */
-        if (!commitBillPreview()) {
-            statusMessage.value = "对应关系记下了，等这一批导完再点一次就能补进来"
-        }
+        announceNotStarted(commitBillPreview(), "这几笔")
     }
 
     /**
@@ -818,9 +829,7 @@ class AutomationViewModel @Inject constructor(
              * later press — but the sentence is only written once the import has actually started.
              * Claiming 「正在补进来」 over a no-op is the one thing the user can see and disprove.
              */
-            if (!commitBillPreview()) {
-                statusMessage.value = "账户和对应关系都记下了，等这一批导完再点一次就能补进来"
-            }
+            announceNotStarted(commitBillPreview(), "这 $gapRows 笔")
         }
     }
 
@@ -871,9 +880,7 @@ class AutomationViewModel @Inject constructor(
             }
 
             accountMapping.value = accountMapping.value + (name to accountId)
-            if (!commitBillPreview()) {
-                statusMessage.value = "「$name」建好了，对应关系也记下了，等这一批导完再点一次就能补进来"
-            }
+            announceNotStarted(commitBillPreview(), "「$name」的那些记录")
         }
     }
 
@@ -954,9 +961,7 @@ class AutomationViewModel @Inject constructor(
                 if (failed > 0) append("，$failed 个没建成")
                 append("，正在把那 $rows 笔补进来")
             }
-            if (!commitBillPreview()) {
-                statusMessage.value = "账户都建好了，等这一批导完再点一次就能补进来"
-            }
+            announceNotStarted(commitBillPreview(), "这些账户的记录")
         }
     }
 

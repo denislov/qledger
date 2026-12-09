@@ -417,4 +417,52 @@ class ImportWordingTest {
 
         assertEquals(shown, hidden)
     }
+    /**
+     * No preview with nothing running is NO_PREVIEW, never BUSY.
+     *
+     * This is the branch that used to be missed. Both conditions return "did not start", so the two
+     * collapse into one message very easily — and then the user is told 「等这一批导完再点一次」 when
+     * there is no batch at all. The state is reachable with a single button: any import that leaves
+     * failures keeps its preview, 「先不导入」 clears it, and the result card outlives both.
+     */
+    @Test
+    fun noPreviewWithNothingRunningIsNotBusy() {
+        assertEquals(CommitOutcome.NO_PREVIEW, commitOutcomeFor(hasPreview = false, isActive = false))
+    }
+
+    /**
+     * A running import is BUSY — but not when there is no file at all.
+     *
+     * Precedence matters here and I had it backwards the first time: with no preview, "wait for the
+     * batch to finish" is still wrong advice, because when it finishes there will still be nothing to
+     * import. Reselecting the file is the only step that gets anywhere, so NO_PREVIEW wins over BUSY.
+     */
+    @Test
+    fun aRunningImportIsBusyWhileAPreviewExists() {
+        assertEquals(CommitOutcome.BUSY, commitOutcomeFor(hasPreview = true, isActive = true))
+    }
+
+    /** No file beats "busy": waiting for a batch cannot produce a file. */
+    @Test
+    fun noPreviewOutranksBusy() {
+        assertEquals(CommitOutcome.NO_PREVIEW, commitOutcomeFor(hasPreview = false, isActive = true))
+    }
+
+    /** The only path that actually imports. */
+    @Test
+    fun aPreviewWithNothingRunningStarts() {
+        assertEquals(CommitOutcome.STARTED, commitOutcomeFor(hasPreview = true, isActive = false))
+    }
+
+    /**
+     * The two non-starting outcomes are distinct values, so they cannot silently share a sentence.
+     *
+     * Stated as an assertion because the failure mode is a refactor making one of them an alias of
+     * the other — at which point every `when` that distinguishes them still compiles.
+     */
+    @Test
+    fun theTwoWaysOfNotStartingAreDifferentValues() {
+        assertTrue(CommitOutcome.BUSY != CommitOutcome.NO_PREVIEW)
+        assertEquals(3, CommitOutcome.entries.size)
+    }
 }
