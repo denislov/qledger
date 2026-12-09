@@ -20,12 +20,14 @@ import com.qmgrjx.ledger.core.model.UserPreferences
 import com.qmgrjx.ledger.core.model.WebDavConfig
 import com.qmgrjx.ledger.core.security.CryptoBox
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import javax.inject.Inject
 
@@ -187,6 +189,41 @@ class SettingsViewModel @Inject constructor(
             prefsRepo.setPinHash(hash, salt)
             prefsRepo.setAppLockEnabled(true)
             statusMessage.value = "备用 PIN 码已保存，请记在安全的地方"
+        }
+    }
+
+    /**
+     * Checks a PIN that is typed while the app is already open (before clearing it), so knowing
+     * the old PIN still stands between a stranger and the lock being removed.
+     *
+     * The hash is intentionally slow, so it never runs on the UI thread.
+     */
+    fun verifyPin(pin: String, onResult: (Boolean) -> Unit) {
+        val security = uiState.value.securitySettings
+        if (!security.hasPin) {
+            onResult(false)
+            return
+        }
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.Default) {
+                CryptoBox.verifyPin(pin, security.pinHash, security.pinSalt)
+            }
+            onResult(ok)
+        }
+    }
+
+    /**
+     * Removes the PIN and turns the lock off in one write.
+     *
+     * Clearing only the PIN would leave the lock switched on with no way past it, which is the
+     * dead end the warning card exists to prevent; the two therefore always move together.
+     * Nothing in the ledger data is touched — no account, ledger or transaction is deleted.
+     */
+    fun clearPin() {
+        viewModelScope.launch {
+            prefsRepo.setPinHash("", "")
+            prefsRepo.setAppLockEnabled(false)
+            statusMessage.value = "PIN 码已清除，打开清账不再需要验证。账单一条都没动。"
         }
     }
 

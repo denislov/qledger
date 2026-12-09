@@ -68,10 +68,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.qmgrjx.ledger.core.model.CurrencyCatalog
@@ -83,6 +85,7 @@ import com.qmgrjx.ledger.core.model.RecurrenceFrequency
 import com.qmgrjx.ledger.core.model.ThemeMode
 import com.qmgrjx.ledger.core.model.ThemePalette
 import com.qmgrjx.ledger.core.model.TransactionType
+import com.qmgrjx.ledger.core.security.BiometricAuthHelper
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.Instant
@@ -114,6 +117,8 @@ fun SettingsSubPageScreen(
     var archivingLedger by remember { mutableStateOf<Ledger?>(null) }
     var showNewRecurringDialog by remember { mutableStateOf(false) }
     var showSetPinDialog by remember { mutableStateOf(false) }
+    var pinGuardPurpose by remember { mutableStateOf<PinGuardPurpose?>(null) }
+    var showClearPinConfirm by remember { mutableStateOf(false) }
     var editingFxRate by remember { mutableStateOf<FxRate?>(null) }
 
     LaunchedEffect(state.statusMessage) {
@@ -215,7 +220,24 @@ fun SettingsSubPageScreen(
                     }
                 },
                 onBiometric = viewModel::setBiometricEnabled,
-                onEditPin = { showSetPinDialog = true },
+                onEditPin = {
+                    // While the lock is on, changing the PIN is the same door as removing it:
+                    // without the same check, whoever holds the unlocked phone could just
+                    // replace it. With the lock already off there is nothing left to protect,
+                    // and asking for a forgotten PIN would only trap the user again.
+                    if (state.securitySettings.hasPin && state.securitySettings.appLockEnabled) {
+                        pinGuardPurpose = PinGuardPurpose.MODIFY
+                    } else {
+                        showSetPinDialog = true
+                    }
+                },
+                onClearPin = {
+                    if (state.securitySettings.appLockEnabled) {
+                        pinGuardPurpose = PinGuardPurpose.CLEAR
+                    } else {
+                        showClearPinConfirm = true
+                    }
+                },
             )
         }
     }
@@ -320,9 +342,12 @@ fun SettingsSubPageScreen(
 
     if (showSetPinDialog) {
         var pinInput by remember { mutableStateOf("") }
+        val replacingExistingPin = state.securitySettings.hasPin
         AlertDialog(
             onDismissRequest = { showSetPinDialog = false },
-            title = { Text("设置备用 PIN 码") },
+            title = {
+                Text(if (replacingExistingPin) "设置新的 PIN 码" else "设置备用 PIN 码")
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
@@ -338,7 +363,11 @@ fun SettingsSubPageScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
-                        "保存后应用锁会立即开启，下次打开需要验证。",
+                        if (replacingExistingPin) {
+                            "保存后旧 PIN 码立即失效，下次打开用新的这个。"
+                        } else {
+                            "保存后应用锁会立即开启，下次打开需要验证。"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -356,6 +385,174 @@ fun SettingsSubPageScreen(
             dismissButton = { TextButton(onClick = { showSetPinDialog = false }) { Text("取消") } },
         )
     }
+
+    val guardPurpose = pinGuardPurpose
+    if (guardPurpose != null) {
+        PinGuardDialog(
+            purpose = guardPurpose,
+            biometricEnabled = state.securitySettings.biometricEnabled,
+            onVerifyPin = viewModel::verifyPin,
+            onVerified = {
+                pinGuardPurpose = null
+                if (guardPurpose == PinGuardPurpose.CLEAR) {
+                    showClearPinConfirm = true
+                } else {
+                    showSetPinDialog = true
+                }
+            },
+            onDismiss = { pinGuardPurpose = null },
+        )
+    }
+
+    if (showClearPinConfirm) {
+        ClearPinConfirmDialog(
+            onClear = {
+                viewModel.clearPin()
+                showClearPinConfirm = false
+            },
+            onDismiss = { showClearPinConfirm = false },
+        )
+    }
+}
+
+/**
+ * Why the user is being asked to prove who they are before the lock is touched.
+ */
+private enum class PinGuardPurpose { MODIFY, CLEAR }
+
+/**
+ * Asks for the current PIN, or a fingerprint when that is already switched on.
+ *
+ * Both changing and removing the PIN pass through here: if only removal were guarded, changing
+ * the PIN would be the same door left open, and the check would be decoration.
+ */
+@Composable
+private fun PinGuardDialog(
+    purpose: PinGuardPurpose,
+    biometricEnabled: Boolean,
+    onVerifyPin: (String, (Boolean) -> Unit) -> Unit,
+    onVerified: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val activity = context as? FragmentActivity
+    val canUseBiometrics = remember(biometricEnabled, activity) {
+        biometricEnabled &&
+            activity != null &&
+            BiometricAuthHelper.canUseBiometrics(context)
+    }
+
+    var pinInput by remember { mutableStateOf("") }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("先确认是你本人") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = if (purpose == PinGuardPurpose.CLEAR) {
+                        "清账现在上了锁。要拆掉这把锁，得先证明是你本人，别人拿到手机不能替你关。"
+                    } else {
+                        "先输入现在的 PIN 码，再设新的。别人拿到手机不能替你改。"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                OutlinedTextField(
+                    value = pinInput,
+                    onValueChange = {
+                        pinInput = it.filter(Char::isDigit).take(8)
+                        errorText = null
+                    },
+                    label = { Text("当前的 PIN 码") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                errorText?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                if (canUseBiometrics && activity != null) {
+                    TextButton(
+                        onClick = {
+                            errorText = null
+                            BiometricAuthHelper.authenticate(
+                                activity = activity,
+                                title = if (purpose == PinGuardPurpose.CLEAR) "清除 PIN 码" else "修改 PIN 码",
+                                subtitle = "先确认是你本人",
+                                onSuccess = onVerified,
+                                onError = {
+                                    // The system's own wording can arrive in any language and
+                                    // carries error codes, so it is not repeated to the user.
+                                    errorText = "这次没验证成功，可以再试一次，或者输入 PIN 码。"
+                                },
+                            )
+                        },
+                    ) { Text("改用指纹 / 面容验证") }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = pinInput.length >= 4,
+                onClick = {
+                    errorText = null
+                    onVerifyPin(pinInput) { ok ->
+                        pinInput = ""
+                        if (ok) {
+                            onVerified()
+                        } else {
+                            errorText = if (canUseBiometrics) {
+                                "PIN 码不对，再试一次。也可以改用指纹 / 面容。"
+                            } else {
+                                "PIN 码不对，再试一次。"
+                            }
+                        }
+                    }
+                },
+            ) { Text("确认") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
+}
+
+@Composable
+private fun ClearPinConfirmDialog(
+    onClear: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("清除 PIN 码？") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "清除后，打开清账不再需要验证，谁拿到这台手机都能直接看到账目。",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    "应用锁会一起关掉，指纹 / 面容解锁也停用。想再上锁，回来重新设一个 PIN 就行。",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    "账单、账户和账本一条都不会动，只是不再上锁。",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onClear) {
+                Text("清除", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
 }
 
 // ====================================================================== 账本
@@ -1472,6 +1669,7 @@ private fun SecurityPage(
     onAppLock: (Boolean) -> Unit,
     onBiometric: (Boolean) -> Unit,
     onEditPin: () -> Unit,
+    onClearPin: () -> Unit,
 ) {
     val prefs = state.preferences
     val security = state.securitySettings
@@ -1621,6 +1819,28 @@ private fun SecurityPage(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.error,
                     )
+                } else {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "清除 PIN 码",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                "清除后打开清账不再需要验证。清除前会先确认一次是你本人。",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(onClick = onClearPin) {
+                            Text("清除", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
                 }
             }
         }
@@ -1630,9 +1850,10 @@ private fun SecurityPage(
                 icon = Icons.Rounded.Info,
                 title = "忘记 PIN 码怎么办",
                 lines = listOf(
-                    "① 指纹或面容还能用：先用它打开清账，回到这一页点「修改」，重设一个新 PIN 码就可以。",
-                    "② 指纹也不能用：只能卸载重装，账单会一起清空，无法从服务器找回。",
-                    "所以开启应用锁之前，建议先去「数据与备份」导出一次换机备份，万一进不去，账单也还在。",
+                    "① 还记得 PIN 码：点上面的「修改」，直接换成新的。",
+                    "② 忘了，但指纹 / 面容还能用：先用它打开清账，回这一页点「清除 PIN 码」，再重新设一个。",
+                    "③ 忘了，指纹也进不去：只能卸载重装，账单会跟着一起清空。清账没有服务器，我们也找不回来。",
+                    "所以设 PIN 之前，建议先去「数据与备份」导出一次换机备份，万一进不去，账单还在。",
                 ),
             )
         }
