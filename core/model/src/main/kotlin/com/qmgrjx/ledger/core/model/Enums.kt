@@ -8,11 +8,16 @@ enum class AccountType(
     CASH("现金", "流动资金", false),
     BANK("储蓄卡", "流动资金", false),
     E_WALLET("电子钱包", "流动资金", false),
+    PREPAID("储值卡", "流动资金", false),
     CREDIT_CARD("信用卡", "信用账户", true),
+    CREDIT_PAY("信用支付", "信用账户", true),
+    LOAN("网贷", "信用账户", true),
+    MORTGAGE("房贷车贷", "债权债务", true),
     INVESTMENT("投资账户", "投资理财", false),
     RECEIVABLE("应收债权", "债权债务", false),
     PAYABLE("应付债务", "债权债务", true),
     FIXED_ASSET("固定资产", "其他资产", false),
+    VALUABLE("二手货物", "其他资产", false),
 }
 
 enum class TransactionType(val displayNameZh: String) {
