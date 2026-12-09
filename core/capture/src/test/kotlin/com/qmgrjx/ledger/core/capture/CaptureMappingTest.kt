@@ -316,6 +316,87 @@ class CaptureMappingTest {
         assertEquals(3L, mapping.accountId)
     }
 
+    /**
+     * A migrated file names accounts this ledger does not have. The keyword step used to answer
+     * anyway, and every answer was wrong: `微信钱包-零钱` is not `微信零钱`, and `花呗` is not
+     * `支付宝`. Six names on the reference export matched that way and 682 rows landed in three
+     * seeded accounts while the result screen reported no unmatched accounts at all.
+     *
+     * `信用卡` is checked too, but from the other side: `招行信用卡` really does contain it, so the
+     * strict path must still resolve it. Guessing and containment have to stay distinguishable.
+     */
+    @Test
+    fun aBillHintThatOnlyLooksLikeASeededAccountStaysUnmatched() {
+        fun strict(hint: String): Long? = resolveMappings(
+            raw = TransactionDraft(
+                typeName = TransactionType.EXPENSE.name,
+                amountScaled = Money.parse("20.00")!!.scaled,
+                occurredAtEpochMs = 1_784_000_000_000L,
+                merchant = "商户",
+                suggestedAccountHint = hint,
+            ),
+            txType = TransactionType.EXPENSE,
+            packageName = "",
+            defaultLedgerId = 1L,
+            ctx = ctx(),
+            allowKeywordFallback = false,
+        ).accountId
+
+        assertNull("微信钱包-零钱 不是 微信零钱", strict("微信钱包-零钱"))
+        assertNull("花呗 不是 支付宝", strict("花呗"))
+        assertNull("余额宝 不是 支付宝", strict("余额宝"))
+        assertEquals("包含匹配是命中，不是猜", 2L, strict("信用卡"))
+    }
+
+    /**
+     * The same hints still resolve when they really do name the account: the strictness above is
+     * about guessing, not about matching.
+     */
+    @Test
+    fun aBillHintThatNamesARealAccountStillLandsOnIt() {
+        val mapping = resolveMappings(
+            raw = TransactionDraft(
+                typeName = TransactionType.EXPENSE.name,
+                amountScaled = Money.parse("20.00")!!.scaled,
+                occurredAtEpochMs = 1_784_000_000_000L,
+                merchant = "商户",
+                suggestedAccountHint = "微信零钱",
+            ),
+            txType = TransactionType.EXPENSE,
+            packageName = "",
+            defaultLedgerId = 1L,
+            ctx = ctx(),
+            allowKeywordFallback = false,
+        )
+
+        assertEquals(3L, mapping.accountId)
+    }
+
+    /**
+     * Choosing the account by hand overrides every rule, including the strict mode above: this is
+     * the path the import result screen drives, and the only way a user can fix a name we cannot
+     * match.
+     */
+    @Test
+    fun anExplicitMappingStillWinsWhenKeywordGuessingIsOff() {
+        val mapping = resolveMappings(
+            raw = TransactionDraft(
+                typeName = TransactionType.EXPENSE.name,
+                amountScaled = Money.parse("20.00")!!.scaled,
+                occurredAtEpochMs = 1_784_000_000_000L,
+                merchant = "商户",
+                suggestedAccountHint = "微信钱包-零钱",
+            ),
+            txType = TransactionType.EXPENSE,
+            packageName = "",
+            defaultLedgerId = 1L,
+            ctx = ctx(accountMapping = mapOf("微信钱包-零钱" to 3L)),
+            allowKeywordFallback = false,
+        )
+
+        assertEquals(3L, mapping.accountId)
+    }
+
     @Test
     fun newDraftFieldsDefaultSoExistingConstructorsKeepCompiling() {
         val draft = TransactionDraft(

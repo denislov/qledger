@@ -202,6 +202,7 @@ class CapturePipeline @Inject constructor(
         packageName: String = "",
         forceAutoCommit: Boolean = false,
         skipSnapshot: Boolean = false,
+        allowKeywordFallback: Boolean = true,
     ): CaptureAttempt {
         val txType = runCatching { TransactionType.valueOf(raw.typeName) }
             .getOrDefault(TransactionType.EXPENSE)
@@ -236,12 +237,19 @@ class CapturePipeline @Inject constructor(
         )
 
         // 1. Enrich via custom regex rules + built-in Chinese semantic matcher
+        //
+        //    Keyword guessing is off for bulk import, where the hint is a whole account name copied
+        //    out of a file: there, a guess is not a near-match, it is a wrong account. This one
+        //    flag is the difference between reporting 17 missing accounts and quietly moving 682
+        //    rows of someone's ledger into the three seeded ones. Every other caller keeps it on,
+        //    because on-screen text really does only say "微信支付".
         val enriched = resolveMappings(
             raw = raw,
             txType = txType,
             packageName = packageName,
             defaultLedgerId = ctx.prefs.activeLedgerId,
             ctx = ctx,
+            allowKeywordFallback = allowKeywordFallback,
         )
 
         // A row that cannot be attributed to a real account is never silently parked on some
