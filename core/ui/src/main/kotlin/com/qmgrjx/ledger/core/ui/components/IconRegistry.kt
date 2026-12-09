@@ -7,13 +7,16 @@ import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.Apartment
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CardGiftcard
+import androidx.compose.material.icons.rounded.CardMembership
 import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.Checkroom
 import androidx.compose.material.icons.rounded.Coffee
 import androidx.compose.material.icons.rounded.Commute
+import androidx.compose.material.icons.rounded.Contactless
 import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.DirectionsSubway
@@ -31,6 +34,7 @@ import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Restaurant
+import androidx.compose.material.icons.rounded.RequestQuote
 import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.ShoppingBag
@@ -83,6 +87,11 @@ object IconRegistry {
         "undo" -> Icons.AutoMirrored.Rounded.Undo
         "bank" -> Icons.Rounded.AccountBalance
         "credit_card" -> Icons.Rounded.CreditCard
+        "credit_pay" -> Icons.Rounded.Contactless
+        "loan" -> Icons.Rounded.RequestQuote
+        "mortgage" -> Icons.Rounded.Apartment
+        "prepaid" -> Icons.Rounded.CardMembership
+        "valuable" -> Icons.Rounded.Devices
         "chat_wallet" -> Icons.AutoMirrored.Rounded.Chat
         "pay_wallet" -> Icons.Rounded.AccountBalanceWallet
         "cash", "wallet" -> Icons.Rounded.AccountBalanceWallet

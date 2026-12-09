@@ -93,6 +93,9 @@ import java.time.format.DateTimeFormatter
 fun TransactionEditorScreen(
     transactionId: Long?,
     onDismiss: () -> Unit,
+    // Optional, and last, so every existing call site keeps working: opening the editor from a
+    // particular account's page has to start on that account, not on whichever one sorts first.
+    initialAccountId: Long? = null,
     viewModel: TransactionEditorViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -111,8 +114,8 @@ fun TransactionEditorScreen(
 
     val isEditing = state.editingId > 0L
 
-    LaunchedEffect(transactionId) {
-        viewModel.load(transactionId)
+    LaunchedEffect(transactionId, initialAccountId) {
+        viewModel.load(transactionId, initialAccountId)
     }
     LaunchedEffect(state.savedSuccessfully) {
         if (state.savedSuccessfully) onDismiss()

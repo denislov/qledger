@@ -8,12 +8,49 @@ enum class AccountType(
     CASH("现金", "流动资金", false),
     BANK("储蓄卡", "流动资金", false),
     E_WALLET("电子钱包", "流动资金", false),
+    PREPAID("储值卡", "流动资金", false),
     CREDIT_CARD("信用卡", "信用账户", true),
+    CREDIT_PAY("信用支付", "信用账户", true),
+    LOAN("网贷", "信用账户", true),
+    MORTGAGE("房贷车贷", "债权债务", true),
     INVESTMENT("投资账户", "投资理财", false),
     RECEIVABLE("应收债权", "债权债务", false),
     PAYABLE("应付债务", "债权债务", true),
     FIXED_ASSET("固定资产", "其他资产", false),
+    VALUABLE("二手货物", "其他资产", false),
 }
+
+/**
+ * Accounts that carry a credit limit, a monthly 账单日 and a 还款日 — the ones a statement can be
+ * calculated for. Deliberately a derived property rather than a second enum: adding a borrowing
+ * type must not mean remembering to edit the four places that ask "is this a card?".
+ *
+ * [PAYABLE] is excluded on purpose: an IOU kept by hand has no statement cycle, so it must never
+ * turn up in a repayment picker or grow a bill card.
+ */
+val AccountType.hasStatementCycle: Boolean
+    get() = this in STATEMENT_CYCLE_TYPES
+
+private val STATEMENT_CYCLE_TYPES: Set<AccountType> = setOf(
+    AccountType.CREDIT_CARD,
+    AccountType.CREDIT_PAY,
+    AccountType.LOAN,
+    AccountType.MORTGAGE,
+)
+
+/**
+ * What to call the statement block on a screen. A 花呗 bill is not a 信用卡 bill, and calling it
+ * one is wrong enough to confuse a reader who never had a card. Lives next to [hasStatementCycle]
+ * so the wording travels with the rule that produces it, instead of being re-guessed in the UI.
+ */
+val AccountType.billTitleZh: String
+    get() = when (this) {
+        AccountType.CREDIT_CARD -> "信用卡账单"
+        AccountType.CREDIT_PAY -> "本期账单"
+        AccountType.LOAN -> "本期应还"
+        AccountType.MORTGAGE -> "本期应还"
+        else -> "本期账单"
+    }
 
 enum class TransactionType(val displayNameZh: String) {
     EXPENSE("支出"),
