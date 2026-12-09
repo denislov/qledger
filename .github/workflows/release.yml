@@ -58,6 +58,8 @@ jobs:
             :core:capture:testDebugUnitTest \
             :core:capture-privileged:testDebugUnitTest \
             :core:ui:testDebugUnitTest \
+            :feature:assets:testDebugUnitTest \
+            :feature:automation:testDebugUnitTest \
             --no-daemon
 
       - name: Decode Release Keystore
@@ -108,34 +110,12 @@ jobs:
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: 清账 QLedger ${{ steps.meta.outputs.tag }}
-          generate_release_notes: true
-          body: |
-            ## 清账（QLedger）${{ steps.meta.outputs.tag }}
-
-            一个不联网也能记账的个人账本。装上就能用，数据全部留在你自己手机上。
-
-            ### 这一版主要做了什么
-
-            **看得懂了。** 统计页的图表补上了数值刻度，以前只有柱子没有数字；净资产变化太小的时候不再画一条骗人的直线，而是直接告诉你这段时间基本没变。所有金额在任何字级下都不会被省略号吞掉。
-
-            **顺手了。** 「记一笔」从右下角的悬浮球挪到了底栏正中间，不再挡住列表内容，而且每一页都能按到。记账页面默认只留金额、分类、账户三步，备注和凭证收进「更多」。日期页的筛选功能以前根本显示不出来，这次修好了。
-
-            **说人话了。** 设置页分成两级，一级菜单只留一句话能讲清的功能名；自动记账里原本满屏的技术术语全部收进了「点开看看」，不再出现在正文里。版本号也不再是写死的。
-
-            **锁得住了，也出得来。** 忘掉 PIN 码以前只能卸载重装（账单会一起没），现在可以先用指纹进去，再清除 PIN 码重设。清除前会先确认一次是你本人，并明确告诉你账单一条都不会动。
-
-            ### 功能一览
-            - **记账**：多账本、多账户、多币种异币种自动换算、计算器键盘直接算数、收支日历、跨月全文搜索
-            - **管钱**：信用卡账单与一键还款、报销 / 退款 / 借贷 / 分期、预算（月度结余可滚存）、定时自动入账
-            - **看数**：分类排行、资产分布、预算执行、净资产历史，随时可以一键隐藏金额
-            - **投资**：A 股 / 场内 ETF / 场外基金 / 加密货币实时行情，买卖会写明从哪张卡扣多少钱、余额从多少变多少
-            - **自动化**：付款通知自动变成账目（部分手机还能开启更深入的识别，需要额外授权，应用里会一步步带你开），微信 / 支付宝 / 银行导出的表格一键导入（会自动跳过重复的）
-            - **安全**：指纹或 PIN 码上锁、备份加密后存到你自己的网盘（坚果云、Nextcloud、自家 NAS 都行）
-
-            ### 安装
-            下载下方 `QLedger-${{ steps.meta.outputs.tag }}-release.apk` 直接安装，需要 Android 12 及以上。同目录 `.sha256` 文件可核验完整性。
-
-            升级不会动你已有的账单。
+          # The notes live in a file so a release announcement can be reviewed like code,
+          # and so a tag cannot publish the previous version's text by accident (v1.0.2's
+          # body used to be hard-coded here, which is what v1.0.3 would have shipped).
+          # A tag without a matching file fails this step on purpose: loudly, before the
+          # release exists, instead of quietly publishing text that describes another version.
+          body_path: docs/release-notes/${{ steps.meta.outputs.tag }}.md
           files: |
             release-artifacts/QLedger-${{ steps.meta.outputs.tag }}-release.apk
             release-artifacts/QLedger-${{ steps.meta.outputs.tag }}-release.apk.sha256

@@ -45,6 +45,8 @@ jobs:
             :core:capture:testDebugUnitTest \
             :core:capture-privileged:testDebugUnitTest \
             :core:ui:testDebugUnitTest \
+            :feature:assets:testDebugUnitTest \
+            :feature:automation:testDebugUnitTest \
             --no-daemon
 
       - name: Assemble Debug APK
