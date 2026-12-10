@@ -1,8 +1,10 @@
 package com.qmgrjx.ledger.core.database.di
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import androidx.room.Room
 import com.qmgrjx.ledger.core.database.QLedgerDatabase
+import com.qmgrjx.ledger.core.database.SeedDemoData
 import com.qmgrjx.ledger.core.database.dao.AccountDao
 import com.qmgrjx.ledger.core.database.dao.AutoCaptureRuleDao
 import com.qmgrjx.ledger.core.database.dao.BudgetDao
@@ -45,6 +47,11 @@ object DatabaseModule {
                 QLedgerDatabase.MIGRATION_6_7,
             )
             .build()
+
+    @Provides
+    @SeedDemoData
+    fun provideSeedDemoData(@ApplicationContext context: Context): Boolean =
+        (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
     @Provides fun provideLedgerDao(db: QLedgerDatabase): LedgerDao = db.ledgerDao()
     @Provides fun provideAccountDao(db: QLedgerDatabase): AccountDao = db.accountDao()

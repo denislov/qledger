@@ -40,7 +40,12 @@ import com.qmgrjx.ledger.core.model.CurrencyCatalog
 import com.qmgrjx.ledger.core.model.FlowType
 import com.qmgrjx.ledger.core.model.Money
 import javax.inject.Inject
+import javax.inject.Qualifier
 import javax.inject.Singleton
+
+@Qualifier
+@Retention(AnnotationRetention.BINARY)
+annotation class SeedDemoData
 
 @Database(
     entities = [
@@ -373,12 +378,13 @@ abstract class QLedgerDatabase : RoomDatabase() {
 @Singleton
 class DatabaseSeeder @Inject constructor(
     private val db: QLedgerDatabase,
+    @SeedDemoData private val seedDemoData: Boolean,
 ) {
     suspend fun ensureSeeded() {
         db.withTransaction {
             if (db.ledgerDao().count() > 0) return@withTransaction
 
-            // 1. Default Ledgers: Everyday + Travel (shared accounts) + Side Business (isolated assets)
+            // 1. Default Ledger (always present so a fresh install has an active ledger)
             db.ledgerDao().insert(
                 LedgerEntity(
                     name = "日常账本",
@@ -389,131 +395,12 @@ class DatabaseSeeder @Inject constructor(
                     sortOrder = 0,
                 ),
             )
-            db.ledgerDao().insert(
-                LedgerEntity(
-                    name = "旅行账本",
-                    icon = "flight",
-                    defaultCurrency = "CNY",
-                    isIsolatedAssets = false,
-                    isArchived = false,
-                    sortOrder = 1,
-                ),
-            )
-            val businessLedgerId = db.ledgerDao().insert(
-                LedgerEntity(
-                    name = "副业账本",
-                    icon = "work",
-                    defaultCurrency = "CNY",
-                    isIsolatedAssets = true,
-                    isArchived = false,
-                    sortOrder = 2,
-                ),
-            )
 
-            // 2. Default Accounts
-            val accountDao = db.accountDao()
-            accountDao.insert(
-                AccountEntity(
-                    name = "微信零钱",
-                    type = AccountType.E_WALLET.name,
-                    currencyCode = "CNY",
-                    balanceScaled = Money.fromMajor(1_200).scaled,
-                    creditLimitScaled = 0L,
-                    billingDay = null,
-                    repaymentDay = null,
-                    scopeLedgerId = null,
-                    includeInNetWorth = true,
-                    icon = "chat_wallet",
-                    colorArgb = 0xFF07C160L,
-                    isArchived = false,
-                    sortOrder = 0,
-                ),
-            )
-            accountDao.insert(
-                AccountEntity(
-                    name = "支付宝",
-                    type = AccountType.E_WALLET.name,
-                    currencyCode = "CNY",
-                    balanceScaled = Money.fromMajor(2_500).scaled,
-                    creditLimitScaled = 0L,
-                    billingDay = null,
-                    repaymentDay = null,
-                    scopeLedgerId = null,
-                    includeInNetWorth = true,
-                    icon = "pay_wallet",
-                    colorArgb = 0xFF1677FFL,
-                    isArchived = false,
-                    sortOrder = 1,
-                ),
-            )
-            accountDao.insert(
-                AccountEntity(
-                    name = "招商储蓄卡",
-                    type = AccountType.BANK.name,
-                    currencyCode = "CNY",
-                    balanceScaled = Money.fromMajor(15_000).scaled,
-                    creditLimitScaled = 0L,
-                    billingDay = null,
-                    repaymentDay = null,
-                    scopeLedgerId = null,
-                    includeInNetWorth = true,
-                    icon = "bank",
-                    colorArgb = 0xFFD93025L,
-                    isArchived = false,
-                    sortOrder = 2,
-                ),
-            )
-            accountDao.insert(
-                AccountEntity(
-                    name = "招行信用卡",
-                    type = AccountType.CREDIT_CARD.name,
-                    currencyCode = "CNY",
-                    balanceScaled = 0L,
-                    creditLimitScaled = Money.fromMajor(30_000).scaled,
-                    billingDay = 5,
-                    repaymentDay = 23,
-                    scopeLedgerId = null,
-                    includeInNetWorth = true,
-                    icon = "credit_card",
-                    colorArgb = 0xFF6B4EFFL,
-                    isArchived = false,
-                    sortOrder = 3,
-                ),
-            )
-            accountDao.insert(
-                AccountEntity(
-                    name = "现金钱包",
-                    type = AccountType.CASH.name,
-                    currencyCode = "CNY",
-                    balanceScaled = Money.fromMajor(500).scaled,
-                    creditLimitScaled = 0L,
-                    billingDay = null,
-                    repaymentDay = null,
-                    scopeLedgerId = null,
-                    includeInNetWorth = true,
-                    icon = "cash",
-                    colorArgb = 0xFF0E7C66L,
-                    isArchived = false,
-                    sortOrder = 4,
-                ),
-            )
-            accountDao.insert(
-                AccountEntity(
-                    name = "副业专用户",
-                    type = AccountType.BANK.name,
-                    currencyCode = "CNY",
-                    balanceScaled = Money.fromMajor(5_000).scaled,
-                    creditLimitScaled = 0L,
-                    billingDay = null,
-                    repaymentDay = null,
-                    scopeLedgerId = businessLedgerId,
-                    includeInNetWorth = false,
-                    icon = "work",
-                    colorArgb = 0xFF546E7AL,
-                    isArchived = false,
-                    sortOrder = 5,
-                ),
-            )
+            // 2. Demo ledgers & pre-funded sample accounts are ONLY seeded in debug builds.
+            // Release installs start completely clean with zero accounts, balances, or records.
+            if (seedDemoData) {
+                seedDebugDemoData()
+            }
 
             // 3. Default 2-level Categories
             seedCategories(db.categoryDao())
@@ -540,6 +427,133 @@ class DatabaseSeeder @Inject constructor(
                 },
             )
         }
+    }
+
+    private suspend fun seedDebugDemoData() {
+        db.ledgerDao().insert(
+            LedgerEntity(
+                name = "旅行账本",
+                icon = "flight",
+                defaultCurrency = "CNY",
+                isIsolatedAssets = false,
+                isArchived = false,
+                sortOrder = 1,
+            ),
+        )
+        val businessLedgerId = db.ledgerDao().insert(
+            LedgerEntity(
+                name = "副业账本",
+                icon = "work",
+                defaultCurrency = "CNY",
+                isIsolatedAssets = true,
+                isArchived = false,
+                sortOrder = 2,
+            ),
+        )
+
+        val accountDao = db.accountDao()
+        accountDao.insert(
+            AccountEntity(
+                name = "微信零钱",
+                type = AccountType.E_WALLET.name,
+                currencyCode = "CNY",
+                balanceScaled = Money.fromMajor(1_200).scaled,
+                creditLimitScaled = 0L,
+                billingDay = null,
+                repaymentDay = null,
+                scopeLedgerId = null,
+                includeInNetWorth = true,
+                icon = "chat_wallet",
+                colorArgb = 0xFF07C160L,
+                isArchived = false,
+                sortOrder = 0,
+            ),
+        )
+        accountDao.insert(
+            AccountEntity(
+                name = "支付宝",
+                type = AccountType.E_WALLET.name,
+                currencyCode = "CNY",
+                balanceScaled = Money.fromMajor(2_500).scaled,
+                creditLimitScaled = 0L,
+                billingDay = null,
+                repaymentDay = null,
+                scopeLedgerId = null,
+                includeInNetWorth = true,
+                icon = "pay_wallet",
+                colorArgb = 0xFF1677FFL,
+                isArchived = false,
+                sortOrder = 1,
+            ),
+        )
+        accountDao.insert(
+            AccountEntity(
+                name = "招商储蓄卡",
+                type = AccountType.BANK.name,
+                currencyCode = "CNY",
+                balanceScaled = Money.fromMajor(15_000).scaled,
+                creditLimitScaled = 0L,
+                billingDay = null,
+                repaymentDay = null,
+                scopeLedgerId = null,
+                includeInNetWorth = true,
+                icon = "bank",
+                colorArgb = 0xFFD93025L,
+                isArchived = false,
+                sortOrder = 2,
+            ),
+        )
+        accountDao.insert(
+            AccountEntity(
+                name = "招行信用卡",
+                type = AccountType.CREDIT_CARD.name,
+                currencyCode = "CNY",
+                balanceScaled = 0L,
+                creditLimitScaled = Money.fromMajor(30_000).scaled,
+                billingDay = 5,
+                repaymentDay = 23,
+                scopeLedgerId = null,
+                includeInNetWorth = true,
+                icon = "credit_card",
+                colorArgb = 0xFF6B4EFFL,
+                isArchived = false,
+                sortOrder = 3,
+            ),
+        )
+        accountDao.insert(
+            AccountEntity(
+                name = "现金钱包",
+                type = AccountType.CASH.name,
+                currencyCode = "CNY",
+                balanceScaled = Money.fromMajor(500).scaled,
+                creditLimitScaled = 0L,
+                billingDay = null,
+                repaymentDay = null,
+                scopeLedgerId = null,
+                includeInNetWorth = true,
+                icon = "cash",
+                colorArgb = 0xFF0E7C66L,
+                isArchived = false,
+                sortOrder = 4,
+            ),
+        )
+        accountDao.insert(
+            AccountEntity(
+                name = "副业专用户",
+                type = AccountType.BANK.name,
+                currencyCode = "CNY",
+                balanceScaled = Money.fromMajor(5_000).scaled,
+                creditLimitScaled = 0L,
+                billingDay = null,
+                repaymentDay = null,
+                scopeLedgerId = businessLedgerId,
+                includeInNetWorth = false,
+                icon = "work",
+                colorArgb = 0xFF546E7AL,
+                isArchived = false,
+                sortOrder = 5,
+            ),
+        )
     }
 
     private suspend fun seedCategories(dao: CategoryDao) {

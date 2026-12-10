@@ -439,6 +439,17 @@ fun TransactionEditorScreen(
                     selectedId = state.selectedTargetAccountId,
                     onSelect = viewModel::selectTargetAccount,
                 )
+                if (state.availableAccounts.size < 2) {
+                    Text(
+                        text = if (state.availableAccounts.isEmpty()) {
+                            "还没有账户，先在「资产」里加一个吧。"
+                        } else {
+                            "转账需要至少两个账户，先在「资产」里再加一个吧。"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             } else {
                 SectionTitle("用哪个账户")
                 AccountChipRow(

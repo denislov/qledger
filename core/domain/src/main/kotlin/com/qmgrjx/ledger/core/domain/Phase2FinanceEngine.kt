@@ -707,6 +707,7 @@ class Phase2FinanceEngine @Inject constructor(
         val prefs = prefsRepo.preferences.first()
         val accounts = db.accountDao().observeActive().first().map { it.toDomain() }
         val holdings = db.holdingDao().getAllOnce().map { it.toDomain() }
+        if (accounts.isEmpty() && holdings.isEmpty()) return
         val fxRates = db.fxRateDao().observeAll().first().map { it.toDomain() }
 
         val overview = AnalyticsCalculator.computeAssetOverview(
