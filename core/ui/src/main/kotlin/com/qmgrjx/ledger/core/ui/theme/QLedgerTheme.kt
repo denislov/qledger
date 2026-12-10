@@ -16,6 +16,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -212,17 +213,17 @@ private fun lightBrandPalette(palette: ThemePalette): BrandPalette = when (palet
         onTertiary = Color.White,
         tertiaryContainer = Color(0xFFC3E8FB),
         onTertiaryContainer = Color(0xFF041E2A),
-        background = Color(0xFFF6FAF8),
+        background = Color(0xFFEEF3F1),
         onBackground = Color(0xFF0F1513),
         surfaceVariant = Color(0xFFDBE5E1),
-        onSurfaceVariant = Color(0xFF46534E),
-        outline = Color(0xFF6F7B76),
+        onSurfaceVariant = Color(0xFF43504B),
+        outline = Color(0xFF68746F),
         outlineVariant = Color(0xFFC6D2CD),
         surfaceContainerLowest = Color.White,
-        surfaceContainerLow = Color(0xFFEFF5F2),
-        surfaceContainer = Color(0xFFE7EFEB),
-        surfaceContainerHigh = Color(0xFFDFE9E5),
-        surfaceContainerHighest = Color(0xFFD4E1DC),
+        surfaceContainerLow = Color(0xFFF6FAF8),
+        surfaceContainer = Color(0xFFE4ECE9),
+        surfaceContainerHigh = Color(0xFFDAE5E0),
+        surfaceContainerHighest = Color(0xFFD0DDD8),
         inverseSurface = Color(0xFF2A3230),
         inverseOnSurface = Color(0xFFEDF4F1),
     )
@@ -241,17 +242,17 @@ private fun lightBrandPalette(palette: ThemePalette): BrandPalette = when (palet
         onTertiary = Color.White,
         tertiaryContainer = Color(0xFFF5D9FE),
         onTertiaryContainer = Color(0xFF271430),
-        background = Color(0xFFF8F9FD),
+        background = Color(0xFFEFF2F8),
         onBackground = Color(0xFF111318),
         surfaceVariant = Color(0xFFE0E2EC),
-        onSurfaceVariant = Color(0xFF44474F),
-        outline = Color(0xFF74777F),
+        onSurfaceVariant = Color(0xFF42454D),
+        outline = Color(0xFF6D7078),
         outlineVariant = Color(0xFFC4C6D0),
         surfaceContainerLowest = Color.White,
-        surfaceContainerLow = Color(0xFFEFF1F8),
-        surfaceContainer = Color(0xFFE8EBF4),
-        surfaceContainerHigh = Color(0xFFE0E4EF),
-        surfaceContainerHighest = Color(0xFFD8DDEA),
+        surfaceContainerLow = Color(0xFFF7F9FD),
+        surfaceContainer = Color(0xFFE4E9F4),
+        surfaceContainerHigh = Color(0xFFDAE1EE),
+        surfaceContainerHighest = Color(0xFFD0D8E8),
         inverseSurface = Color(0xFF2E3135),
         inverseOnSurface = Color(0xFFF0F0F4),
     )
@@ -270,17 +271,17 @@ private fun lightBrandPalette(palette: ThemePalette): BrandPalette = when (palet
         onTertiary = Color.White,
         tertiaryContainer = Color(0xFFE4E6AC),
         onTertiaryContainer = Color(0xFF1B1D00),
-        background = Color(0xFFFFFBF7),
+        background = Color(0xFFF5EFE8),
         onBackground = Color(0xFF1E1913),
         surfaceVariant = Color(0xFFEDE0D4),
-        onSurfaceVariant = Color(0xFF4E453C),
-        outline = Color(0xFF80766A),
+        onSurfaceVariant = Color(0xFF4B4239),
+        outline = Color(0xFF786E62),
         outlineVariant = Color(0xFFD2C5B9),
         surfaceContainerLowest = Color.White,
-        surfaceContainerLow = Color(0xFFFBF2E9),
-        surfaceContainer = Color(0xFFF5ECE1),
-        surfaceContainerHigh = Color(0xFFEFE5DA),
-        surfaceContainerHighest = Color(0xFFE7DACD),
+        surfaceContainerLow = Color(0xFFFCF8F3),
+        surfaceContainer = Color(0xFFECE2D6),
+        surfaceContainerHigh = Color(0xFFE4D8C8),
+        surfaceContainerHighest = Color(0xFFDACBBD),
         inverseSurface = Color(0xFF342E27),
         inverseOnSurface = Color(0xFFF8EEE2),
     )
@@ -301,17 +302,17 @@ private fun lightBrandPalette(palette: ThemePalette): BrandPalette = when (palet
         onTertiary = Color.White,
         tertiaryContainer = Color(0xFFF7D8FB),
         onTertiaryContainer = Color(0xFF28132D),
-        background = Color(0xFFFFFBFA),
+        background = Color(0xFFF6EEF0),
         onBackground = Color(0xFF1F1517),
         surfaceVariant = Color(0xFFF2DEE2),
-        onSurfaceVariant = Color(0xFF524347),
-        outline = Color(0xFF837377),
+        onSurfaceVariant = Color(0xFF4E3F43),
+        outline = Color(0xFF7A6B6F),
         outlineVariant = Color(0xFFD6C2C6),
         surfaceContainerLowest = Color.White,
-        surfaceContainerLow = Color(0xFFFDF1F2),
-        surfaceContainer = Color(0xFFF9EAEC),
-        surfaceContainerHigh = Color(0xFFF4E3E5),
-        surfaceContainerHighest = Color(0xFFEBD8DB),
+        surfaceContainerLow = Color(0xFFFCF7F8),
+        surfaceContainer = Color(0xFFEDE0E3),
+        surfaceContainerHigh = Color(0xFFE5D5D9),
+        surfaceContainerHighest = Color(0xFFDCC9CE),
         inverseSurface = Color(0xFF36292C),
         inverseOnSurface = Color(0xFFFBEDEF),
     )
@@ -462,11 +463,43 @@ private fun ColorScheme.toOledBlack(): ColorScheme = copy(
 )
 
 /**
- * Text fields, menus and snackbars take Material's extra-small corner. Its 4dp default read
- * as a square box next to the 14–20dp cards and buttons, so every input in the app shares
- * the same soft corner instead.
+ * Shared shape scale across the app (4 canonical steps):
+ * - extraSmall / small (12dp): inputs, menus, buttons, chips, top-bar capsules
+ * - medium (16dp): standard cards and grouped containers
+ * - large (20dp): hero summary cards (at most one per screen)
+ * - extraLarge (24dp): bottom sheets and dialogs
  */
-val QLedgerShapes = Shapes(extraSmall = RoundedCornerShape(14.dp))
+val QLedgerShapes = Shapes(
+    extraSmall = RoundedCornerShape(12.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(24.dp),
+)
+
+/**
+ * Canonical spacing, shape, and tonal surface tokens for QLedger's native Material 3 UI.
+ *
+ * Hero summary cards use a solid tonal tint ([heroContainerColor]) rather than gradients so
+ * light, dark, OLED, and Material You dynamic themes stay visually calm and consistent.
+ */
+object QLedgerTokens {
+    val PageHorizontalPadding = 16.dp
+    val CardSpacing = 12.dp
+    val CardPadding = 16.dp
+    val HeroPaddingHorizontal = 18.dp
+    val HeroPaddingVertical = 16.dp
+    val FabListBottomPadding = 96.dp
+    val PlainListBottomPadding = 28.dp
+
+    val HeroShape = RoundedCornerShape(20.dp)
+    val CardShape = RoundedCornerShape(16.dp)
+    val ControlShape = RoundedCornerShape(12.dp)
+    val BadgeShape = RoundedCornerShape(6.dp)
+
+    @Composable
+    fun heroContainerColor(): Color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+}
 
 val QLedgerTypography = Typography(
     displaySmall = TextStyle(
@@ -527,6 +560,89 @@ fun resolveDarkTheme(themeMode: ThemeMode, systemDark: Boolean): Boolean = when 
     ThemeMode.DARK, ThemeMode.OLED_DARK -> true
 }
 
+/**
+ * Tactile Soft-UI (Light Neumorphism + Vibrant Color) palette derived from the active
+ * Material ColorScheme, supporting Light, Dark, OLED Black, and Material You Dynamic Color.
+ */
+@Immutable
+data class NeuPalette(
+    val isDark: Boolean,
+    val isOled: Boolean,
+    val cardSurface: Color,
+    val insetSurface: Color,
+    val lightShadow: Color,
+    val darkShadow: Color,
+    val bevelTopLeft: Color,
+    val bevelBottomRight: Color,
+    val insetShadowTopLeft: Color,
+    val insetHighlightBottomRight: Color,
+    val heroStart: Color,
+    val heroEnd: Color,
+    val heroGlow: Color,
+    val heroShadow: Color,
+    val onHero: Color,
+    val onHeroMuted: Color,
+    val heroPillBg: Color,
+    val heroIncomeAccent: Color,
+    val heroExpenseAccent: Color,
+)
+
+private fun buildNeuPalette(scheme: ColorScheme, isDark: Boolean, isOled: Boolean): NeuPalette {
+    return if (isDark) {
+        val heroStart = scheme.primaryContainer
+        val heroEnd = lerp(scheme.primaryContainer, Color.Black, if (isOled) 0.42f else 0.30f)
+        NeuPalette(
+            isDark = true,
+            isOled = isOled,
+            cardSurface = if (isOled) Color(0xFF101316) else scheme.surfaceContainerLow,
+            insetSurface = if (isOled) Color(0xFF060708) else scheme.surfaceContainerLowest,
+            lightShadow = Color.White.copy(alpha = if (isOled) 0.05f else 0.06f),
+            darkShadow = Color.Black.copy(alpha = if (isOled) 0.65f else 0.56f),
+            bevelTopLeft = Color.White.copy(alpha = if (isOled) 0.13f else 0.10f),
+            bevelBottomRight = Color.Black.copy(alpha = 0.45f),
+            insetShadowTopLeft = Color.Black.copy(alpha = 0.62f),
+            insetHighlightBottomRight = Color.White.copy(alpha = 0.08f),
+            heroStart = heroStart,
+            heroEnd = heroEnd,
+            heroGlow = scheme.primary.copy(alpha = 0.22f),
+            heroShadow = scheme.primary.copy(alpha = if (isOled) 0.16f else 0.24f),
+            onHero = scheme.onPrimaryContainer,
+            onHeroMuted = scheme.onPrimaryContainer.copy(alpha = 0.80f),
+            heroPillBg = Color.Black.copy(alpha = 0.24f),
+            heroIncomeAccent = Color(0xFF69F0C8),
+            heroExpenseAccent = Color(0xFFFFA89E),
+        )
+    } else {
+        val heroStart = scheme.primary
+        val heroEnd = lerp(scheme.primary, Color(0xFF061614), 0.22f)
+        NeuPalette(
+            isDark = false,
+            isOled = false,
+            cardSurface = lerp(scheme.surfaceContainerLowest, scheme.background, 0.20f),
+            insetSurface = scheme.surfaceContainer,
+            lightShadow = Color.White.copy(alpha = 0.94f),
+            darkShadow = lerp(scheme.onSurface, scheme.primary, 0.35f).copy(alpha = 0.14f),
+            bevelTopLeft = Color.White.copy(alpha = 0.96f),
+            bevelBottomRight = scheme.outlineVariant.copy(alpha = 0.40f),
+            insetShadowTopLeft = lerp(scheme.onSurface, scheme.primary, 0.25f).copy(alpha = 0.14f),
+            insetHighlightBottomRight = Color.White.copy(alpha = 0.88f),
+            heroStart = heroStart,
+            heroEnd = heroEnd,
+            heroGlow = Color.White.copy(alpha = 0.22f),
+            heroShadow = scheme.primary.copy(alpha = 0.32f),
+            onHero = scheme.onPrimary,
+            onHeroMuted = scheme.onPrimary.copy(alpha = 0.82f),
+            heroPillBg = Color.Black.copy(alpha = 0.16f),
+            heroIncomeAccent = Color(0xFF8CFFE0),
+            heroExpenseAccent = Color(0xFFFFCFC8),
+        )
+    }
+}
+
+val LocalNeuPalette = staticCompositionLocalOf {
+    buildNeuPalette(paletteScheme(ThemePalette.EMERALD, dark = false), isDark = false, isOled = false)
+}
+
 @Composable
 fun QLedgerTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -535,6 +651,7 @@ fun QLedgerTheme(
     content: @Composable () -> Unit,
 ) {
     val darkTheme = resolveDarkTheme(themeMode, isSystemInDarkTheme())
+    val isOled = themeMode == ThemeMode.OLED_DARK
     val context = LocalContext.current
 
     val colorScheme = remember(dynamicColor, darkTheme, palette, themeMode) {
@@ -543,12 +660,18 @@ fun QLedgerTheme(
             dynamicColor -> dynamicLightColorScheme(context)
             else -> paletteScheme(palette, darkTheme)
         }
-        if (themeMode == ThemeMode.OLED_DARK) base.toOledBlack() else base
+        if (isOled) base.toOledBlack() else base
     }
 
     val financeColors = if (darkTheme) DarkFinanceColors else LightFinanceColors
+    val neuPalette = remember(colorScheme, darkTheme, isOled) {
+        buildNeuPalette(colorScheme, isDark = darkTheme, isOled = isOled)
+    }
 
-    CompositionLocalProvider(LocalFinanceColors provides financeColors) {
+    CompositionLocalProvider(
+        LocalFinanceColors provides financeColors,
+        LocalNeuPalette provides neuPalette,
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = QLedgerTypography,

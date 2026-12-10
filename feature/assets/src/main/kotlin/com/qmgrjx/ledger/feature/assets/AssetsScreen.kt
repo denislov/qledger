@@ -8,9 +8,11 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
@@ -67,12 +70,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -93,12 +99,18 @@ import com.qmgrjx.ledger.core.model.limitUsage
 import com.qmgrjx.ledger.core.model.suggestedBillingDay
 import com.qmgrjx.ledger.core.model.suggestedRepaymentDay
 import com.qmgrjx.ledger.core.ui.components.IconRegistry
+import com.qmgrjx.ledger.core.ui.components.NeuCard
+import com.qmgrjx.ledger.core.ui.components.NeuHeroCard
+import com.qmgrjx.ledger.core.ui.components.NeuIconBadge
+import com.qmgrjx.ledger.core.ui.components.SyncFabVisibilityWithList
 import com.qmgrjx.ledger.core.ui.theme.LocalFinanceColors
+import com.qmgrjx.ledger.core.ui.theme.LocalNeuPalette
+import com.qmgrjx.ledger.core.ui.theme.QLedgerTokens
 
 /**
- * Yimu-inspired high-clarity Assets screen:
- * - Compact Net Worth hero banner (Net Worth on left, Assets/Liabilities stacked on right)
- * - 3 equal-width shortcut cards (报销 / 债务分期 / 理财) with live metrics
+ * Native Material 3 Assets screen:
+ * - Solid tonal Net Worth hero card (Net Worth on left, Assets/Liabilities stacked on right)
+ * - 3 compact shortcut cards (报销 / 债务分期 / 理财) with live metrics
  * - Clean collapsible account group cards with zero horizontal scrolling
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -107,11 +119,16 @@ fun AssetsScreen(
     onOpenInvestments: () -> Unit = {},
     onOpenAccount: (Long) -> Unit = {},
     onAddTransaction: () -> Unit = {},
+    onFabVisibilityChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: AssetsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val financeColors = LocalFinanceColors.current
+    val neu = LocalNeuPalette.current
+    val listState = rememberLazyListState()
+
+    SyncFabVisibilityWithList(listState, onFabVisibilityChange)
 
     var showScopeMenu by remember { mutableStateOf(false) }
     var showAccountDialog by remember { mutableStateOf(false) }
@@ -203,235 +220,219 @@ fun AssetsScreen(
         )
 
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(
+                start = QLedgerTokens.PageHorizontalPadding,
+                end = QLedgerTokens.PageHorizontalPadding,
+                top = 4.dp,
+                bottom = QLedgerTokens.FabListBottomPadding,
+            ),
+            verticalArrangement = Arrangement.spacedBy(QLedgerTokens.CardSpacing),
         ) {
-            // 1. Net worth banner.
-            // Two columns, as the reference app draws it: what you have on the left, what it is
-            // made of on the right. The amount shrinks rather than wrapping or losing digits.
+            // 1. Vibrant Soft-3D Net Worth Hero card.
             item(key = "net_worth_banner") {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
-                                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-                                ),
-                            ),
-                        )
-                        .padding(horizontal = 18.dp, vertical = 18.dp),
+                NeuHeroCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 22.dp,
                 ) {
-                    Column {
-                        // The two figures sit next to the amount while there is room for both,
-                        // and switch to label-over-value when there is not: that makes the right
-                        // column about 60dp narrower, which is what the amount needs to keep all
-                        // its digits. Nothing here may shrink the money below its smallest size
-                        // and let the end be clipped away.
-                        BoxWithConstraints {
-                            val dense = maxWidth < 300.dp
-                            Row(verticalAlignment = Alignment.Bottom) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        // On a 360dp phone at font_scale 1.3 this label plus the eye are
-                                        // wider than the column the amount needs, so the label gives way
-                                        // first: it may end in "…", the money may not.
-                                        Text(
-                                            text = "净资产(${state.overview.baseCurrency})",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false),
-                                        )
-                                        Spacer(Modifier.width(4.dp))
-                                        Icon(
-                                            imageVector = if (state.hideAmounts) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                            contentDescription = if (state.hideAmounts) "显示金额" else "隐藏金额",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier
-                                                .size(18.dp)
-                                                .clickable(onClick = viewModel::toggleHideAmounts),
-                                        )
-                                    }
-                                    Spacer(Modifier.height(6.dp))
-                                    // No currency symbol: the label already says which currency this
-                                    // is, and the one number in the app that must never be cut short
-                                    // needs every pixel of the column.
-                                    NetWorthAmount(
-                                        text = state.overview.netWorth.format(
-                                            currencyCode = state.overview.baseCurrency,
-                                            showSymbol = false,
-                                            hideAmount = state.hideAmounts,
-                                        ),
+                    BoxWithConstraints {
+                        val dense = maxWidth < 300.dp
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "净资产(${state.overview.baseCurrency})",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = neu.onHeroMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Icon(
+                                        imageVector = if (state.hideAmounts) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        contentDescription = if (state.hideAmounts) "显示金额" else "隐藏金额",
+                                        tint = neu.onHeroMuted,
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .clickable(onClick = viewModel::toggleHideAmounts),
                                     )
                                 }
-                                Spacer(Modifier.width(12.dp))
-                                val assetsText = state.overview.totalAssets.format(
-                                    state.overview.baseCurrency,
-                                    showSymbol = false,
-                                    hideAmount = state.hideAmounts,
+                                Spacer(Modifier.height(6.dp))
+                                NetWorthAmount(
+                                    text = state.overview.netWorth.format(
+                                        currencyCode = state.overview.baseCurrency,
+                                        showSymbol = false,
+                                        hideAmount = state.hideAmounts,
+                                    ),
+                                    color = neu.onHero,
                                 )
-                                val liabilitiesText = state.overview.totalLiabilities.format(
-                                    state.overview.baseCurrency,
-                                    showSymbol = false,
-                                    hideAmount = state.hideAmounts,
-                                )
-                                Column(horizontalAlignment = Alignment.End) {
-                                    if (dense) {
-                                        Text(
-                                            text = "总资产",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            val assetsText = state.overview.totalAssets.format(
+                                state.overview.baseCurrency,
+                                showSymbol = false,
+                                hideAmount = state.hideAmounts,
+                            )
+                            val liabilitiesText = state.overview.totalLiabilities.format(
+                                state.overview.baseCurrency,
+                                showSymbol = false,
+                                hideAmount = state.hideAmounts,
+                            )
+                            Column(horizontalAlignment = Alignment.End) {
+                                if (dense) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(Modifier.size(6.dp).clip(CircleShape).background(neu.heroIncomeAccent))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("总资产", style = MaterialTheme.typography.labelMedium, color = neu.onHeroMuted)
+                                    }
+                                    Text(
+                                        text = assetsText,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = neu.onHero,
+                                        maxLines = 1,
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(Modifier.size(6.dp).clip(CircleShape).background(neu.heroExpenseAccent))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("负资产", style = MaterialTheme.typography.labelMedium, color = neu.onHeroMuted)
+                                    }
+                                    Text(
+                                        text = liabilitiesText,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = neu.onHero,
+                                        maxLines = 1,
+                                    )
+                                } else {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(Modifier.size(6.dp).clip(CircleShape).background(neu.heroIncomeAccent))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("总资产", style = MaterialTheme.typography.labelMedium, color = neu.onHeroMuted)
+                                        Spacer(Modifier.width(6.dp))
                                         Text(
                                             text = assetsText,
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = financeColors.income,
+                                            color = neu.onHero,
                                             maxLines = 1,
                                         )
-                                        Spacer(Modifier.height(4.dp))
-                                        Text(
-                                            text = "负资产",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(Modifier.size(6.dp).clip(CircleShape).background(neu.heroExpenseAccent))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("负资产", style = MaterialTheme.typography.labelMedium, color = neu.onHeroMuted)
+                                        Spacer(Modifier.width(6.dp))
                                         Text(
                                             text = liabilitiesText,
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = financeColors.expense,
+                                            color = neu.onHero,
                                             maxLines = 1,
                                         )
-                                    } else {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(
-                                                text = "总资产",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(
-                                                text = assetsText,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = financeColors.income,
-                                                maxLines = 1,
-                                            )
-                                        }
-                                        Spacer(Modifier.height(4.dp))
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(
-                                                text = "负资产",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(
-                                                text = liabilitiesText,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = financeColors.expense,
-                                                maxLines = 1,
-                                            )
-                                        }
                                     }
                                 }
                             }
                         }
-                        if (excludedFromNetWorth > 0) {
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                text = "另有 $excludedFromNetWorth 个账户未计入净资产（账户设置里可改）",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                    }
+                    if (excludedFromNetWorth > 0) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "另有 $excludedFromNetWorth 个账户未计入净资产（账户设置里可改）",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = neu.onHeroMuted,
+                        )
                     }
                 }
             }
 
-            // 2. Quick metric rows: 报销 / 债务分期 / 理财
-            // Stacked full-width so the copy can breathe and never clips at a larger text size.
+            // 2. Compact 3-column summary row: 报销 / 债务 / 理财
             if (state.selectedIsolatedLedgerId == null) {
                 item(key = "three_pillar_cards") {
                     val po = state.portfolioOverview
-                    val pnlColor = if (po.totalPnL.scaled >= 0L) financeColors.income else financeColors.expense
+                    val pnlColor = if (po.totalPnL.isNegative) financeColors.expense else financeColors.income
                     val reimburseCount = state.pendingReimbursements.size
-                    val openDebts = state.debts.count { it.status == DebtStatus.OPEN }
-                    val holdingCount = po.holdings.size
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Max),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
                         PillarCard(
                             title = "报销",
-                            metrics = if (reimburseCount == 0) {
-                                emptyList()
-                            } else {
-                                listOf(
-                                    PillarMetric(
-                                        "待报",
-                                        pendingReimbTotal.format(state.overview.baseCurrency, showSymbol = false, hideAmount = state.hideAmounts),
-                                        MaterialTheme.colorScheme.onSurface,
-                                    ),
-                                    PillarMetric("单据", "$reimburseCount 笔", MaterialTheme.colorScheme.onSurfaceVariant),
-                                )
-                            },
-                            emptyLine = "还没有垫付记录",
-                            emptyHint = "记支出时打开「标记报销」，垫付的钱就会归到这里",
-                            emptyAction = "记一笔带报销的支出",
+                            firstLine = PillarMetric(
+                                label = "待报",
+                                value = pendingReimbTotal.format(
+                                    state.overview.baseCurrency,
+                                    showSymbol = false,
+                                    hideAmount = state.hideAmounts,
+                                ),
+                                color = if (pendingReimbTotal.isPositive) financeColors.transfer else MaterialTheme.colorScheme.onSurface,
+                            ),
+                            secondLine = PillarMetric(
+                                label = "笔数",
+                                value = "$reimburseCount 笔",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            ),
                             onClick = { showReimburseSheet = true },
-                            onEmptyAction = onAddTransaction,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
                         )
                         PillarCard(
-                            title = "债务分期",
-                            metrics = if (openDebts == 0 && state.installmentPlans.isEmpty()) {
-                                emptyList()
-                            } else {
-                                listOf(
-                                    PillarMetric(
-                                        "应付",
-                                        openPayableTotal.format(state.overview.baseCurrency, showSymbol = false, hideAmount = state.hideAmounts),
-                                        financeColors.expense,
-                                    ),
-                                    PillarMetric(
-                                        "应收",
-                                        openReceivableTotal.format(state.overview.baseCurrency, showSymbol = false, hideAmount = state.hideAmounts),
-                                        financeColors.income,
-                                    ),
-                                )
-                            },
-                            emptyLine = "还没有借钱往来或分期",
-                            emptyHint = "借出、借入和购物分期都能记在这里，到期会提醒你",
-                            emptyAction = "记一笔借贷往来",
+                            title = "债务",
+                            firstLine = PillarMetric(
+                                label = "应付",
+                                value = openPayableTotal.format(
+                                    state.overview.baseCurrency,
+                                    showSymbol = false,
+                                    hideAmount = state.hideAmounts,
+                                ),
+                                color = financeColors.expense,
+                            ),
+                            secondLine = PillarMetric(
+                                label = "应收",
+                                value = openReceivableTotal.format(
+                                    state.overview.baseCurrency,
+                                    showSymbol = false,
+                                    hideAmount = state.hideAmounts,
+                                ),
+                                color = financeColors.income,
+                            ),
                             onClick = { showDebtInstallmentSheet = true },
-                            onEmptyAction = { showDebtInstallmentSheet = true },
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
                         )
                         PillarCard(
                             title = "理财",
-                            metrics = if (holdingCount == 0) {
-                                emptyList()
-                            } else {
-                                listOf(
-                                    PillarMetric(
-                                        "市值",
-                                        po.totalMarketValue.format(po.baseCurrency, showSymbol = false, hideAmount = state.hideAmounts),
-                                        MaterialTheme.colorScheme.onSurface,
-                                    ),
-                                    PillarMetric(
-                                        "盈亏",
-                                        po.totalPnL.format(po.baseCurrency, showSign = true, showSymbol = false, hideAmount = state.hideAmounts),
-                                        pnlColor,
-                                    ),
-                                )
-                            },
-                            emptyLine = "还没有持仓",
-                            emptyHint = "添加一笔股票、基金或加密货币，就能看到市值和盈亏",
-                            emptyAction = "去理财添加持仓",
+                            firstLine = PillarMetric(
+                                label = "总额",
+                                value = po.totalMarketValue.format(
+                                    po.baseCurrency,
+                                    showSymbol = false,
+                                    hideAmount = state.hideAmounts,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            ),
+                            secondLine = PillarMetric(
+                                label = "盈亏",
+                                value = po.totalPnL.format(
+                                    po.baseCurrency,
+                                    showSign = !po.totalPnL.isZero,
+                                    showSymbol = false,
+                                    hideAmount = state.hideAmounts,
+                                ),
+                                color = pnlColor,
+                            ),
                             onClick = onOpenInvestments,
-                            onEmptyAction = onOpenInvestments,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
                         )
                     }
                 }
@@ -473,10 +474,9 @@ fun AssetsScreen(
                     val excludedCount = accounts.size - counted.size
                     val groupSum = counted.fold(Money.ZERO) { acc, item -> acc + state.convertToBase(item) }
 
-                    Card(
+                    NeuCard(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                        cornerRadius = 16.dp,
                     ) {
                         Column(modifier = Modifier.padding(vertical = 6.dp)) {
                             Row(
@@ -572,12 +572,10 @@ fun AssetsScreen(
             // 5. Put-away accounts. The whole block stays invisible until something is archived.
             if (state.archivedAccounts.isNotEmpty()) {
                 item(key = "archived_entry") {
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showArchivedSheet = true },
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    NeuCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        cornerRadius = 16.dp,
+                        onClick = { showArchivedSheet = true },
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
@@ -1122,90 +1120,61 @@ private data class PillarMetric(val label: String, val value: String, val color:
  * An empty card never shows 0.00 with no explanation: it says what is missing and offers the one
  * action that fills it. Metrics wrap instead of clipping when the text scale grows.
  */
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun PillarCard(
     title: String,
-    metrics: List<PillarMetric>,
-    emptyLine: String,
-    emptyHint: String,
-    emptyAction: String,
+    firstLine: PillarMetric,
+    secondLine: PillarMetric,
     onClick: () -> Unit,
-    onEmptyAction: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val isEmpty = metrics.isEmpty()
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        onClick = if (isEmpty) onEmptyAction else onClick,
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant
+    NeuCard(
+        modifier = modifier,
+        cornerRadius = 16.dp,
+        elevation = 3.dp,
+        onClick = onClick,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+                .padding(horizontal = 8.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f),
-                )
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = if (isEmpty) emptyAction else "查看$title",
-                    tint = MaterialTheme.colorScheme.outline,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-            if (isEmpty) {
-                Text(
-                    text = emptyLine,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = emptyHint,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = emptyAction,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            } else {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    metrics.forEach { metric ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = metric.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = metric.value,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = metric.color,
-                            )
-                        }
-                    }
-                }
-            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                textAlign = TextAlign.Center,
+            )
+            PillarCompactLine(metric = firstLine, mutedColor = mutedColor)
+            PillarCompactLine(metric = secondLine, mutedColor = mutedColor)
         }
     }
+}
+
+@Composable
+private fun PillarCompactLine(
+    metric: PillarMetric,
+    mutedColor: Color,
+) {
+    Text(
+        text = buildAnnotatedString {
+            withStyle(SpanStyle(color = mutedColor)) {
+                append("${metric.label}: ")
+            }
+            withStyle(SpanStyle(color = metric.color, fontWeight = FontWeight.Medium)) {
+                append(metric.value)
+            }
+        },
+        style = MaterialTheme.typography.labelSmall,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        textAlign = TextAlign.Center,
+    )
 }
 
 /** A plain, honest empty state with exactly one way forward. */
@@ -1219,7 +1188,11 @@ private fun PillarCard(
  * measured and the style steps down a point at a time until it fits, bottoming out at 14sp.
  */
 @Composable
-private fun NetWorthAmount(text: String, modifier: Modifier = Modifier) {
+private fun NetWorthAmount(
+    text: String,
+    color: Color = Color.Unspecified,
+    modifier: Modifier = Modifier,
+) {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val base = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold)
@@ -1234,7 +1207,7 @@ private fun NetWorthAmount(text: String, modifier: Modifier = Modifier) {
             }
             base.copy(fontSize = size)
         }
-        Text(text = text, style = fitted, maxLines = 1, softWrap = false)
+        Text(text = text, style = fitted, color = color, maxLines = 1, softWrap = false)
     }
 }
 
@@ -1245,10 +1218,9 @@ private fun EmptyPanel(
     actionLabel: String,
     onAction: () -> Unit,
 ) {
-    Card(
+    NeuCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        cornerRadius = 16.dp,
     ) {
         Column(
             modifier = Modifier
@@ -1295,20 +1267,13 @@ private fun AccountRowCompact(
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = IconRegistry.resolve(account.icon),
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
+            NeuIconBadge(
+                icon = IconRegistry.resolve(account.icon),
+                tint = accent,
+                size = 38.dp,
+                cornerRadius = 12.dp,
+                iconSize = 19.dp,
+            )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(

@@ -61,7 +61,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -77,18 +76,20 @@ import com.qmgrjx.ledger.core.model.DEFAULT_BILLING_DAY
 import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.TransactionType
 import com.qmgrjx.ledger.core.ui.components.IconRegistry
+import com.qmgrjx.ledger.core.ui.components.NeuCard
+import com.qmgrjx.ledger.core.ui.components.NeuHeroCard
 import com.qmgrjx.ledger.core.ui.theme.LocalFinanceColors
+import com.qmgrjx.ledger.core.ui.theme.LocalNeuPalette
+import com.qmgrjx.ledger.core.ui.theme.QLedgerTokens
 import java.time.format.TextStyle
 import java.util.Locale
 
 /**
- * Yimu-inspired account sub-page:
- * - Balance hero with month inflow / outflow / net
+ * Per-account ledger sub-page:
+ * - Solid tonal balance hero card with month inflow / outflow / net
  * - Credit card billing block when applicable
- * - 记账 / 还款 / 转账 quick actions. Yimu has these three on its account page; this page
- *   only had the top-bar "+", so a card could show a debt with no way to pay it off here.
- * - Card accounts are grouped by statement cycle (2026年11月账单 / 待还 / 已还清), which is
- *   how a real card reads; every other account groups by month and then by day.
+ * - 记账 / 还款 / 转账 quick actions
+ * - Card accounts are grouped by statement cycle; other accounts group by month and day.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -195,19 +196,10 @@ fun AccountDetailScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "balance_hero") {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(
-                                    accent.copy(alpha = 0.20f),
-                                    MaterialTheme.colorScheme.surfaceContainerHigh,
-                                ),
-                            ),
-                        )
-                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                val neu = LocalNeuPalette.current
+                NeuHeroCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 22.dp,
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
@@ -218,23 +210,23 @@ fun AccountDetailScreen(
                             Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                                 Box(
                                     modifier = Modifier
-                                        .size(30.dp)
-                                        .clip(CircleShape)
-                                        .background(accent.copy(alpha = 0.18f)),
+                                        .size(32.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color.White.copy(alpha = 0.20f)),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
                                         imageVector = IconRegistry.resolve(account?.icon),
                                         contentDescription = null,
-                                        tint = accent,
-                                        modifier = Modifier.size(17.dp),
+                                        tint = neu.onHero,
+                                        modifier = Modifier.size(18.dp),
                                     )
                                 }
                                 Spacer(Modifier.width(8.dp))
                                 Text(
                                     text = if (state.isCreditCard) "当前欠款" else "当前余额",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = neu.onHeroMuted,
                                 )
                             }
                             if (state.showsRevolvingLimit && account != null) {
@@ -242,7 +234,7 @@ fun AccountDetailScreen(
                                 Text(
                                     text = "额度 ${account.creditLimit.format(account.currencyCode, hideAmount = state.hideAmounts)}",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = neu.onHeroMuted,
                                     maxLines = 2,
                                 )
                             }
@@ -257,17 +249,10 @@ fun AccountDetailScreen(
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
-                            color = if (!state.isCreditCard && (account?.balance?.isNegative == true)) {
-                                financeColors.expense
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
+                            color = neu.onHero,
                         )
 
                         if (state.showsRevolvingLimit && account != null) {
-                            // The bar reads 可用额度, not 已用额度: with nothing owed it is full,
-                            // which is the state a user wants confirmed at a glance. The used
-                            // ratio still drives the colour, so >80% used turns it red.
                             val available = state.creditBill?.availableCredit
                                 ?: (account.creditLimit - state.outstandingDebt).let {
                                     if (it.isNegative) Money.ZERO else it
@@ -285,13 +270,13 @@ fun AccountDetailScreen(
                                 Text(
                                     text = "可用额度",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = neu.onHeroMuted,
                                 )
                                 Text(
                                     text = available.format(state.currencyCode, hideAmount = state.hideAmounts),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Medium,
-                                    color = if (usedRatio > 0.8f) financeColors.expense else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (usedRatio > 0.8f) neu.heroExpenseAccent else neu.onHero,
                                     maxLines = 1,
                                 )
                             }
@@ -299,19 +284,16 @@ fun AccountDetailScreen(
                                 progress = { availableRatio },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(6.dp)
+                                    .height(7.dp)
                                     .clip(RoundedCornerShape(4.dp)),
-                                color = if (usedRatio > 0.8f) financeColors.expense else accent,
-                                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                // Material 3 leaves a 4dp gap plus a stop dot at the end of the
-                                // track. On a full bar that dot looks like a sliver of credit
-                                // still owed, so it is turned off and the track is continuous.
+                                color = if (usedRatio > 0.8f) neu.heroExpenseAccent else neu.onHero,
+                                trackColor = Color.Black.copy(alpha = 0.22f),
                                 gapSize = 0.dp,
                                 drawStopIndicator = {},
                             )
                         }
 
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                        HorizontalDivider(color = neu.onHero.copy(alpha = 0.18f))
 
                         FlowRow(
                             modifier = Modifier.fillMaxWidth(),
@@ -321,12 +303,14 @@ fun AccountDetailScreen(
                             HeroMetric(
                                 label = "${state.yearMonth.monthValue}月流入",
                                 value = state.monthInflow.format(state.currencyCode, hideAmount = state.hideAmounts),
-                                color = financeColors.income,
+                                color = neu.onHero,
+                                labelColor = neu.onHeroMuted,
                             )
                             HeroMetric(
                                 label = "${state.yearMonth.monthValue}月流出",
                                 value = state.monthOutflow.format(state.currencyCode, hideAmount = state.hideAmounts),
-                                color = financeColors.expense,
+                                color = neu.onHero,
+                                labelColor = neu.onHeroMuted,
                             )
                             HeroMetric(
                                 label = "净变动",
@@ -335,7 +319,8 @@ fun AccountDetailScreen(
                                     showSign = true,
                                     hideAmount = state.hideAmounts,
                                 ),
-                                color = if (state.monthNet.isNegative) financeColors.expense else financeColors.income,
+                                color = neu.onHero,
+                                labelColor = neu.onHeroMuted,
                                 alignEnd = true,
                             )
                         }
@@ -357,10 +342,9 @@ fun AccountDetailScreen(
                 // A card whose 额度 was never filled in still gets a readable block:
                 // we simply leave out 可用额度 instead of claiming a meaningless number.
                 item(key = "credit_bill") {
-                    Card(
+                    NeuCard(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                        cornerRadius = 16.dp,
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
@@ -502,10 +486,9 @@ fun AccountDetailScreen(
             val isEmpty = if (cycles != null) cycles.isEmpty() else state.dayGroups.isEmpty()
             if (isEmpty) {
                 item(key = "empty") {
-                    Card(
+                    NeuCard(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                        cornerRadius = 16.dp,
                     ) {
                         Column(
                             modifier = Modifier
@@ -856,10 +839,9 @@ private fun DayGroupCard(
     hideAmounts: Boolean,
     onEditTransaction: (Long) -> Unit,
 ) {
-    Card(
+    NeuCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        cornerRadius = 16.dp,
     ) {
         Column(modifier = Modifier.padding(vertical = 8.dp)) {
             Row(
@@ -1241,6 +1223,7 @@ private fun HeroMetric(
     label: String,
     value: String,
     color: Color,
+    labelColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     alignEnd: Boolean = false,
 ) {
     Column(
@@ -1250,7 +1233,7 @@ private fun HeroMetric(
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = labelColor,
             maxLines = 1,
         )
         Text(

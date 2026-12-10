@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -33,6 +32,8 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -50,10 +51,14 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -85,7 +90,11 @@ import com.qmgrjx.ledger.core.ui.charts.LabeledTrendBarChart
 import com.qmgrjx.ledger.core.ui.charts.LeaderLineDonutChart
 import com.qmgrjx.ledger.core.ui.charts.NetWorthLineChart
 import com.qmgrjx.ledger.core.ui.components.IconRegistry
+import com.qmgrjx.ledger.core.ui.components.NeuCard
+import com.qmgrjx.ledger.core.ui.components.NeuSegmentedControl
+import com.qmgrjx.ledger.core.ui.components.SyncFabVisibilityWithList
 import com.qmgrjx.ledger.core.ui.theme.LocalFinanceColors
+import com.qmgrjx.ledger.core.ui.theme.QLedgerTokens
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
@@ -95,6 +104,7 @@ import kotlin.math.roundToInt
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AnalyticsScreen(
+    onFabVisibilityChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: AnalyticsViewModel = hiltViewModel(),
 ) {
@@ -121,132 +131,84 @@ fun AnalyticsScreen(
         selectedBudgetIndex.coerceIn(0, (state.budgetProgressList.size - 1).coerceAtLeast(0)),
     )
     val listState = rememberLazyListState()
+    SyncFabVisibilityWithList(listState, onFabVisibilityChange)
     LaunchedEffect(state.rangeMode) {
         listState.scrollToItem(0)
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .statusBarsPadding(),
-    ) {
-        // Yimu-style clean single-line Top Tab Strip (zero horizontal scrolling)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                // 16dp, the same left edge as the period line and every card below. At 12dp
-                // the selected pill poked out past the content grid.
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                AnalyticsRangeMode.entries.forEach { mode ->
-                    val selected = state.rangeMode == mode
-                    Surface(
-                        onClick = { viewModel.setRangeMode(mode) },
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            Color.Transparent
-                        },
-                        modifier = Modifier.weight(1f),
+    Column(modifier = modifier.fillMaxSize()) {
+        TopAppBar(
+            title = {
+                Text(
+                    text = "统计",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
+            actions = {
+                IconButton(onClick = viewModel::toggleHideAmounts) {
+                    Icon(
+                        imageVector = if (state.hideAmounts) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                        contentDescription = if (state.hideAmounts) "显示金额" else "隐藏金额",
+                    )
+                }
+                Box {
+                    IconButton(onClick = { showOverflowMenu = true }) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "更多选项",
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showOverflowMenu,
+                        onDismissRequest = { showOverflowMenu = false },
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 2.dp, vertical = 8.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = mode.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.onPrimary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                maxLines = 1,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text("切换账本")
+                                    Text(
+                                        text = state.activeLedger?.name ?: "默认账本",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            },
+                            onClick = {
+                                showOverflowMenu = false
+                                showLedgerDialog = true
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text("预算管理")
+                                    Text(
+                                        text = if (state.budgetProgressList.isEmpty()) "添加每月预算，花超了会提醒" else "查看 ${state.budgetProgressList.size} 项预算",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            },
+                            onClick = {
+                                showOverflowMenu = false
+                                showBudgetSheet = true
+                            },
+                        )
                     }
                 }
-            }
+            },
+        )
 
-            Box {
-                IconButton(
-                    onClick = { showOverflowMenu = true },
-                    modifier = Modifier.size(36.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = "更多选项",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                DropdownMenu(
-                    expanded = showOverflowMenu,
-                    onDismissRequest = { showOverflowMenu = false },
-                ) {
-                    DropdownMenuItem(
-                        text = {
-                            Column {
-                                Text("切换账本")
-                                Text(
-                                    text = state.activeLedger?.name ?: "默认账本",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        },
-                        onClick = {
-                            showOverflowMenu = false
-                            showLedgerDialog = true
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Column {
-                                Text(if (state.hideAmounts) "显示金额" else "隐藏金额")
-                                Text(
-                                    text = if (state.hideAmounts) "现在是 ****，点一下恢复正常" else "出门在外用，把金额都变成 ****",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        },
-                        onClick = {
-                            viewModel.toggleHideAmounts()
-                            showOverflowMenu = false
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Column {
-                                Text("预算管理")
-                                Text(
-                                    text = if (state.budgetProgressList.isEmpty()) "添加每月预算，花超了会提醒" else "查看 ${state.budgetProgressList.size} 项预算",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        },
-                        onClick = {
-                            showOverflowMenu = false
-                            showBudgetSheet = true
-                        },
-                    )
-                }
-            }
-        }
+        NeuSegmentedControl(
+            items = AnalyticsRangeMode.entries,
+            selectedItem = state.rangeMode,
+            onSelect = viewModel::setRangeMode,
+            labelFor = { it.label },
+            modifier = Modifier.padding(horizontal = QLedgerTokens.PageHorizontalPadding, vertical = 6.dp),
+        )
 
         // Period stepper: month and year are the only modes that step a period.
         if (state.rangeMode == AnalyticsRangeMode.MONTH || state.rangeMode == AnalyticsRangeMode.YEAR) {
@@ -295,10 +257,15 @@ fun AnalyticsScreen(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(
+                start = QLedgerTokens.PageHorizontalPadding,
+                end = QLedgerTokens.PageHorizontalPadding,
+                top = 6.dp,
+                bottom = QLedgerTokens.FabListBottomPadding,
+            ),
+            verticalArrangement = Arrangement.spacedBy(QLedgerTokens.CardSpacing),
         ) {
-            // Card 1: Trend Bar Chart + 2x2 Summary Metrics (Yimu top card)
+            // Card 1: Trend Bar Chart + 2x2 Summary Metrics
             item(key = "trend_card") {
                 val trendTitle = when (state.rangeMode) {
                     AnalyticsRangeMode.DAILY -> "近${state.dailyWindowDays}日走势"
@@ -317,10 +284,9 @@ fun AnalyticsScreen(
                 val peakScaled = state.trendBuckets.maxOfOrNull { it.value } ?: 0L
                 val hasTrendData = peakScaled > 0L
 
-                Card(
+                NeuCard(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    cornerRadius = 16.dp,
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
@@ -530,10 +496,9 @@ fun AnalyticsScreen(
                     total.format(state.summary.currencyCode, hideAmount = state.hideAmounts)
                 }
 
-                Card(
+                NeuCard(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    cornerRadius = 16.dp,
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
@@ -714,12 +679,11 @@ fun AnalyticsScreen(
                 }
             }
 
-            // Card 3: Budget Ratio Ring Card (Yimu third card, long budget table moved to L2 sheet)
+            // Card 3: Budget Ratio Ring Card (detailed budget list lives in L2 sheet)
             item(key = "budget_ring_card") {
-                Card(
+                NeuCard(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    cornerRadius = 16.dp,
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
@@ -899,10 +863,9 @@ fun AnalyticsScreen(
             if (state.rangeMode != AnalyticsRangeMode.DAILY) {
                 item(key = "top_categories_preview") {
                     val topItems = state.categoryStats.take(4)
-                    Card(
+                    NeuCard(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                        cornerRadius = 16.dp,
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
@@ -963,10 +926,9 @@ fun AnalyticsScreen(
                 val latest = snapshots.lastOrNull()
                 val distinctDays = snapshots.map { it.dateEpochDay }.distinct().size
                 val enoughHistory = distinctDays >= 4
-                Card(
+                NeuCard(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    cornerRadius = 16.dp,
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),

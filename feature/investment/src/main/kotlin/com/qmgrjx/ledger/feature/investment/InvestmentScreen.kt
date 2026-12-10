@@ -67,8 +67,12 @@ import com.qmgrjx.ledger.core.model.FxRate
 import com.qmgrjx.ledger.core.model.Holding
 import com.qmgrjx.ledger.core.model.MarketType
 import com.qmgrjx.ledger.core.model.Money
+import com.qmgrjx.ledger.core.ui.components.NeuCard
+import com.qmgrjx.ledger.core.ui.components.NeuHeroCard
 import com.qmgrjx.ledger.core.ui.theme.FinanceColors
 import com.qmgrjx.ledger.core.ui.theme.LocalFinanceColors
+import com.qmgrjx.ledger.core.ui.theme.LocalNeuPalette
+import com.qmgrjx.ledger.core.ui.theme.QLedgerTokens
 import kotlinx.coroutines.delay
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -345,116 +349,108 @@ private fun MarketTabStrip(
 
 @Composable
 private fun PortfolioHero(state: InvestmentUiState) {
-    val financeColors = LocalFinanceColors.current
+    val neu = LocalNeuPalette.current
     val ov = state.overview
-    // Nothing gained or lost is not a loss: keep zero in plain text colour so an empty portfolio
-    // does not flash red at someone who has simply not recorded a holding yet.
-    val pnlColor = if (ov.totalPnL.isZero) {
-        MaterialTheme.colorScheme.onSurface
-    } else {
-        pnlColorFor(ov.totalPnL, financeColors)
+    val pnlAccent = when {
+        ov.totalPnL.isZero -> neu.onHero
+        ov.totalPnL.isPositive -> neu.heroIncomeAccent
+        else -> neu.heroExpenseAccent
     }
 
-    Card(
+    NeuHeroCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-        ),
+        cornerRadius = 22.dp,
     ) {
-        Column(modifier = Modifier.padding(18.dp)) {
-            Text(
-                text = buildString {
-                    append(state.selectedMarket?.displayNameZh ?: "全部持仓")
-                    append(" 总市值（")
-                    append(ov.baseCurrency)
-                    append("）")
-                },
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = amountText(ov.totalMarketValue, ov.baseCurrency, hideAmount = state.hideAmounts),
-                style = MaterialTheme.typography.displaySmall,
-            )
-            Spacer(Modifier.height(12.dp))
-            // Height(IntrinsicSize.Max) makes the two tiles share the taller height. At font_scale
-            // 1.3 「总盈亏（含分红）」 wraps to two lines while 「投入成本」 stays on one, and two
-            // cards of different heights side by side look like a layout bug.
-            Row(
+        Text(
+            text = buildString {
+                append(state.selectedMarket?.displayNameZh ?: "全部持仓")
+                append(" 总市值（")
+                append(ov.baseCurrency)
+                append("）")
+            },
+            style = MaterialTheme.typography.labelLarge,
+            color = neu.onHeroMuted,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = amountText(ov.totalMarketValue, ov.baseCurrency, hideAmount = state.hideAmounts),
+            style = MaterialTheme.typography.displaySmall,
+            color = neu.onHero,
+        )
+        Spacer(Modifier.height(14.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Max),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Surface(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Max),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    .weight(1f)
+                    .fillMaxHeight(),
+                shape = RoundedCornerShape(14.dp),
+                color = neu.heroPillBg,
             ) {
-                Surface(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.85f),
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text(
-                            "总盈亏（含分红）",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = amountText(
-                                money = ov.totalPnL,
-                                currencyCode = ov.baseCurrency,
-                                showSign = true,
-                                hideAmount = state.hideAmounts,
-                            ),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = pnlColor,
-                        )
-                        Text(
-                            text = percentText(ov.returnRatePercent),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = pnlColor,
-                        )
-                    }
-                }
-                Surface(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.85f),
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text(
-                            "投入成本",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = amountText(ov.totalCostBasis, ov.baseCurrency, hideAmount = state.hideAmounts),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = "分红 ${amountText(ov.totalDividends, ov.baseCurrency, hideAmount = state.hideAmounts)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(
+                        "总盈亏（含分红）",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = neu.onHeroMuted,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = amountText(
+                            money = ov.totalPnL,
+                            currencyCode = ov.baseCurrency,
+                            showSign = true,
+                            hideAmount = state.hideAmounts,
+                        ),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = pnlAccent,
+                    )
+                    Text(
+                        text = percentText(ov.returnRatePercent),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = pnlAccent,
+                    )
                 }
             }
-            if (state.hasForeignHoldings) {
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = "里面有外币持仓，上面这些数已经按当前汇率换成 ${ov.baseCurrency} 算好了。",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                shape = RoundedCornerShape(14.dp),
+                color = neu.heroPillBg,
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(
+                        "投入成本",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = neu.onHeroMuted,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = amountText(ov.totalCostBasis, ov.baseCurrency, hideAmount = state.hideAmounts),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = neu.onHero,
+                    )
+                    Text(
+                        text = "分红 ${amountText(ov.totalDividends, ov.baseCurrency, hideAmount = state.hideAmounts)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = neu.onHeroMuted,
+                    )
+                }
             }
+        }
+        if (state.hasForeignHoldings) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "里面有外币持仓，上面这些数已经按当前汇率换成 ${ov.baseCurrency} 算好了。",
+                style = MaterialTheme.typography.labelMedium,
+                color = neu.onHeroMuted,
+            )
         }
     }
 }
@@ -651,10 +647,9 @@ private fun EmptyShell(
     secondaryLabel: String? = null,
     onSecondary: (() -> Unit)? = null,
 ) {
-    Card(
+    NeuCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        cornerRadius = 16.dp,
     ) {
         Column(
             modifier = Modifier
@@ -720,12 +715,10 @@ private fun HoldingCard(
         )
     }
 
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    NeuCard(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = 16.dp,
+        onClick = onClick,
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             // Name, then the number that matters most: this holding's gain or loss.

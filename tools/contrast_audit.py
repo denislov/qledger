@@ -1,8 +1,8 @@
-"""Contrast audit for the QLedger palettes.
+"""Contrast audit for the QLedger Vibrant Soft-UI palettes.
 
-Checks the pairings that actually occur on screen, including the two-stop banner
-gradients which blend primaryContainer 85% into secondaryContainer 55% on top of
-the background. Run:  python tools/contrast_audit.py
+Checks text pairings across light / dark / OLED backgrounds, raised Soft-UI cards,
+and the vibrant jewel-toned NeuHeroCard (heroStart, heroEnd, and recessed heroPillBg).
+Run:  python tools/contrast_audit.py
 """
 
 def hex_rgb(h):
@@ -35,33 +35,33 @@ LIGHT = {
     "EMERALD": dict(
         primary="#0E7C66", on_primary="#FFFFFF", primary_container="#CFF5EA",
         on_primary_container="#00251C", secondary_container="#CBE4DB",
-        on_secondary_container="#0B241E", background="#F6FAF8", surface="#F6FAF8",
-        on_surface="#0F1513", on_surface_variant="#46534E", outline="#6F7B76",
-        scl="#FFFFFF", scl2="#EFF5F2", sch="#DFE9E5",
+        on_secondary_container="#0B241E", background="#EEF3F1", surface="#EEF3F1",
+        on_surface="#0F1513", on_surface_variant="#43504B", outline="#68746F",
+        scl="#FFFFFF", scl2="#F6FAF8", sch="#DAE5E0",
         expense="#B81D1D", income="#0B6E5A", transfer="#1B5BBF",
     ),
     "SAPPHIRE": dict(
         primary="#1B5BBF", on_primary="#FFFFFF", primary_container="#D8E4FF",
         on_primary_container="#001A43", secondary_container="#CCDAF2",
-        on_secondary_container="#111C2B", background="#F8F9FD", surface="#F8F9FD",
-        on_surface="#111318", on_surface_variant="#44474F", outline="#74777F",
-        scl="#FFFFFF", scl2="#EFF1F8", sch="#E0E4EF",
+        on_secondary_container="#111C2B", background="#EFF2F8", surface="#EFF2F8",
+        on_surface="#111318", on_surface_variant="#42454D", outline="#6D7078",
+        scl="#FFFFFF", scl2="#F7F9FD", sch="#DAE1EE",
         expense="#B81D1D", income="#0B6E5A", transfer="#1B5BBF",
     ),
     "AMBER": dict(
         primary="#9A5B00", on_primary="#FFFFFF", primary_container="#FFDDB7",
         on_primary_container="#2E1500", secondary_container="#F7D3B3",
-        on_secondary_container="#2A1706", background="#FFFBF7", surface="#FFFBF7",
-        on_surface="#1E1913", on_surface_variant="#4E453C", outline="#80766A",
-        scl="#FFFFFF", scl2="#FBF2E9", sch="#EFE5DA",
+        on_secondary_container="#2A1706", background="#F5EFE8", surface="#F5EFE8",
+        on_surface="#1E1913", on_surface_variant="#4B4239", outline="#786E62",
+        scl="#FFFFFF", scl2="#FCF8F3", sch="#E4D8C8",
         expense="#B81D1D", income="#0B6E5A", transfer="#1B5BBF",
     ),
     "ROSE": dict(
         primary="#B52B4F", on_primary="#FFFFFF", primary_container="#FFD9DF",
         on_primary_container="#400014", secondary_container="#F3D4DC",
-        on_secondary_container="#2C151A", background="#FFFBFA", surface="#FFFBFA",
-        on_surface="#1F1517", on_surface_variant="#524347", outline="#837377",
-        scl="#FFFFFF", scl2="#FDF1F2", sch="#F4E3E5",
+        on_secondary_container="#2C151A", background="#F6EEF0", surface="#F6EEF0",
+        on_surface="#1F1517", on_surface_variant="#4E3F43", outline="#7A6B6F",
+        scl="#FFFFFF", scl2="#FCF7F8", sch="#E5D5D9",
         expense="#B81D1D", income="#0B6E5A", transfer="#1B5BBF",
     ),
 }
@@ -123,20 +123,28 @@ TEXT_RULES = [
 failures = []
 
 
-def check(scheme_name, pal, banner_a, banner_b, surfaces):
+def check(scheme_name, pal, is_dark, is_oled, surfaces):
     for label, fg_key, bg_key, minimum in TEXT_RULES:
         ratio = contrast(hex_rgb(pal[fg_key]), hex_rgb(pal[bg_key]))
         if ratio < minimum:
             failures.append(f"{scheme_name}/{label}: {ratio:.2f} < {minimum} ({pal[fg_key]} on {pal[bg_key]})")
-    # banner gradient stops, and money colours drawn on top of them
-    money_keys = ["on_surface", "on_surface_variant", "expense", "income"]
-    for stop_name, stop in (("banner start", banner_a), ("banner end", banner_b)):
-        for key in money_keys:
-            ratio = contrast(hex_rgb(pal[key]), stop)
-            if ratio < 4.5:
-                failures.append(
-                    f"{scheme_name}/{key} on {stop_name} #{''.join('%02X' % c for c in stop)}: {ratio:.2f} < 4.5"
-                )
+    # NeuHeroCard: jewel-toned primary (light) / primary_container (dark/OLED) with onHero text
+    if is_dark:
+        hero_start = hex_rgb(pal["primary_container"])
+        hero_end = blend(hex_rgb("#000000"), hero_start, 0.42 if is_oled else 0.30)
+        on_hero = hex_rgb(pal["on_primary_container"])
+        pill_bg = blend(hex_rgb("#000000"), hero_start, 0.24)
+    else:
+        hero_start = hex_rgb(pal["primary"])
+        hero_end = blend(hex_rgb("#061614"), hero_start, 0.22)
+        on_hero = hex_rgb(pal["on_primary"])
+        pill_bg = blend(hex_rgb("#000000"), hero_start, 0.16)
+    for stop_name, stop in (("heroStart", hero_start), ("heroEnd", hero_end), ("heroPill", pill_bg)):
+        ratio = contrast(on_hero, stop)
+        if ratio < 4.5:
+            failures.append(
+                f"{scheme_name}/onHero on {stop_name} #{''.join('%02X' % c for c in stop)}: {ratio:.2f} < 4.5"
+            )
     # surfaces must stay distinguishable from one another in the OLED ramp
     for surface in surfaces:
         ratio = contrast(hex_rgb(pal["on_surface"]), hex_rgb(surface))
@@ -144,31 +152,18 @@ def check(scheme_name, pal, banner_a, banner_b, surfaces):
             failures.append(f"{scheme_name}/on_surface on {surface}: {ratio:.2f} < 7.0")
 
 
-def banner_stops(pal):
-    bg = hex_rgb(pal["background"])
-    start = blend(hex_rgb(pal["primary_container"]), bg, 0.85)
-    mid = blend(hex_rgb(pal["secondary_container"]), bg, 0.55)
-    # worst case along a linearGradient is one of the two stops
-    return start, mid
-
-
 for name, pal in LIGHT.items():
-    a, b = banner_stops(pal)
-    check("light/" + name, pal, a, b, ["#FFFFFF", "#FDFDFD"])
-    for extra in (["#FFFFFF", pal["scl2"]]):
-        check("light/" + name, pal, a, b, [])
+    check("light/" + name, pal, False, False, ["#FFFFFF", "#FDFDFD"])
 
 for name, pal in DARK.items():
-    a, b = banner_stops(pal)
-    check("dark/" + name, pal, a, b, [])
+    check("dark/" + name, pal, True, False, [])
 
 # OLED: keep the dark ink, replace surfaces with the black ramp
 for name, pal in DARK.items():
     oled = dict(pal)
     oled["background"] = "#000000"
     oled["surface"] = "#000000"
-    check("oled/" + name, oled, blend(hex_rgb(oled["primary_container"]), hex_rgb("#000000"), 0.85),
-          blend(hex_rgb(oled["secondary_container"]), hex_rgb("#000000"), 0.55), OLED_SURFACES)
+    check("oled/" + name, oled, True, True, OLED_SURFACES)
 
 if failures:
     print("CONTRAST FAILURES (%d)" % len(failures))
@@ -176,7 +171,8 @@ if failures:
         print("  -", f)
     raise SystemExit(1)
 
-print("All contrast checks passed for 4 light, 4 dark and 4 OLED palettes.")
+print("All contrast checks passed for 4 light, 4 dark and 4 OLED Vibrant Soft-UI palettes.")
 for name, pal in LIGHT.items():
-    a, b = banner_stops(pal)
-    print(f"  light/{name}: banner worst={min(contrast(hex_rgb(pal[k]), s) for k in ('on_surface','on_surface_variant','expense','income') for s in (a,b)):.2f}")
+    hero_start = hex_rgb(pal["primary"])
+    on_hero = hex_rgb(pal["on_primary"])
+    print(f"  light/{name}: onHero on heroStart={contrast(on_hero, hero_start):.2f}, primary on bg={contrast(hero_start, hex_rgb(pal['background'])):.2f}")

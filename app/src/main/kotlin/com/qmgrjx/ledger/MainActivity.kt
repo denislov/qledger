@@ -5,11 +5,14 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
@@ -83,6 +86,7 @@ import com.qmgrjx.ledger.core.model.SecuritySettings
 import com.qmgrjx.ledger.core.model.UserPreferences
 import com.qmgrjx.ledger.core.security.BiometricAuthHelper
 import com.qmgrjx.ledger.core.security.CryptoBox
+import com.qmgrjx.ledger.core.ui.components.NeuFab
 import com.qmgrjx.ledger.core.ui.components.QLedgerBottomBar
 import com.qmgrjx.ledger.core.model.AutomationEntry
 import com.qmgrjx.ledger.core.model.AutomationLanding
@@ -517,6 +521,12 @@ private fun QLedgerRoot(
     val currentRoute = backStackEntry?.destination?.route
     val currentTab = QLedgerTab.entries.firstOrNull { it.route == currentRoute }
     val showBottomChrome = currentTab != null
+    val showFabForTab = currentTab != null && currentTab != QLedgerTab.SETTINGS
+    var fabVisible by remember { mutableStateOf(true) }
+
+    LaunchedEffect(currentTab) {
+        fabVisible = true
+    }
 
     val openEditor: () -> Unit = { navController.navigate("editor?txId=-1") }
     // Same editor, but started on a specific account: 记一笔 from an account's own page has to
@@ -560,16 +570,26 @@ private fun QLedgerRoot(
     }
 
     Scaffold(
-        // Edge-to-edge is handled per screen: every tab draws a TopAppBar (which consumes the
-        // status-bar inset) or applies its own statusBarsPadding. Applying the inset here as
-        // well would stack a second status bar's worth of empty space above every header.
+        // Edge-to-edge is handled per screen: every top-level tab draws a standard TopAppBar
+        // (which consumes the status-bar inset), so the shell adds no top inset of its own.
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             currentTab?.let { tab ->
                 QLedgerBottomBar(
                     selectedTab = tab,
                     onSelectTab = { target -> navController.switchTab(target) },
-                    onAddRecord = openEditor,
+                )
+            }
+        },
+        floatingActionButton = {
+            AnimatedVisibility(
+                visible = showFabForTab && fabVisible,
+                enter = scaleIn(tween(180)) + fadeIn(tween(180)),
+                exit = scaleOut(tween(150)) + fadeOut(tween(150)),
+            ) {
+                NeuFab(
+                    onClick = openEditor,
+                    contentDescription = "记一笔",
                 )
             }
         },
@@ -577,10 +597,8 @@ private fun QLedgerRoot(
         NavHost(
             navController = navController,
             startDestination = QLedgerTab.LEDGER.route,
-            // Each tab owns its own status-bar inset: 明细 / 资产 draw a TopAppBar (which
-            // consumes it), 统计 applies statusBarsPadding, and 我的 reserves 48dp at the top of
-            // its list. Padding here would stack a second bar's worth of space on all three,
-            // so the shell deliberately adds neither top inset nor extra top padding.
+            // Every top-level tab draws a standard TopAppBar that consumes the status-bar inset;
+            // only the bottom bar padding belongs to the shell.
             modifier = if (showBottomChrome) {
                 Modifier.padding(bottom = innerPadding.calculateBottomPadding())
             } else {
@@ -598,6 +616,7 @@ private fun QLedgerRoot(
                         navController.navigate("editor?txId=$txId")
                     },
                     onAddTransaction = openEditor,
+                    onFabVisibilityChange = { fabVisible = it },
                 )
             }
             composable(QLedgerTab.ASSETS.route) {
@@ -607,6 +626,7 @@ private fun QLedgerRoot(
                     // Wires the 报销 card and the whole-screen empty state to the editor; without
                     // it those two primary buttons render but do nothing.
                     onAddTransaction = openEditor,
+                    onFabVisibilityChange = { fabVisible = it },
                 )
             }
             composable(
@@ -642,7 +662,9 @@ private fun QLedgerRoot(
                 )
             }
             composable(QLedgerTab.ANALYTICS.route) {
-                AnalyticsScreen()
+                AnalyticsScreen(
+                    onFabVisibilityChange = { fabVisible = it },
+                )
             }
             composable(QLedgerTab.SETTINGS.route) {
                 SettingsScreen(

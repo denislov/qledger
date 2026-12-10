@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -59,7 +60,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -72,7 +72,14 @@ import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.TransactionDetail
 import com.qmgrjx.ledger.core.model.TransactionType
 import com.qmgrjx.ledger.core.ui.components.IconRegistry
+import com.qmgrjx.ledger.core.ui.components.NeuCard
+import com.qmgrjx.ledger.core.ui.components.NeuHeroCard
+import com.qmgrjx.ledger.core.ui.components.NeuHeroMetricPill
+import com.qmgrjx.ledger.core.ui.components.NeuIconBadge
+import com.qmgrjx.ledger.core.ui.components.SyncFabVisibilityWithList
 import com.qmgrjx.ledger.core.ui.theme.LocalFinanceColors
+import com.qmgrjx.ledger.core.ui.theme.LocalNeuPalette
+import com.qmgrjx.ledger.core.ui.theme.QLedgerTokens
 import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneId
@@ -85,12 +92,16 @@ import java.util.Locale
 fun LedgerScreen(
     onEditTransaction: (Long) -> Unit,
     onAddTransaction: () -> Unit = {},
+    onFabVisibilityChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: LedgerViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val listState = rememberLazyListState()
     var showLedgerMenu by remember { mutableStateOf(false) }
     var showSearchBar by remember { mutableStateOf(false) }
+
+    SyncFabVisibilityWithList(listState, onFabVisibilityChange)
 
     val hasAnything = state.dayGroups.isNotEmpty()
 
@@ -200,9 +211,15 @@ fun LedgerScreen(
         }
 
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(
+                start = QLedgerTokens.PageHorizontalPadding,
+                end = QLedgerTokens.PageHorizontalPadding,
+                top = 4.dp,
+                bottom = QLedgerTokens.FabListBottomPadding,
+            ),
+            verticalArrangement = Arrangement.spacedBy(QLedgerTokens.CardSpacing),
         ) {
             if (state.isSearching) {
                 item(key = "search_summary") {
@@ -346,12 +363,11 @@ private fun SearchSummaryCard(
     onClear: () -> Unit,
 ) {
     val financeColors = LocalFinanceColors.current
-    Card(
+    NeuCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        cornerRadius = 16.dp,
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(QLedgerTokens.CardPadding)) {
             Text(
                 text = if (matchCount > 0) "「$query」找到 $matchCount 笔" else "「$query」没有找到",
                 style = MaterialTheme.typography.titleSmall,
@@ -405,80 +421,80 @@ private fun MonthSummaryCard(
     onPreviousMonth: () -> Unit,
     onNextMonth: () -> Unit,
 ) {
-    val financeColors = LocalFinanceColors.current
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
-                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
-                    ),
-                ),
-            )
-            .padding(horizontal = 18.dp, vertical = 16.dp),
+    val neu = LocalNeuPalette.current
+    NeuHeroCard(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = 22.dp,
     ) {
-        Column {
-            // Month stepper gets its own line so nothing is squeezed at larger text sizes.
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onPreviousMonth, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "上月", modifier = Modifier.size(20.dp))
-                    }
-                    Text(
-                        text = "${yearMonth.year}年${yearMonth.monthValue}月",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
+        // Month stepper gets its own line so nothing is squeezed at larger text sizes.
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onPreviousMonth, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                        contentDescription = "上月",
+                        tint = neu.onHero,
+                        modifier = Modifier.size(20.dp),
                     )
-                    IconButton(onClick = onNextMonth, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "下月", modifier = Modifier.size(20.dp))
-                    }
                 }
                 Text(
-                    text = if (recordCount > 0) "共 $recordCount 笔" else "还没有记录",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = "${yearMonth.year}年${yearMonth.monthValue}月",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = neu.onHero,
                     maxLines = 1,
                 )
+                IconButton(onClick = onNextMonth, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = "下月",
+                        tint = neu.onHero,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
-
-            Spacer(Modifier.height(8.dp))
             Text(
-                text = "本月支出",
+                text = if (recordCount > 0) "共 $recordCount 笔" else "还没有记录",
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = summary.totalExpense.format(summary.currencyCode, hideAmount = hideAmounts),
-                style = MaterialTheme.typography.displaySmall,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = neu.onHeroMuted,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-
-            Spacer(Modifier.height(12.dp))
-            // Stacked rather than side-by-side: two long numbers in two columns cannot both
-            // fit at font_scale 1.3 without one of them being clipped.
-            StatLine(
-                label = "本月收入",
-                value = summary.totalIncome.format(summary.currencyCode, hideAmount = hideAmounts),
-                valueColor = financeColors.income,
-            )
-            Spacer(Modifier.height(6.dp))
-            StatLine(
-                label = "本月结余",
-                value = summary.netFlow.format(summary.currencyCode, showSign = true, hideAmount = hideAmounts),
-                valueColor = MaterialTheme.colorScheme.onSurface,
             )
         }
+
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = "本月支出",
+            style = MaterialTheme.typography.labelMedium,
+            color = neu.onHeroMuted,
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = summary.totalExpense.format(summary.currencyCode, hideAmount = hideAmounts),
+            style = MaterialTheme.typography.displaySmall,
+            color = neu.onHero,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+
+        Spacer(Modifier.height(14.dp))
+        // Recessed translucent pills preserve high contrast across every palette and never clip.
+        NeuHeroMetricPill(
+            label = "本月收入",
+            value = summary.totalIncome.format(summary.currencyCode, hideAmount = hideAmounts),
+            accentDot = neu.heroIncomeAccent,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(8.dp))
+        NeuHeroMetricPill(
+            label = "本月结余",
+            value = summary.netFlow.format(summary.currencyCode, showSign = true, hideAmount = hideAmounts),
+            accentDot = if (summary.netFlow.isNegative) neu.heroExpenseAccent else neu.onHero.copy(alpha = 0.7f),
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 
@@ -539,10 +555,9 @@ private fun MonthCalendarCard(
         if (YearMonth.from(now) == yearMonth) now.dayOfMonth else null
     }
 
-    Card(
+    NeuCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        cornerRadius = 16.dp,
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Text(
@@ -726,10 +741,9 @@ private fun EmptyStateContainer(
     secondaryLabel: String? = null,
     onSecondary: (() -> Unit)? = null,
 ) {
-    Card(
+    NeuCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        cornerRadius = 16.dp,
     ) {
         Column(
             modifier = Modifier
@@ -737,20 +751,13 @@ private fun EmptyStateContainer(
                 .padding(horizontal = 20.dp, vertical = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(26.dp),
-                )
-            }
+            NeuIconBadge(
+                icon = icon,
+                tint = MaterialTheme.colorScheme.primary,
+                size = 56.dp,
+                cornerRadius = 18.dp,
+                iconSize = 26.dp,
+            )
             Spacer(Modifier.height(14.dp))
             Text(
                 text = title,
@@ -792,12 +799,9 @@ private fun ThinMonthHint(
     count: Int,
     onAddTransaction: () -> Unit,
 ) {
-    Card(
+    NeuCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-        ),
+        cornerRadius = 16.dp,
     ) {
         Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 20.dp)) {
             Text(
@@ -834,10 +838,9 @@ private fun DayTransactionCard(
     onClickItem: (Long) -> Unit,
 ) {
     val weekLabel = group.date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.CHINA)
-    Card(
+    NeuCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        cornerRadius = 16.dp,
     ) {
         Column(modifier = Modifier.padding(vertical = 8.dp)) {
             FlowRow(
@@ -960,20 +963,13 @@ private fun TransactionRow(
             .padding(horizontal = 16.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(iconColor.copy(alpha = 0.14f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = IconRegistry.resolve(iconKey),
-                contentDescription = null,
-                tint = iconColor,
-                modifier = Modifier.size(21.dp),
-            )
-        }
+        NeuIconBadge(
+            icon = IconRegistry.resolve(iconKey),
+            tint = iconColor,
+            size = 40.dp,
+            cornerRadius = 13.dp,
+            iconSize = 20.dp,
+        )
 
         Spacer(Modifier.width(12.dp))
 
