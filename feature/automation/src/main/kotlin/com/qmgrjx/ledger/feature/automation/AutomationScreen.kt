@@ -361,8 +361,7 @@ fun AutomationScreen(
                         item(key = "intro_drafts") {
                             IntroCard(
                                 icon = Icons.Rounded.TaskAlt,
-                                text = "自动认出来的账目先放在这里，你点确认才会真正记进账本；" +
-                                    "也可以用一句话、一段语音或一张小票直接记。",
+                                text = "自动认出来的账目先放在这里，你点确认才会真正记进账本。",
                             )
                         }
 
@@ -378,7 +377,7 @@ fun AutomationScreen(
                                 },
                             ) {
                                 Text(
-                                    text = "把「午饭 38，打车 26」这样一句话说出来或打出来，帮你分成一条条账目。",
+                                    text = "把「午饭 38，打车 26」说出来，帮你分成一条条账目。",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -513,7 +512,7 @@ fun AutomationScreen(
                         item(key = "intro_import") {
                             IntroCard(
                                 icon = Icons.Rounded.Description,
-                                text = "把微信、支付宝或银行 App 里的账单搬进账本，也可以把账本导出成表格留个底。",
+                                text = "把别处的账单搬进来，也可以把账本导出留个底。",
                             )
                         }
 
@@ -524,15 +523,14 @@ fun AutomationScreen(
                                 subtitle = "微信、支付宝、银行 App 里导出的对账单",
                             ) {
                                 Text(
-                                    text = "微信、支付宝和银行 App 里导出的对账单都能读，导入时会自动跳过已经记过的记录。",
+                                    text = "重复导入不会记两遍。",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
 
                                 Disclosure(collapsedLabel = "能读哪些文件？点开看看") {
                                     Text(
-                                        text = "能读两种表格：一种是最常见的 .csv 纯文本表格，微信和支付宝导出的就是它；" +
-                                            "另一种是 Excel 的 .xlsx。文件拿来直接用就行，不用你做任何设置。",
+                                        text = ".csv、.xlsx、.xls 都能读，一木导出的也认。",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -556,7 +554,7 @@ fun AutomationScreen(
                                 val preview = state.importPreview
                                 if (preview == null) {
                                     InlineHint(
-                                        text = "还没有选文件。选好之后，这里会先给你看读到了什么，确认才会记进账本。",
+                                        text = "还没有选文件。选好后先给你看预览，确认才会记账。",
                                     )
                                 } else {
                                     HorizontalDivider()
@@ -679,11 +677,6 @@ fun AutomationScreen(
                                         style = MaterialTheme.typography.bodyLarge,
                                         fontWeight = FontWeight.Medium,
                                     )
-                                    Text(
-                                        text = "一个表格文件，用 Excel、WPS 或 Numbers 都能打开。",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
                                     FilledTonalButton(onClick = { csvExporter.launch("账本导出.csv") }) {
                                         Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(6.dp))
@@ -713,13 +706,12 @@ fun AutomationScreen(
 
                                 Disclosure(collapsedLabel = "导出的文件长什么样？点开看看") {
                                     Text(
-                                        text = "导出的表格是通用的 .csv 格式，第一行是表头，一条账目一行，" +
-                                            "任何表格软件都能打开。",
+                                        text = ".csv：第一行表头，一条账目一行。",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     Text(
-                                        text = "备份数据是 .json 格式，保留了更多细节，适合原样导回来或者换到别的软件。",
+                                        text = ".json：内容更全，原样导回来不会丢东西。",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -744,7 +736,7 @@ fun AutomationScreen(
                                 subtitle = "打开系统的辅助功能即可，不用额外装工具",
                             ) {
                                 Text(
-                                    text = "在微信、支付宝、云闪付付款完成的那一页认出金额，自动生成一条账目。",
+                                    text = "在微信、支付宝、云闪付付款完成的那一页认出金额，自动记一笔。",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -778,7 +770,7 @@ fun AutomationScreen(
                                             style = MaterialTheme.typography.bodyMedium,
                                         )
                                         Text(
-                                            text = "打开后不再逐条问你，适合已经用顺手了的人。",
+                                            text = "打开后不再逐条问你。",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -790,7 +782,7 @@ fun AutomationScreen(
                                 }
 
                                 InlineHint(
-                                    text = "想先看看效果？可以试记一笔，会生成一条「瑞幸咖啡 ¥19.90」的示例账目。",
+                                    text = "试记一笔「瑞幸咖啡 ¥19.90」，看看认出来是什么样。",
                                     actionLabel = "试一下",
                                     onAction = viewModel::simulateWeChatPaymentCapture,
                                 )
@@ -811,8 +803,7 @@ fun AutomationScreen(
                                 },
                             ) {
                                 Text(
-                                    text = "比上面的方式读得更全：银行短信、各家 App 的付款通知都能认出来，" +
-                                        "也不用一直挂着辅助功能。",
+                                    text = "银行短信、付款通知都能认出来，不用一直开着辅助功能。",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -837,18 +828,7 @@ fun AutomationScreen(
 
                                 if (!ready) {
                                     Text(
-                                        text = "现在：还没有额外授权，这一项用不了。",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Text(
-                                        text = "怎么做：先在手机上装好那个帮手工具并打开它，回来点「去授权」，" +
-                                            "在弹出的小窗里选允许。",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Text(
-                                        text = "做完以后：这一行会变成已开启，银行短信和付款通知会自动变成账目。",
+                                        text = "先装上授权工具并打开它，回来点「去授权」。",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -861,7 +841,7 @@ fun AutomationScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text("开启深度识别", style = MaterialTheme.typography.bodyMedium)
                                         Text(
-                                            text = "打开后才会去读付款通知，关掉就完全不动。",
+                                            text = "打开后才去读付款通知，关掉就完全不动。",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -883,8 +863,7 @@ fun AutomationScreen(
                                 )
                                 Disclosure(collapsedLabel = "想自己指定授权方式？点开看看") {
                                     Text(
-                                        text = "手机上有两种常见的授权方式（Shizuku、Root）。不确定就选自动，" +
-                                            "本应用会自己挑能用的那一种。",
+                                        text = "不确定就选自动，本应用会自己挑能用的那一种。",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -933,15 +912,14 @@ fun AutomationScreen(
                                 },
                             ) {
                                 Text(
-                                    text = "常见的商家名称（美团、瑞幸、滴滴、京东等）本来就会自动猜分类；" +
-                                        "自己加一条规则可以盖过它们。",
+                                    text = "常见的商家名称本来就会自动猜分类，自己加一条可以盖过它们。",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
 
                                 if (state.rules.isEmpty()) {
                                     InlineHint(
-                                        text = "还没有自己的规则。不加也能用，系统会按常见商家帮你猜。",
+                                        text = "还没有自己的规则。不加也能用，系统会帮你猜。",
                                         actionLabel = "新建一条规则",
                                         onAction = { showNewRuleDialog = true },
                                     )
@@ -986,7 +964,7 @@ fun AutomationScreen(
                         item(key = "intro_cloud") {
                             IntroCard(
                                 icon = Icons.Rounded.CloudSync,
-                                text = "把账本加密备份到你自己的网盘，换手机、误删数据的时候还能找回来。",
+                                text = "把账本加密备份到你自己的网盘。",
                             )
                         }
 
@@ -1015,14 +993,15 @@ fun AutomationScreen(
                                 subtitle = "不用联网，在本机生成一个加密文件",
                             ) {
                                 Text(
-                                    text = "不用联网：生成一个加密文件，拷到新手机后用同一个密码就能恢复。",
+                                    text = "生成一个加密文件，拷到新手机后用同一个密码恢复。",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 OutlinedTextField(
                                     value = localEncPassphrase,
                                     onValueChange = { localEncPassphrase = it },
-                                    label = { Text("备份密码（至少 4 位，请记牢）") },
+                                    label = { Text("备份密码（至少 4 位）") },
+                                    supportingText = { Text("这个密码忘了，备份文件就打不开") },
                                     visualTransformation = PasswordVisualTransformation(),
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth(),
@@ -1074,7 +1053,7 @@ fun AutomationScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
-                        text = "挑一个服务商，把你自己申请的密钥填进来就能用了。",
+                        text = "填服务商给你的地址和密钥就行。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1105,7 +1084,7 @@ fun AutomationScreen(
                         ) {
                             "不知道挑哪个就选第一个。"
                         } else {
-                            "当前用的是「其他服务商」，地址填在最下面那一栏。"
+                            "当前用的是「其他服务商」，地址填在「服务商地址」那一栏。"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1126,8 +1105,7 @@ fun AutomationScreen(
                             )
                         }
                         Text(
-                            text = "其他服务商也能用，只要它提供标准的兼容接口（行业里叫 OpenAI 兼容协议），" +
-                                "把它的地址填在最下面那一栏就行。",
+                            text = "其他服务商也支持，把地址填在「服务商地址」那一栏。",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1160,10 +1138,9 @@ fun AutomationScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Disclosure(collapsedLabel = "为什么要自己准备密钥？点开看看") {
+                    Disclosure(collapsedLabel = "账目会发给服务商吗？点开看看") {
                         Text(
-                            text = "AI 记账靠的是服务商提供的在线接口（业内叫兼容接口或 BYOK，" +
-                                "就是自带密钥的意思）。账目内容会发给服务商算一次，密钥只存在你手机里。",
+                            text = "会，发给服务商算一次；密钥只存在你手机里。",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1582,8 +1559,7 @@ private fun ImportResultBlock(
                         Text("把这 ${creatable.size} 个账户一起建好")
                     }
                     Text(
-                        text = "会按文件里的名字原样建账户，余额从 0 开始，类型按名字猜——" +
-                            "建完自动再导一次，之前已经导进来的不会重复。",
+                        text = "按文件里的名字建，余额从 0 开始，建完自动再导一次。",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1606,7 +1582,7 @@ private fun ImportResultBlock(
                     )
                 }
                 Text(
-                    text = "对应到已有账户后会自动再导一次。已经导进来的不会重复，只补这些没进来的。",
+                    text = "对应好会自动再导一次，只补没进来的。",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1651,8 +1627,7 @@ private fun ImportResultBlock(
              */
             if (shouldOfferMappingReset(committedSheetKinds, mappedAccountCount)) {
                 Text(
-                    text = "两张表都导完了。之前对应过的账户名可以先忘掉，" +
-                        "以后再导入一木的文件时会重新按名字找。",
+                    text = "都导完了。之前的对应关系可以忘掉，下次导入会重新按名字找。",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1765,7 +1740,7 @@ private fun UnmatchedFeeNote(
             }
         }
         Text(
-            text = "如果那张卡本来就有、只是名字不一样，直接在列表里把它对应过去就行，不用新建。",
+            text = "卡本来就有、只是名字不一样，对应过去就行，不用新建。",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -1819,7 +1794,7 @@ private fun ImportCompanionPrompt(kind: BillSheetKind?) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = "把另一张表也选进来，两张一起导才算完整。如果你在一木里从没用过还款，可以只导这张。",
+                text = "两张一起导才算完整。没在一木里用过还款，只导这张也行。",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1836,9 +1811,9 @@ private fun ImportCompanionPrompt(kind: BillSheetKind?) {
  * 1. The export only contains rows from the chosen start date. Whatever an account held before that
  *    date is simply not in the file, and that single fact shows up in two opposite directions: a
  *    credit line that started already owing reads as "holding money", while a savings account
- *    that started with a balance reads as short by that amount. It is one cause, so it is one
- *    paragraph with two bullets — earlier drafts gave the two directions separate explanations
- *    naming 「账户余额补齐」, which made one problem look like two.
+ *    that started with a balance reads as short by that amount. One cause, so one sentence: the
+ *    two directions are a parenthetical, not two bullets — earlier drafts gave them separate
+ *    explanations naming 「账户余额补齐」, which made one problem look like two.
  * 2. 一木 charges installment fees to the paying account and never adds them to the debt, so the
  *    migrated balance matches 一木 exactly. The fee itself is a real cost and is counted once as
  *    spending. Earlier drafts said the card's debt would read "slightly low", which is wrong:
@@ -1851,6 +1826,11 @@ private fun ImportCompanionPrompt(kind: BillSheetKind?) {
  *    activity is absent, and if the same name already exists here (a seeded account, or one the
  *    user made) it keeps its own number — which looks perfectly normal and is wrong. This is the
  *    one error a user cannot detect by comparing totals, which is exactly why it is said out loud.
+ *
+ * Four sentences, in this order. Every one of them is a fact that changes a number on the assets
+ * screen — none of them is here to explain the design. Earlier drafts ran to six paragraphs and
+ * opened with what the export window is; a user mid-migration does not need the mechanism, only
+ * the number he is about to see and whether it is a defect.
  *
  * Deliberately no counts. "N accounts show a positive balance" depends on where the export window
  * starts, so it is true for one file and false for the next; the sentence that is always true is
@@ -1876,42 +1856,27 @@ private fun ImportResultNotes() {
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                text = "一木导出的流水从你选的开始日期算起。账户在那个日期之前已有的余额不在文件里，" +
-                    "所以导入后的余额会和一木不一样：",
+                text = "流水从你选的开始日期算起，期初的余额不在文件里。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = "· 如果那段期初是欠款，导入后该账户可能显示成正余额（就是看起来「有钱」的那些借款账户）。",
+                text = "所以余额会和一木不同：欠款可能读成正数，存款少一截。这不是导入错误。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = "· 如果那段期初是储蓄卡或钱包里本来就有的钱，导入后余额会少这一截。",
+                text = "分期手续费记在付款那张卡上，作为一笔支出，不在欠款里——不是漏记。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = "两个方向都是因为同一段期初，不是导入错误。",
+                text = "两年没记过账的账户不会迁过来；同名账户会留着这里原来的数字，看着正常但不是一木的余额。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = "分期手续费一木是在付款的账户上扣的，不算进这张卡的欠款。我们也是这么记的：" +
-                    "手续费作为支出单独一笔，卡上的欠款和一木一致。这不是漏记。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = "一木分不出「借来的钱」和「挣来的钱」。如果你有过放款到银行卡、取现这类操作，" +
-                    "收入统计会比实际收入高，但净资产不受影响。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = "一木只导出这段时间里有过记账的账户。如果你有某个账户这两年一笔都没记过，" +
-                    "这个账户不会跟着迁过来——它在这里可能是空的，也可能显示一个很早以前随手填的数字，" +
-                    "都不是一木里现在的余额，需要你自己改。",
+                text = "放款到银行卡、取现这类操作，一木分不出借来的钱和挣来的钱，收入会算高（净资产不受影响）。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -2256,24 +2221,10 @@ private fun WebDavBackupCard(
         },
     ) {
         Text(
-            text = "备份文件在手机上加密后才上传，网盘服务商看不到里面的账目内容。",
+            text = "上传前先在手机上加密，网盘方看不到账目内容。密码忘了就打不开。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-
-        Disclosure(collapsedLabel = "支持哪些网盘？为什么要单独一个密码？") {
-            Text(
-                text = "用的是网盘通用的 WebDAV 协议，所以坚果云、Nextcloud 和家里自己的 NAS 都能用。" +
-                    "网盘只管存文件，它看不到你在账本里记了什么。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = "备份密码是你自己定的，用来把备份锁起来。它不会上传，所以忘了就真的打不开了。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
 
         StatusLine(
             text = if (ready) "已设置好，可以备份了" else "还没设置 · 填好下面几项就能备份",
@@ -2312,7 +2263,7 @@ private fun WebDavBackupCard(
             value = passphrase,
             onValueChange = { passphrase = it },
             label = { Text("备份密码（至少 6 位，请记牢）") },
-            supportingText = { Text("恢复时要填同一个密码，丢了就打不开备份了") },
+            supportingText = { Text("恢复时要填同一个，忘了就打不开备份") },
             visualTransformation = PasswordVisualTransformation(),
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
@@ -2383,7 +2334,7 @@ private fun WebDavBackupCard(
 
             else -> {
                 InlineHint(
-                    text = "还没有云端备份。填好上面的信息，点下面的「立即备份」就会生成第一份。",
+                    text = "还没有云端备份。填好上面几项，点下面的「立即备份」。",
                 )
             }
         }
