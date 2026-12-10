@@ -1845,7 +1845,7 @@ private fun SecurityPage(
                 title = "忘记 PIN 码怎么办",
                 lines = listOf(
                     "① 还记得 PIN 码：点上面的「修改」，直接换成新的。",
-                    "② 指纹还能用：进来后回这页清除 PIN 码再重设。",
+                    "② 指纹还能用：回来清除 PIN 码再重设。",
                     "③ 指纹也进不去：卸载重装，账单一起清空，找不回。",
                     "设 PIN 前先导出换机备份，进不去时账单还在。",
                 ),
@@ -1880,7 +1880,7 @@ private fun SecurityPage(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    "账单不上传服务器；备份存在你的网盘，密码只在你手里。",
+                    "账单不上传；备份在你自己的网盘，密码只在你手里。",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
