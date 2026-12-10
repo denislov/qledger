@@ -296,7 +296,7 @@ fun SettingsSubPageScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "归档后这个账本不再出现在切换列表里，但里面的账单一条都不会丢，之后可以在这里恢复。",
+                        "归档后不在切换列表里，账单不会丢，之后可以恢复。",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     if (ledger.id == state.preferences.activeLedgerId) {
@@ -351,7 +351,7 @@ fun SettingsSubPageScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "指纹认不出你的时候，用它进入清账。请设一个你记得住的 4~8 位数字。",
+                        "指纹认不出时用它进入，设 4~8 位记得住的数字。",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     OutlinedTextField(
@@ -452,7 +452,7 @@ private fun PinGuardDialog(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = if (purpose == PinGuardPurpose.CLEAR) {
-                        "清账现在上了锁。要拆掉这把锁，得先证明是你本人，别人拿到手机不能替你关。"
+                        "拆掉锁要先证明是你本人，别人拿到手机不能替你关。"
                     } else {
                         "先输入现在的 PIN 码，再设新的。别人拿到手机不能替你改。"
                     },
@@ -531,11 +531,11 @@ private fun ClearPinConfirmDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "清除后，打开清账不再需要验证，谁拿到这台手机都能直接看到账目。",
+                    "清除后不用验证，谁拿到手机都能直接看到账目。",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(
-                    "应用锁会一起关掉，指纹 / 面容解锁也停用。想再上锁，回来重新设一个 PIN 就行。",
+                    "应用锁和指纹一起停用。想再上锁就回来重设 PIN。",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(
@@ -578,9 +578,9 @@ private fun LedgerPage(
                 icon = Icons.Rounded.Info,
                 title = "账本是什么",
                 lines = listOf(
-                    "账本是一套分开记的账。日常开销放一个，旅行或装修另记一个，互相不打架。",
-                    "「独立核算」的账本花的是它自己的账户，里面的钱不算进你的总资产。适合小店、装修工程这类要单独算清的事。",
-                    "不开启独立核算的账本（比如「旅行」）用的是你共用的那几张卡，账分开记，余额和总资产还是连在一起的。",
+                    "日常开销放一个，旅行或装修另记一个，互不打架。",
+                    "独立核算只用自己的账户，不进你的总资产。",
+                    "不开独立核算就用共用的卡，账分开记，总资产一起算。",
                 ),
             )
         }
@@ -590,7 +590,7 @@ private fun LedgerPage(
                 EmptyStateCard(
                     icon = Icons.Rounded.Info,
                     title = "还没有账本",
-                    message = "新建一个账本，就能开始记账了。之后想分清不同用途，再建第二个也不迟。",
+                    message = "新建一个账本就能记账，不够用再建第二个。",
                     actionLabel = "新建账本",
                     onAction = onAdd,
                 )
@@ -816,9 +816,9 @@ private fun NewLedgerDialog(
                     SettingToggleRow(
                         title = "独立核算",
                         description = if (isolated) {
-                            "开启后，这个账本只用自己新建的账户，里面的钱不算进个人总资产。"
+                            "只用自己新建的账户，钱不算进个人总资产。"
                         } else {
-                            "关闭时与现有账本共用账户，余额和总资产一起算。适合「旅行」这类只是分开记的账本。"
+                            "与现有账本共用账户，总资产一起算，适合分开记。"
                         },
                         checked = isolated,
                         onCheckedChange = { isolated = it },
@@ -858,7 +858,7 @@ private fun RecurringPage(
                 icon = Icons.Rounded.Info,
                 title = "周期记账做什么",
                 lines = listOf(
-                    "房租、房贷、工资、会员费这种每月都会发生的事，设一次就不用月月手动记。",
+                    "房租、工资这类每月都有的事，设一次就不用月月记。",
                     "到了日子会自动记一笔，你只要在这里看一眼对不对。",
                 ),
             )
@@ -1079,7 +1079,7 @@ private fun CurrencyPage(
         item(key = "base_currency") {
             SectionCard(
                 title = "主币种",
-                subtitle = "所有统计、总资产都会换算成它来显示。换掉它不会改变已经记下的账。",
+                subtitle = "统计和总资产按它显示。换掉它不改已记的账。",
             ) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1159,7 +1159,7 @@ private fun CurrencyPage(
                 EmptyStateCard(
                     icon = Icons.Rounded.Info,
                     title = "还没有汇率",
-                    message = "点上面的「一次更新全部汇率」，联网取到之后这里会列出每种货币的价格。",
+                    message = "点上面的「一次更新全部汇率」，取到后这里会列出来。",
                     actionLabel = "现在更新",
                     onAction = onRefresh,
                 )
@@ -1436,7 +1436,7 @@ private fun AppearancePage(
                 if (prefs.dynamicColor) {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "跟随壁纸取色正在生效，现在的颜色来自壁纸；点任意一个配色会换成那套。",
+                        "现在的颜色来自壁纸；点任意配色会换成那套。",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1450,7 +1450,7 @@ private fun AppearancePage(
                 SettingToggleRow(
                     title = "用手机壁纸的颜色",
                     description = if (prefs.dynamicColor) {
-                        "开启后，清账的配色会跟着壁纸变，每换一次壁纸就像换了个新应用。"
+                        "开启后配色跟着壁纸变，换壁纸就换一套。"
                     } else {
                         "关闭后，使用上面选中的那套固定配色。"
                     },
@@ -1745,7 +1745,7 @@ private fun SecurityPage(
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            "指纹一旦认不出你，就进不了清账了。现在补一个 PIN 码，给自己留条后路。",
+                            "指纹认不出就进不来了。现在补一个 PIN 码。",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1760,9 +1760,9 @@ private fun SecurityPage(
                 SettingToggleRow(
                     title = "打开应用需要验证",
                     description = if (security.appLockEnabled) {
-                        "开启后每次打开清账都要先验证身份；关掉它，手机解锁后就能直接看账。"
+                        "开启后每次打开都要验证，关掉后解锁手机就能看账。"
                     } else {
-                        "开启后每次打开清账都要先验证身份，别人拿到手机也看不到你的账。"
+                        "开启后每次打开都要验证，别人拿到手机也看不到账。"
                     },
                     checked = security.appLockEnabled,
                     onCheckedChange = onAppLock,
@@ -1773,7 +1773,7 @@ private fun SecurityPage(
                     SettingToggleRow(
                         title = "用指纹 / 面容解锁",
                         description = if (security.biometricEnabled) {
-                            "开启后优先用指纹或面容，一碰就进；认不出时才让你输 PIN 码。"
+                            "优先用指纹或面容，认不出时才输 PIN 码。"
                         } else {
                             "关闭后只能输 PIN 码解锁，慢一点，但不受指纹失灵影响。"
                         },
@@ -1815,7 +1815,7 @@ private fun SecurityPage(
                 }
                 if (!security.hasPin) {
                     Text(
-                        "没有 PIN 码时，指纹一旦失灵就打不开应用了，建议现在就设一个。",
+                        "没有 PIN 码，指纹一失灵就打不开，现在设一个。",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.error,
                     )
@@ -1851,9 +1851,9 @@ private fun SecurityPage(
                 title = "忘记 PIN 码怎么办",
                 lines = listOf(
                     "① 还记得 PIN 码：点上面的「修改」，直接换成新的。",
-                    "② 忘了，但指纹 / 面容还能用：先用它打开清账，回这一页点「清除 PIN 码」，再重新设一个。",
-                    "③ 忘了，指纹也进不去：只能卸载重装，账单会跟着一起清空。清账没有服务器，我们也找不回来。",
-                    "所以设 PIN 之前，建议先去「数据与备份」导出一次换机备份，万一进不去，账单还在。",
+                    "② 指纹还能用：进来后回这页清除 PIN 码再重设。",
+                    "③ 指纹也进不去：卸载重装，账单一起清空，找不回。",
+                    "设 PIN 前先导出换机备份，进不去时账单还在。",
                 ),
             )
         }
@@ -1863,9 +1863,9 @@ private fun SecurityPage(
                 SettingToggleRow(
                     title = "打开时先隐去金额",
                     description = if (prefs.hideAmounts) {
-                        "现在已隐去：首页和资产页的金额显示成 ****。关掉它，金额会一直显示。"
+                        "首页和资产页现在显示 ****，关掉后一直显示。"
                     } else {
-                        "开启后，首页和资产页的金额会显示成 ****，在公共场所看账不会被人瞄到。"
+                        "开启后首页和资产页显示 ****，旁边的人看不到。"
                     },
                     checked = prefs.hideAmounts,
                     onCheckedChange = onHideAmounts,
@@ -1886,7 +1886,7 @@ private fun SecurityPage(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    "你的账单只存在这台手机里，清账不会上传到任何服务器。备份是你自己选的网盘，密码只在你手里。",
+                    "账单不上传服务器；备份存在你的网盘，密码只在你手里。",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
