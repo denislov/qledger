@@ -83,11 +83,11 @@ jobs:
             echo "ERROR: KEYSTORE_BASE64 secret is missing." >&2
             exit 1
           fi
-          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/qledger-release.jks"
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/qmgrjx-release.jks"
 
       - name: Build Signed Release APK
         env:
-          KEYSTORE_FILE: ${{ runner.temp }}/qledger-release.jks
+          KEYSTORE_FILE: ${{ runner.temp }}/qmgrjx-release.jks
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
@@ -100,7 +100,7 @@ jobs:
       - name: Package Release Artifacts & SHA-256
         run: |
           mkdir -p release-artifacts
-          APK_NAME="QLedger-${{ steps.meta.outputs.tag }}-release.apk"
+          APK_NAME="qmgrjx-${{ steps.meta.outputs.tag }}-release.apk"
           cp app/build/outputs/apk/release/app-release.apk "release-artifacts/${APK_NAME}"
           cd release-artifacts
           sha256sum "${APK_NAME}" > "${APK_NAME}.sha256"
@@ -109,12 +109,12 @@ jobs:
 
       - name: Clean up temporary keystore
         if: always()
-        run: rm -f "$RUNNER_TEMP/qledger-release.jks"
+        run: rm -f "$RUNNER_TEMP/qmgrjx-release.jks"
 
       - name: Upload Release APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: QLedger-${{ steps.meta.outputs.tag }}-release
+          name: qmgrjx-${{ steps.meta.outputs.tag }}-release
           path: release-artifacts/*
           retention-days: 30
 
@@ -122,7 +122,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: 清账 QLedger ${{ steps.meta.outputs.tag }}
+          name: 钱管家 ${{ steps.meta.outputs.tag }}
           # The notes live in a file so a release announcement can be reviewed like code,
           # and so a tag cannot publish the previous version's text by accident (v1.0.2's
           # body used to be hard-coded here, which is what v1.0.3 would have shipped).
@@ -130,5 +130,5 @@ jobs:
           # release exists, instead of quietly publishing text that describes another version.
           body_path: docs/release-notes/${{ steps.meta.outputs.tag }}.md
           files: |
-            release-artifacts/QLedger-${{ steps.meta.outputs.tag }}-release.apk
-            release-artifacts/QLedger-${{ steps.meta.outputs.tag }}-release.apk.sha256
+            release-artifacts/qmgrjx-${{ steps.meta.outputs.tag }}-release.apk
+            release-artifacts/qmgrjx-${{ steps.meta.outputs.tag }}-release.apk.sha256

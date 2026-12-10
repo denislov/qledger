@@ -243,7 +243,7 @@ class CaptureMappingTest {
             defaultLedgerId = 1L,
             ctx = ctx(),
         )
-        assertNull("第一遍：这个名字清账里没有，不能落到第一个账户上", firstPass.accountId)
+        assertNull("第一遍：这个名字钱管家里没有，不能落到第一个账户上", firstPass.accountId)
 
         // The user then maps it to an existing account from the import result screen.
         val secondPass = resolveMappings(

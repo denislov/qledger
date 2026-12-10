@@ -1,4 +1,6 @@
-# 清账（QLedger）
+# 钱管家
+
+项目标识 `qmgrjx` 来自「钱管家」的小鹤双拼。
 
 > 一款基于 **Kotlin + Jetpack Compose + Material 3 + Room + Hilt** 打造的现代原生 Android（Android 12+ / `minSdk 31`）全功能个人财务管理软件。本地离线优先、零追踪、端到端 AES-256-GCM 加密同步、面向个人自用与开源社区。
 

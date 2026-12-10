@@ -94,7 +94,7 @@ import com.qmgrjx.ledger.core.ui.components.NeuCard
 import com.qmgrjx.ledger.core.ui.components.NeuSegmentedControl
 import com.qmgrjx.ledger.core.ui.components.SyncFabVisibilityWithList
 import com.qmgrjx.ledger.core.ui.theme.LocalFinanceColors
-import com.qmgrjx.ledger.core.ui.theme.QLedgerTokens
+import com.qmgrjx.ledger.core.ui.theme.QmgrjxTokens
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
@@ -207,7 +207,7 @@ fun AnalyticsScreen(
             selectedItem = state.rangeMode,
             onSelect = viewModel::setRangeMode,
             labelFor = { it.label },
-            modifier = Modifier.padding(horizontal = QLedgerTokens.PageHorizontalPadding, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = QmgrjxTokens.PageHorizontalPadding, vertical = 6.dp),
         )
 
         // Period stepper: month and year are the only modes that step a period.
@@ -258,12 +258,12 @@ fun AnalyticsScreen(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = QLedgerTokens.PageHorizontalPadding,
-                end = QLedgerTokens.PageHorizontalPadding,
+                start = QmgrjxTokens.PageHorizontalPadding,
+                end = QmgrjxTokens.PageHorizontalPadding,
                 top = 6.dp,
-                bottom = QLedgerTokens.FabListBottomPadding,
+                bottom = QmgrjxTokens.FabListBottomPadding,
             ),
-            verticalArrangement = Arrangement.spacedBy(QLedgerTokens.CardSpacing),
+            verticalArrangement = Arrangement.spacedBy(QmgrjxTokens.CardSpacing),
         ) {
             // Card 1: Trend Bar Chart + 2x2 Summary Metrics
             item(key = "trend_card") {
@@ -964,7 +964,7 @@ fun AnalyticsScreen(
                             !enoughHistory -> {
                                 CardEmptyHint(
                                     headline = "目前只有 $distinctDays 天的记录",
-                                    detail = "至少要有几天的数据才看得出涨跌。每天打开一次清账就会自动记一个点，过几天再来看这条曲线。",
+                                    detail = "至少要有几天的数据才看得出涨跌。每天打开一次钱管家就会自动记一个点，过几天再来看这条曲线。",
                                 )
                             }
                             else -> {

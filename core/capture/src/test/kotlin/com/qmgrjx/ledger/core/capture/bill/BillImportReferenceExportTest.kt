@@ -733,7 +733,7 @@ class BillImportReferenceExportTest {
 
         assertEquals(listOf(false, true), drafts.map { it.payingAccountRecorded })
         assertEquals(
-            "「花呗」是一木写出来的真实账户名，不能因为清账里没有就当没写",
+            "「花呗」是一木写出来的真实账户名，不能因为钱管家里没有就当没写",
             "花呗",
             drafts[1].suggestedAccountHint,
         )

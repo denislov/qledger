@@ -15,7 +15,7 @@ class QuickAddTileService : TileService() {
         super.onStartListening()
         qsTile?.apply {
             state = Tile.STATE_INACTIVE
-            label = "清账记一笔"
+            label = getString(R.string.qs_tile_label)
             updateTile()
         }
     }

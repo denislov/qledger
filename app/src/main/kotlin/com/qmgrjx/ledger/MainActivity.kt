@@ -87,12 +87,12 @@ import com.qmgrjx.ledger.core.model.UserPreferences
 import com.qmgrjx.ledger.core.security.BiometricAuthHelper
 import com.qmgrjx.ledger.core.security.CryptoBox
 import com.qmgrjx.ledger.core.ui.components.NeuFab
-import com.qmgrjx.ledger.core.ui.components.QLedgerBottomBar
+import com.qmgrjx.ledger.core.ui.components.QmgrjxBottomBar
 import com.qmgrjx.ledger.core.model.AutomationEntry
 import com.qmgrjx.ledger.core.model.AutomationLanding
 import com.qmgrjx.ledger.core.model.AutomationSection
-import com.qmgrjx.ledger.core.ui.components.QLedgerTab
-import com.qmgrjx.ledger.core.ui.theme.QLedgerTheme
+import com.qmgrjx.ledger.core.ui.components.QmgrjxTab
+import com.qmgrjx.ledger.core.ui.theme.QmgrjxTheme
 import com.qmgrjx.ledger.core.ui.theme.resolveDarkTheme
 import com.qmgrjx.ledger.feature.analytics.AnalyticsScreen
 import com.qmgrjx.ledger.feature.assets.AccountDetailScreen
@@ -125,8 +125,8 @@ class MainActivity : FragmentActivity() {
     private val pendingOpenRoute = MutableStateFlow<String?>(null)
 
     /** Held on the application so rotating the device does not re-lock the app mid-read. */
-    private val app: QLedgerApplication
-        get() = application as QLedgerApplication
+    private val app: QmgrjxApplication
+        get() = application as QmgrjxApplication
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -138,7 +138,7 @@ class MainActivity : FragmentActivity() {
             val security by prefsRepo.securitySettings.collectAsStateWithLifecycle(initialValue = SecuritySettings())
             val openRoute by pendingOpenRoute.collectAsStateWithLifecycle()
 
-            QLedgerTheme(
+            QmgrjxTheme(
                 themeMode = prefs.themeMode,
                 dynamicColor = prefs.dynamicColor,
                 palette = prefs.themePalette,
@@ -161,7 +161,7 @@ class MainActivity : FragmentActivity() {
                         onUnlocked = { app.isUnlocked.value = true },
                     )
                 } else {
-                    QLedgerRoot(
+                    QmgrjxRoot(
                         pendingRoute = openRoute,
                         onConsumedPendingRoute = { pendingOpenRoute.value = null },
                     )
@@ -284,7 +284,7 @@ private fun AppLockGate(
                 }
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "清账已锁定",
+                    text = "钱管家已锁定",
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center,
@@ -482,7 +482,7 @@ private fun NoCredentialPanel(
             textAlign = TextAlign.Center,
         )
         Text(
-            text = "打开清账后，到「我的 → 安全与隐私」设置一个 4~8 位数字的 PIN 码即可解锁。",
+            text = "打开钱管家后，到「我的 → 安全与隐私」设置一个 4~8 位数字的 PIN 码即可解锁。",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -512,16 +512,16 @@ private fun detailPopExit(): ExitTransition =
     slideOutHorizontally(animationSpec = tween(TRANSITION_MS)) { full -> full / 5 } + fadeOut(tween(TRANSITION_MS))
 
 @Composable
-private fun QLedgerRoot(
+private fun QmgrjxRoot(
     pendingRoute: String?,
     onConsumedPendingRoute: () -> Unit,
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
-    val currentTab = QLedgerTab.entries.firstOrNull { it.route == currentRoute }
+    val currentTab = QmgrjxTab.entries.firstOrNull { it.route == currentRoute }
     val showBottomChrome = currentTab != null
-    val showFabForTab = currentTab != null && currentTab != QLedgerTab.SETTINGS
+    val showFabForTab = currentTab != null && currentTab != QmgrjxTab.SETTINGS
     var fabVisible by remember { mutableStateOf(true) }
 
     LaunchedEffect(currentTab) {
@@ -575,7 +575,7 @@ private fun QLedgerRoot(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             currentTab?.let { tab ->
-                QLedgerBottomBar(
+                QmgrjxBottomBar(
                     selectedTab = tab,
                     onSelectTab = { target -> navController.switchTab(target) },
                 )
@@ -596,7 +596,7 @@ private fun QLedgerRoot(
     ) { innerPadding ->
         NavHost(
             navController = navController,
-            startDestination = QLedgerTab.LEDGER.route,
+            startDestination = QmgrjxTab.LEDGER.route,
             // Every top-level tab draws a standard TopAppBar that consumes the status-bar inset;
             // only the bottom bar padding belongs to the shell.
             modifier = if (showBottomChrome) {
@@ -610,7 +610,7 @@ private fun QLedgerRoot(
             enterTransition = { fadeIn(tween(TRANSITION_MS)) },
             exitTransition = { fadeOut(tween(TRANSITION_MS / 2)) },
         ) {
-            composable(QLedgerTab.LEDGER.route) {
+            composable(QmgrjxTab.LEDGER.route) {
                 LedgerScreen(
                     onEditTransaction = { txId ->
                         navController.navigate("editor?txId=$txId")
@@ -619,7 +619,7 @@ private fun QLedgerRoot(
                     onFabVisibilityChange = { fabVisible = it },
                 )
             }
-            composable(QLedgerTab.ASSETS.route) {
+            composable(QmgrjxTab.ASSETS.route) {
                 AssetsScreen(
                     onOpenInvestments = { navController.navigate(ROUTE_INVESTMENT) },
                     onOpenAccount = { accountId -> navController.navigate("account/$accountId") },
@@ -661,12 +661,12 @@ private fun QLedgerRoot(
                     onBack = { navController.popBackStack() },
                 )
             }
-            composable(QLedgerTab.ANALYTICS.route) {
+            composable(QmgrjxTab.ANALYTICS.route) {
                 AnalyticsScreen(
                     onFabVisibilityChange = { fabVisible = it },
                 )
             }
-            composable(QLedgerTab.SETTINGS.route) {
+            composable(QmgrjxTab.SETTINGS.route) {
                 SettingsScreen(
                     onOpenAutomation = { row ->
                         // `entry=`: the user pressed the row that names this job, so the screen must
@@ -765,7 +765,7 @@ private fun QLedgerRoot(
  * restoring a stale detail page when the user taps the tab they are already on: tapping
  * the current tab should return to that tab's root, which is what a person expects.
  */
-private fun NavHostController.switchTab(tab: QLedgerTab) {
+private fun NavHostController.switchTab(tab: QmgrjxTab) {
     navigate(tab.route) {
         popUpTo(graph.findStartDestination().id) { saveState = true }
         launchSingleTop = true

@@ -33,7 +33,7 @@ import kotlin.math.abs
 /**
  * The four top-level destinations.
  */
-enum class QLedgerTab(
+enum class QmgrjxTab(
     val route: String,
     val label: String,
     val icon: ImageVector,
@@ -52,9 +52,9 @@ enum class QLedgerTab(
  * list bottom clearance prevent the FAB from covering data rows.
  */
 @Composable
-fun QLedgerBottomBar(
-    selectedTab: QLedgerTab,
-    onSelectTab: (QLedgerTab) -> Unit,
+fun QmgrjxBottomBar(
+    selectedTab: QmgrjxTab,
+    onSelectTab: (QmgrjxTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val neu = LocalNeuPalette.current
@@ -70,7 +70,7 @@ fun QLedgerBottomBar(
             containerColor = neu.cardSurface,
             tonalElevation = 0.dp,
         ) {
-            QLedgerTab.entries.forEach { tab ->
+            QmgrjxTab.entries.forEach { tab ->
                 val selected = tab == selectedTab
                 NavigationBarItem(
                     selected = selected,

@@ -25,7 +25,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Atomic accounting engine & central repository for QLedger.
+ * Atomic accounting engine and central repository for ledger entries.
  * Every write that affects balances runs inside a single Room @Transaction.
  */
 @Singleton

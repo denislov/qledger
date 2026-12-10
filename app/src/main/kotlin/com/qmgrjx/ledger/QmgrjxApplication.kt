@@ -18,7 +18,7 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltAndroidApp
-class QLedgerApplication : Application(), Configuration.Provider {
+class QmgrjxApplication : Application(), Configuration.Provider {
 
     @Inject
     lateinit var ledgerEngine: LedgerEngine

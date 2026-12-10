@@ -223,7 +223,7 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             prefsRepo.setPinHash("", "")
             prefsRepo.setAppLockEnabled(false)
-            statusMessage.value = "PIN 码已清除，打开清账不再需要验证。账单一条都没动。"
+            statusMessage.value = "PIN 码已清除，打开钱管家不再需要验证。账单一条都没动。"
         }
     }
 

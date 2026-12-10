@@ -469,7 +469,7 @@ private fun ColorScheme.toOledBlack(): ColorScheme = copy(
  * - large (20dp): hero summary cards (at most one per screen)
  * - extraLarge (24dp): bottom sheets and dialogs
  */
-val QLedgerShapes = Shapes(
+val QmgrjxShapes = Shapes(
     extraSmall = RoundedCornerShape(12.dp),
     small = RoundedCornerShape(12.dp),
     medium = RoundedCornerShape(16.dp),
@@ -478,12 +478,12 @@ val QLedgerShapes = Shapes(
 )
 
 /**
- * Canonical spacing, shape, and tonal surface tokens for QLedger's native Material 3 UI.
+ * Shared spacing, shape, and tonal surface tokens for the Material 3 UI.
  *
  * Hero summary cards use a solid tonal tint ([heroContainerColor]) rather than gradients so
  * light, dark, OLED, and Material You dynamic themes stay visually calm and consistent.
  */
-object QLedgerTokens {
+object QmgrjxTokens {
     val PageHorizontalPadding = 16.dp
     val CardSpacing = 12.dp
     val CardPadding = 16.dp
@@ -501,7 +501,7 @@ object QLedgerTokens {
     fun heroContainerColor(): Color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
 }
 
-val QLedgerTypography = Typography(
+val QmgrjxTypography = Typography(
     displaySmall = TextStyle(
         fontSize = 32.sp,
         lineHeight = 40.sp,
@@ -644,7 +644,7 @@ val LocalNeuPalette = staticCompositionLocalOf {
 }
 
 @Composable
-fun QLedgerTheme(
+fun QmgrjxTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
     dynamicColor: Boolean = true,
     palette: ThemePalette = ThemePalette.EMERALD,
@@ -674,8 +674,8 @@ fun QLedgerTheme(
     ) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = QLedgerTypography,
-            shapes = QLedgerShapes,
+            typography = QmgrjxTypography,
+            shapes = QmgrjxShapes,
             content = content,
         )
     }

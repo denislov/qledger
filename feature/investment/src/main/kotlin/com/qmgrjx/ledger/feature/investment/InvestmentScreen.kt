@@ -72,7 +72,7 @@ import com.qmgrjx.ledger.core.ui.components.NeuHeroCard
 import com.qmgrjx.ledger.core.ui.theme.FinanceColors
 import com.qmgrjx.ledger.core.ui.theme.LocalFinanceColors
 import com.qmgrjx.ledger.core.ui.theme.LocalNeuPalette
-import com.qmgrjx.ledger.core.ui.theme.QLedgerTokens
+import com.qmgrjx.ledger.core.ui.theme.QmgrjxTokens
 import kotlinx.coroutines.delay
 import java.math.BigDecimal
 import java.math.RoundingMode

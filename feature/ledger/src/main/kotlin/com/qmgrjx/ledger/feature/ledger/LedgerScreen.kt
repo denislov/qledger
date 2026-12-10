@@ -79,7 +79,7 @@ import com.qmgrjx.ledger.core.ui.components.NeuIconBadge
 import com.qmgrjx.ledger.core.ui.components.SyncFabVisibilityWithList
 import com.qmgrjx.ledger.core.ui.theme.LocalFinanceColors
 import com.qmgrjx.ledger.core.ui.theme.LocalNeuPalette
-import com.qmgrjx.ledger.core.ui.theme.QLedgerTokens
+import com.qmgrjx.ledger.core.ui.theme.QmgrjxTokens
 import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneId
@@ -214,12 +214,12 @@ fun LedgerScreen(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = QLedgerTokens.PageHorizontalPadding,
-                end = QLedgerTokens.PageHorizontalPadding,
+                start = QmgrjxTokens.PageHorizontalPadding,
+                end = QmgrjxTokens.PageHorizontalPadding,
                 top = 4.dp,
-                bottom = QLedgerTokens.FabListBottomPadding,
+                bottom = QmgrjxTokens.FabListBottomPadding,
             ),
-            verticalArrangement = Arrangement.spacedBy(QLedgerTokens.CardSpacing),
+            verticalArrangement = Arrangement.spacedBy(QmgrjxTokens.CardSpacing),
         ) {
             if (state.isSearching) {
                 item(key = "search_summary") {
@@ -367,7 +367,7 @@ private fun SearchSummaryCard(
         modifier = Modifier.fillMaxWidth(),
         cornerRadius = 16.dp,
     ) {
-        Column(modifier = Modifier.padding(QLedgerTokens.CardPadding)) {
+        Column(modifier = Modifier.padding(QmgrjxTokens.CardPadding)) {
             Text(
                 text = if (matchCount > 0) "「$query」找到 $matchCount 笔" else "「$query」没有找到",
                 style = MaterialTheme.typography.titleSmall,

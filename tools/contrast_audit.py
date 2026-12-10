@@ -1,4 +1,4 @@
-"""Contrast audit for the QLedger Vibrant Soft-UI palettes.
+"""Contrast audit for the qmgrjx Vibrant Soft-UI palettes.
 
 Checks text pairings across light / dark / OLED backgrounds, raised Soft-UI cards,
 and the vibrant jewel-toned NeuHeroCard (heroStart, heroEnd, and recessed heroPillBg).

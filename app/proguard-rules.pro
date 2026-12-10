@@ -1,4 +1,4 @@
-# QLedger ProGuard / R8 Rules
+# qmgrjx ProGuard / R8 Rules
 
 # Keep Kotlinx Serialization models & generated serializers
 -keepattributes *Annotation*, InnerClasses, Signature

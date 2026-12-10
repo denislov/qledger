@@ -26,7 +26,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "QLedger"
+rootProject.name = "qmgrjx"
 
 enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
 

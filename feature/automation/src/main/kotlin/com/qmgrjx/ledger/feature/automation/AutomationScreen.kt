@@ -1474,7 +1474,7 @@ private fun ImportResultBlock(
             if (summary.unmatchedAccounts.isNotEmpty()) {
                 HorizontalDivider()
                 Text(
-                    text = "这些账户在一木里有，清账里没有：",
+                    text = "这些账户在一木里有，钱管家里没有：",
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.Medium,
                 )
@@ -1732,7 +1732,7 @@ private fun ImportCompanionPrompt(kind: BillSheetKind?) {
 
 /**
  * The four things about the source app's numbers that are not obvious, and would otherwise look
- * like bugs in 清账 the moment a migrated user opens the assets screen.
+ * like bugs in 钱管家 the moment a migrated user opens the assets screen.
  *
  * All four are consequences of faithfully copying what 一木 recorded, not of this import:
  *
@@ -1937,8 +1937,8 @@ private fun UnmatchedAccountRow(
 /** Plain words for why a row was left out; never the enum name. */
 private fun CaptureFailureReason.explainZh(): String = when (this) {
     CaptureFailureReason.INVALID_AMOUNT -> "金额读不出来"
-    CaptureFailureReason.UNKNOWN_SOURCE_ACCOUNT -> "账户在清账里不存在"
-    CaptureFailureReason.UNKNOWN_TARGET_ACCOUNT -> "转入账户在清账里不存在"
+    CaptureFailureReason.UNKNOWN_SOURCE_ACCOUNT -> "账户在钱管家里不存在"
+    CaptureFailureReason.UNKNOWN_TARGET_ACCOUNT -> "转入账户在钱管家里不存在"
     CaptureFailureReason.STORAGE_ERROR -> "写入时出错"
 }
 

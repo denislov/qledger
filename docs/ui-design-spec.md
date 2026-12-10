@@ -1,4 +1,4 @@
-# 清账（QLedger）UI 设计规范 v2.1 — Vibrant Soft-UI（轻新拟态 + 活力色彩）
+# 钱管家UI 设计规范 v2.1 — Vibrant Soft-UI（轻新拟态 + 活力色彩）
 
 > **定位**：基于原生 Android Material 3 架构的 **轻新拟态 + 活力色彩（Vibrant Soft-UI）** 个人财经工具。
 > **目标**：保留干净一致的原生 4 Tab + 滚动收起 FAB 壳层与零重复信息架构，引入柔和双投影微凸卡片、内凹槽位、彩色软立体图标徽章与主题活力主卡，让界面既有精致的实体触感，又富有层次与活力。
@@ -32,7 +32,7 @@
 
 ## 2. 颜色、表面与材质体系
 
-继续沿用 [QLedgerTheme.kt](../../core/ui/src/main/kotlin/com/qmgrjx/ledger/core/ui/theme/QLedgerTheme.kt) 中已补全的完整色阶体系（消除 M3 默认紫灰泄露，兼容 Material You 动态取色、4 套内置财经色板与 OLED 纯黑模式）。
+继续沿用 [QmgrjxTheme.kt](../core/ui/src/main/kotlin/com/qmgrjx/ledger/core/ui/theme/QmgrjxTheme.kt) 中已补全的完整色阶体系（消除 M3 默认紫灰泄露，兼容 Material You 动态取色、4 套内置财经色板与 OLED 纯黑模式）。
 
 ### 2.1 表面层级（Surface Hierarchy）
 
@@ -55,7 +55,7 @@
 
 ## 3. 形状、间距与排版体系
 
-### 3.1 统一圆角阶梯（固化到 `QLedgerShapes` / `core/ui` 常量）
+### 3.1 统一圆角阶梯（固化到 `QmgrjxShapes` / `core/ui` 常量）
 收敛当前代码中散落的 `18dp / 20dp / 22dp`，全应用仅使用四档圆角：
 
 | 语义档位 | 圆角值 | 使用范围 |
@@ -74,7 +74,7 @@
   - 有 FAB 的一级页面（账单、资产、统计）：`bottom = 96.dp`，确保最底行在 `fontScale = 1.3` 下滚到底部仍完全高于 FAB，永不遮挡。
 
 ### 3.3 排版与数字
-- 全量文本样式继承 `QLedgerTypography`，默认开启 `fontFeatureSettings = "tnum"` 等宽数字。
+- 全量文本样式继承 `QmgrjxTypography`，默认开启 `fontFeatureSettings = "tnum"` 等宽数字。
 - **主金额防截断**：净资产、月结余等核心大数字采用自适应字号（类似现有 `NetWorthAmount`），宁可标签缩略或排版折行，**金额本身绝不出现 `...`**。
 - **图标体系**：全应用统一使用 Material `Icons.Rounded.*`（双向图标使用 `Icons.AutoMirrored.Rounded.*`）。
 
@@ -99,7 +99,7 @@
   2. **列表底部安全留白**：所有带 FAB 的 `LazyColumn` 保持 `contentPadding(bottom = 96.dp)`，滑到最底部时末行始终完整可见。
 
 ### 4.3 顶栏统一规范（所有页面强制使用 `TopAppBar`）
-- **四大一级 Tab 全部使用原生 `TopAppBar`**，由 `TopAppBar` 统一处理状态栏 inset；`QLedgerRoot` 的 `NavHost` 不重复叠加顶部 inset。
+- **四大一级 Tab 全部使用原生 `TopAppBar`**，由 `TopAppBar` 统一处理状态栏 inset；`QmgrjxRoot` 的 `NavHost` 不重复叠加顶部 inset。
 - **两类一级顶栏标题范式**：
   - **可切换范围的业务页（账单、资产）**：左侧放置统一样式的 `RoundedCornerShape(12.dp)` + `surfaceContainerHigh` 胶囊下拉选择器（账本名 / 资产范围），右侧放最多 3 个简洁 `IconButton`。
   - **无范围胶囊的一级页（统计、我的）**：左侧使用标准粗体页面标题（`titleLarge` / `SemiBold`），右侧按需放操作图标（如统计页的账本切换/隐藏金额/更多菜单；我的页留白保持清爽）。
@@ -138,7 +138,7 @@
   1. **记账与自动化**：自动记账、周期记账、AI 记账、自动分类
   2. **账本与财务**：账本管理（右侧显示当前账本名）、币种与汇率（右侧显示主币种）
   3. **数据与备份**：云端备份（已开启/未开启）、换机备份、导入账单
-  4. **偏好与安全**：主题与外观（当前模式）、安全与隐私（已上锁/未上锁）、关于清账（当前版本号）
+  4. **偏好与安全**：主题与外观（当前模式）、安全与隐私（已上锁/未上锁）、关于钱管家（当前版本号）
 - 所有二级子页（[SettingsSubScreens.kt](../../feature/settings/src/main/kotlin/com/qmgrjx/ledger/feature/settings/SettingsSubScreens.kt)）继续复用，保持原生 `TopAppBar` 与分组卡片样式一致。
 
 ### 5.5 持仓页（`InvestmentScreen`）与自动化页（`AutomationScreen`）
@@ -150,7 +150,7 @@
 
 | 阶段 | 改造范围 | 核心交付 |
 | --- | --- | --- |
-| **Phase 1：设计 Token 与应用壳层** | `core/ui`、`app` | 在 `core/ui` 沉淀圆角/间距/Hero 容器规范常量；将 `QLedgerBottomBar` 改回标准 4 Tab M3 `NavigationBar`；在 `MainActivity` 恢复右下角 M3 `FAB` 并接入列表滚动显隐联动。 |
+| **Phase 1：设计 Token 与应用壳层** | `core/ui`、`app` | 在 `core/ui` 沉淀圆角/间距/Hero 容器规范常量；将 `QmgrjxBottomBar` 改回标准 4 Tab M3 `NavigationBar`；在 `MainActivity` 恢复右下角 M3 `FAB` 并接入列表滚动显隐联动。 |
 | **Phase 2：顶栏统一与全站去渐变** | `feature/ledger`、`feature/assets`、`feature/analytics`、`feature/investment` | 移除全部 4 处 `Brush.linearGradient`，统一为纯色 M3 Tonal Hero 卡；为 `AnalyticsScreen` 补回标准 `TopAppBar` 并将时间范围切换改为 M3 分段控件；统一圆角与 `96.dp` 底部安全区。 |
 | **Phase 3：「我的」页去个人中心化** | `feature/settings` | 为 `SettingsScreen` 补回 `TopAppBar`，移除头像渐变卡与 4×2 重复宫格，重组为 4 组清爽无重复的 M3 设置列表。 |
 | **Phase 4：四态视觉与回归验收** | 全模块 | 编译、单测通过，并在「浅色 / 深色 / OLED 纯黑 / 动态取色」及 `fontScale = 1.3` 下检查无截断、无遮挡、无溢出。 |

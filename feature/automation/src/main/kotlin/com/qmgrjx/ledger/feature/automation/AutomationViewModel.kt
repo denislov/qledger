@@ -762,7 +762,7 @@ class AutomationViewModel @Inject constructor(
         if (unmatched.isNotEmpty()) {
             val names = unmatched.take(3).joinToString("、") { "「${it.accountHint}」" }
             val more = if (unmatched.size > 3) " 等 ${unmatched.size} 个账户" else ""
-            parts += "$names$more 清账里还没有，对应一下再导一次就行"
+            parts += "$names$more 钱管家里还没有，对应一下再导一次就行"
         }
         return parts.joinToString("，")
     }

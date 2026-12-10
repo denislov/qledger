@@ -339,12 +339,12 @@ class ImportWordingTest {
         val sentence = failedRowSentence(
             // Money keeps four decimals, so 1_265_000 is 126.50 — the unit is not "cents".
             amountScaled = 1_265_000,
-            reasonText = "账户在清账里不存在",
+            reasonText = "账户在钱管家里不存在",
             detail = "微信钱包-零钱",
         )
 
         assertTrue(sentence, sentence.contains("126.50"))
-        assertTrue(sentence, sentence.contains("账户在清账里不存在"))
+        assertTrue(sentence, sentence.contains("账户在钱管家里不存在"))
         assertTrue(sentence, sentence.contains("微信钱包-零钱"))
         assertFalse("不能出现行号", sentence.contains("行"))
     }
@@ -386,14 +386,14 @@ class ImportWordingTest {
     fun aHiddenFailureLineDoesNotShowTheAmount() {
         val sentence = failedRowSentence(
             amountScaled = 1_265_000,
-            reasonText = "账户在清账里不存在",
+            reasonText = "账户在钱管家里不存在",
             detail = "微信钱包-零钱",
             hideAmount = true,
         )
 
         assertFalse("隐藏金额时不能出现数字", sentence.contains("126.50"))
         assertFalse("隐藏金额时不能出现数字", sentence.contains("126.5"))
-        assertTrue("原因仍然要说", sentence.contains("账户在清账里不存在"))
+        assertTrue("原因仍然要说", sentence.contains("账户在钱管家里不存在"))
     }
 
     /** And with the setting off, the amount is back — the flag must not be a permanent mask. */
@@ -401,7 +401,7 @@ class ImportWordingTest {
     fun aShownFailureLineStillCarriesTheAmount() {
         val sentence = failedRowSentence(
             amountScaled = 1_265_000,
-            reasonText = "账户在清账里不存在",
+            reasonText = "账户在钱管家里不存在",
             detail = "微信钱包-零钱",
             hideAmount = false,
         )

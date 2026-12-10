@@ -105,7 +105,7 @@ import com.qmgrjx.ledger.core.ui.components.NeuIconBadge
 import com.qmgrjx.ledger.core.ui.components.SyncFabVisibilityWithList
 import com.qmgrjx.ledger.core.ui.theme.LocalFinanceColors
 import com.qmgrjx.ledger.core.ui.theme.LocalNeuPalette
-import com.qmgrjx.ledger.core.ui.theme.QLedgerTokens
+import com.qmgrjx.ledger.core.ui.theme.QmgrjxTokens
 
 /**
  * Native Material 3 Assets screen:
@@ -223,12 +223,12 @@ fun AssetsScreen(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = QLedgerTokens.PageHorizontalPadding,
-                end = QLedgerTokens.PageHorizontalPadding,
+                start = QmgrjxTokens.PageHorizontalPadding,
+                end = QmgrjxTokens.PageHorizontalPadding,
                 top = 4.dp,
-                bottom = QLedgerTokens.FabListBottomPadding,
+                bottom = QmgrjxTokens.FabListBottomPadding,
             ),
-            verticalArrangement = Arrangement.spacedBy(QLedgerTokens.CardSpacing),
+            verticalArrangement = Arrangement.spacedBy(QmgrjxTokens.CardSpacing),
         ) {
             // 1. Vibrant Soft-3D Net Worth Hero card.
             item(key = "net_worth_banner") {

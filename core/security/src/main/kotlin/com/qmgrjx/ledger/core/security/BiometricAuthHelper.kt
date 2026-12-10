@@ -20,7 +20,7 @@ object BiometricAuthHelper {
 
     fun authenticate(
         activity: FragmentActivity,
-        title: String = "解锁清账",
+        title: String = "解锁钱管家",
         subtitle: String = "请验证身份以查看财务数据",
         onSuccess: () -> Unit,
         onError: (String) -> Unit,

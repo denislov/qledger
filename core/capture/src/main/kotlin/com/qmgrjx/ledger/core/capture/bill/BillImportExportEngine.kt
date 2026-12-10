@@ -103,7 +103,7 @@ fun isUnnamedAccountHint(hint: String): Boolean {
  * An account name that appears in the file but not in this ledger.
  *
  * Grouped by name because "3 rows failed" is useless next to "你的 3000 笔里，有 214 笔写着
- * 『招行信用卡』，但清账里没有这个账户".
+ * 『招行信用卡』，但钱管家里没有这个账户".
  */
 data class BillImportUnmatchedAccount(
     val accountHint: String,

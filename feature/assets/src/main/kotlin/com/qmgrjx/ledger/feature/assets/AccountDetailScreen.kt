@@ -80,7 +80,7 @@ import com.qmgrjx.ledger.core.ui.components.NeuCard
 import com.qmgrjx.ledger.core.ui.components.NeuHeroCard
 import com.qmgrjx.ledger.core.ui.theme.LocalFinanceColors
 import com.qmgrjx.ledger.core.ui.theme.LocalNeuPalette
-import com.qmgrjx.ledger.core.ui.theme.QLedgerTokens
+import com.qmgrjx.ledger.core.ui.theme.QmgrjxTokens
 import java.time.format.TextStyle
 import java.util.Locale
 

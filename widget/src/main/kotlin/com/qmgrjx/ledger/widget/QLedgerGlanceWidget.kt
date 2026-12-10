@@ -117,7 +117,7 @@ private fun WidgetBody(
         ) {
             Column(modifier = GlanceModifier.defaultWeight()) {
                 Text(
-                    text = "清账 · $monthTitle",
+                    text = "钱管家 · $monthTitle",
                     style = TextStyle(
                         color = GlanceTheme.colors.onSurfaceVariant,
                         fontSize = 12.sp,

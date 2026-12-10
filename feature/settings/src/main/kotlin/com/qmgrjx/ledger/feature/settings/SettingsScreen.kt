@@ -54,7 +54,7 @@ import com.qmgrjx.ledger.core.model.AutomationEntry
 import com.qmgrjx.ledger.core.ui.components.NeuCard
 import com.qmgrjx.ledger.core.ui.components.NeuIconBadge
 import com.qmgrjx.ledger.core.ui.theme.LocalFinanceColors
-import com.qmgrjx.ledger.core.ui.theme.QLedgerTokens
+import com.qmgrjx.ledger.core.ui.theme.QmgrjxTokens
 
 enum class SettingsSubPage {
     LEDGERS,
@@ -115,10 +115,10 @@ fun SettingsScreen(
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = QLedgerTokens.PageHorizontalPadding,
-                end = QLedgerTokens.PageHorizontalPadding,
+                start = QmgrjxTokens.PageHorizontalPadding,
+                end = QmgrjxTokens.PageHorizontalPadding,
                 top = 4.dp,
-                bottom = QLedgerTokens.PlainListBottomPadding,
+                bottom = QmgrjxTokens.PlainListBottomPadding,
             ),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -240,7 +240,7 @@ fun SettingsScreen(
                     MenuRowItem(
                         icon = Icons.Rounded.Info,
                         iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        title = "关于清账",
+                        title = "关于钱管家",
                         trailingText = if (appVersion.isNotBlank()) "v$appVersion" else null,
                         onClick = { showAboutDialog = true },
                     )
@@ -252,11 +252,11 @@ fun SettingsScreen(
     if (showAboutDialog) {
         AlertDialog(
             onDismissRequest = { showAboutDialog = false },
-            title = { Text("关于清账") },
+            title = { Text("关于钱管家") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = if (appVersion.isNotBlank()) "版本 v$appVersion" else "清账 QLedger",
+                        text = if (appVersion.isNotBlank()) "版本 v$appVersion" else "钱管家",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Text(
