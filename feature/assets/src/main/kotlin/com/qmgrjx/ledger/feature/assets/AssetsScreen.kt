@@ -1991,7 +1991,11 @@ private fun AccountTypePickerDialog(
                             text = typeHintFor(option),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
+                            // Two lines, not one: at font_scale 1.3 one line cuts the hint to
+                            // "银行信用卡，能填额度和每…", which is the half of the sentence that
+                            // says what the type is for. One line is enough at the default scale,
+                            // so this only ever wraps when the reader asked for bigger text.
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
