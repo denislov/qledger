@@ -61,6 +61,19 @@ class LedgerEngine @Inject constructor(
             }
         }
 
+    suspend fun postingLedgerId(accountId: Long, preferredLedgerId: Long): Long {
+        val account = checkNotNull(db.accountDao().getById(accountId)) { "账户已不存在" }
+        require(!account.isArchived) { "请使用一个未归档的账户" }
+        val ledgers = db.ledgerDao().getAllOnce().filterNot { it.isArchived }
+        val ledger = if (account.scopeLedgerId != null) {
+            ledgers.firstOrNull { it.id == account.scopeLedgerId && it.isIsolatedAssets }
+        } else {
+            ledgers.firstOrNull { it.id == preferredLedgerId && !it.isIsolatedAssets }
+                ?: ledgers.firstOrNull { !it.isIsolatedAssets }
+        }
+        return checkNotNull(ledger) { "账户缺少可用账本" }.id
+    }
+
     fun observeCategories(): Flow<List<Category>> =
         db.categoryDao().observeActive().map { list -> list.map { it.toDomain() } }
 
@@ -193,37 +206,94 @@ class LedgerEngine @Inject constructor(
         tagNames: List<String> = emptyList(),
     ): Long = db.withTransaction {
         val txDao = db.transactionDao()
-        val accountDao = db.accountDao()
-
-        if (transaction.id <= 0L && transaction.dedupHash != null) {
-            val insertedId = txDao.insertIgnoringDuplicates(transaction.toEntity())
-            if (insertedId <= 0L) return@withTransaction DUPLICATE_TRANSACTION_ID
-
-            BalanceDeltaCalculator.computeDeltas(transaction)
-                .forEach { accountDao.adjustBalance(it.accountId, it.delta.scaled) }
-            attachTags(txDao, insertedId, tagNames)
-            return@withTransaction insertedId
-        }
-
-        val savedId = if (transaction.id > 0L) {
-            val existing = txDao.getById(transaction.id)?.toDomain()
-            if (existing != null) {
-                // Reverse previous balance impact before applying updated impact
-                BalanceDeltaCalculator.invert(BalanceDeltaCalculator.computeDeltas(existing))
-                    .forEach { accountDao.adjustBalance(it.accountId, it.delta.scaled) }
-            }
-            txDao.update(transaction.toEntity())
-            transaction.id
+        val previous = if (transaction.id > 0L) {
+            checkNotNull(txDao.getById(transaction.id)?.toDomain()) { "这笔账单已不存在" }
         } else {
-            txDao.insert(transaction.toEntity())
+            null
+        }
+        val postingChanged = previous == null || !transaction.hasSamePostingAs(previous)
+        if (previous != null && postingChanged) {
+            require(!txDao.hasLinkedTransactions(previous.id)) { "这笔账单已有退款或关联记录，无法修改入账信息" }
+            require(previous.linkedTransactionId == null) { "请先撤销这笔关联记录，再重新入账" }
         }
 
-        // Apply new balance impact
-        BalanceDeltaCalculator.computeDeltas(transaction)
-            .forEach { accountDao.adjustBalance(it.accountId, it.delta.scaled) }
+        val savedId = when {
+            previous != null -> {
+                check(txDao.update(transaction.toEntity()) == 1) { "这笔账单已不存在" }
+                transaction.id
+            }
+            transaction.dedupHash != null -> {
+                val insertedId = txDao.insertIgnoringDuplicates(transaction.toEntity())
+                if (insertedId <= 0L) return@withTransaction DUPLICATE_TRANSACTION_ID
+                insertedId
+            }
+            else -> txDao.insert(transaction.toEntity())
+        }
 
+        if (postingChanged) {
+            validatePosting(transaction.copy(id = savedId), previous)
+            previous?.let { reverseBalance(it) }
+            BalanceDeltaCalculator.computeDeltas(transaction)
+                .forEach { adjustAccountBalance(it.accountId, it.delta) }
+        }
         attachTags(txDao, savedId, tagNames)
         savedId
+    }
+
+    private fun Transaction.hasSamePostingAs(previous: Transaction): Boolean =
+        ledgerId == previous.ledgerId && type == previous.type && accountId == previous.accountId &&
+            targetAccountId == previous.targetAccountId && originalAmount == previous.originalAmount &&
+            originalCurrency == previous.originalCurrency && hasSameRateAs(previous) &&
+            accountAmount == previous.accountAmount && targetAmount == previous.targetAmount &&
+            feeAmount == previous.feeAmount && linkedTransactionId == previous.linkedTransactionId
+
+    private fun Transaction.hasSameRateAs(previous: Transaction): Boolean =
+        exchangeRate == previous.exchangeRate ||
+            previous.exchangeRate.toBigDecimalOrNull()?.let { exchangeRate.toBigDecimalOrNull()?.compareTo(it) } == 0
+
+    private suspend fun validatePosting(transaction: Transaction, previous: Transaction?) {
+        val ledger = checkNotNull(db.ledgerDao().getById(transaction.ledgerId)) { "账本已不存在" }
+        val sameLedger = previous?.ledgerId == ledger.id
+        require(!ledger.isArchived || sameLedger) { "请使用一个未归档的账本" }
+        val scopeId = ledger.id.takeIf { ledger.isIsolatedAssets }
+
+        suspend fun checkAccount(id: Long, previousId: Long?) {
+            val account = checkNotNull(db.accountDao().getById(id)) { "交易使用的账户已不存在" }
+            // Keep existing historical relationships when editing a transaction.
+            if (!sameLedger || id != previousId) {
+                require(!account.isArchived) { "请使用一个未归档的账户" }
+                require(account.scopeLedgerId == scopeId) { "账户不属于当前账本的资产范围" }
+            }
+        }
+
+        if (transaction.type == TransactionType.TRANSFER || transaction.type == TransactionType.REPAYMENT) {
+            require(transaction.targetAccountId != null) { "请选择转入或还款账户" }
+        }
+        if (transaction.type != TransactionType.BALANCE_ADJUSTMENT) {
+            require(!transaction.originalAmount.isNegative && !transaction.accountAmount.isNegative &&
+                transaction.targetAmount?.isNegative != true
+            ) { "账单金额不能小于 0" }
+        }
+        require(transaction.accountId != transaction.targetAccountId) { "转出和转入账户必须不同" }
+        checkAccount(transaction.accountId, previous?.accountId)
+        transaction.targetAccountId?.let { checkAccount(it, previous?.targetAccountId) }
+        transaction.linkedTransactionId?.let { linkedId ->
+            require(linkedId != transaction.id && db.transactionDao().getById(linkedId) != null) {
+                "关联的原账单已不存在"
+            }
+        }
+        require(transaction.exchangeRate.toBigDecimalOrNull()?.signum() == 1) { "汇率必须为正数" }
+    }
+
+    private suspend fun reverseBalance(transaction: Transaction) {
+        BalanceDeltaCalculator.invert(BalanceDeltaCalculator.computeDeltas(transaction))
+            .forEach { adjustAccountBalance(it.accountId, it.delta) }
+    }
+
+    internal suspend fun adjustAccountBalance(accountId: Long, delta: Money) {
+        check(db.accountDao().adjustBalance(accountId, delta.scaled) == 1) {
+            "账户已不存在或余额超出可记录范围"
+        }
     }
 
     private suspend fun attachTags(
@@ -249,8 +319,8 @@ class LedgerEngine @Inject constructor(
     suspend fun deleteTransaction(transactionId: Long) = db.withTransaction {
         val txDao = db.transactionDao()
         val existing = txDao.getById(transactionId)?.toDomain() ?: return@withTransaction
-        BalanceDeltaCalculator.invert(BalanceDeltaCalculator.computeDeltas(existing))
-            .forEach { db.accountDao().adjustBalance(it.accountId, it.delta.scaled) }
+        require(!txDao.hasLinkedTransactions(transactionId)) { "请先处理关联账单，再删除这笔账单" }
+        reverseBalance(existing)
         txDao.deleteById(transactionId)
     }
 
@@ -263,12 +333,12 @@ class LedgerEngine @Inject constructor(
         targetBalance: Money,
         note: String = "余额校准",
     ) = db.withTransaction {
-        val account = db.accountDao().getById(accountId)?.toDomain() ?: return@withTransaction
+        val account = checkNotNull(db.accountDao().getById(accountId)?.toDomain()) { "账户已不存在" }
         val delta = targetBalance - account.balance
         if (delta.isZero) return@withTransaction
 
         val adjustment = Transaction(
-            ledgerId = account.scopeLedgerId ?: ledgerId,
+            ledgerId = postingLedgerId(accountId, ledgerId),
             type = TransactionType.BALANCE_ADJUSTMENT,
             accountId = accountId,
             originalAmount = delta,
@@ -281,18 +351,29 @@ class LedgerEngine @Inject constructor(
         saveTransaction(adjustment)
     }
 
+    /** Saves opening balances for new accounts and profile details for existing accounts. */
     suspend fun saveAccount(account: Account): Long = db.withTransaction {
+        val dao = db.accountDao()
         if (account.id > 0L) {
-            db.accountDao().update(account.toEntity())
+            val current = checkNotNull(dao.getById(account.id)) { "账户已不存在" }
+            dao.update(
+                account.toEntity().copy(
+                    balanceScaled = current.balanceScaled,
+                    isArchived = current.isArchived,
+                ),
+            )
             account.id
         } else {
-            db.accountDao().insert(account.toEntity())
+            dao.insert(account.toEntity())
         }
     }
 
-    suspend fun archiveAccount(accountId: Long) = db.withTransaction {
-        val entity = db.accountDao().getById(accountId) ?: return@withTransaction
-        db.accountDao().update(entity.copy(isArchived = true))
+    suspend fun archiveAccount(accountId: Long) {
+        db.accountDao().setArchived(accountId, archived = true)
+    }
+
+    suspend fun restoreAccount(accountId: Long) {
+        db.accountDao().setArchived(accountId, archived = false)
     }
 
     suspend fun saveLedger(ledger: Ledger): Long = db.withTransaction {

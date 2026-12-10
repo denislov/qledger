@@ -1,5 +1,6 @@
 package com.qmgrjx.ledger.core.capture
 
+import androidx.room.withTransaction
 import com.qmgrjx.ledger.core.database.QLedgerDatabase
 import com.qmgrjx.ledger.core.database.entity.PendingDraftEntity
 import com.qmgrjx.ledger.core.database.mapper.toDomain
@@ -20,6 +21,7 @@ import com.qmgrjx.ledger.core.model.TransactionSource
 import com.qmgrjx.ledger.core.model.TransactionType
 import com.qmgrjx.ledger.core.model.UserPreferences
 import com.qmgrjx.ledger.core.security.CryptoBox
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -298,26 +300,33 @@ class CapturePipeline @Inject constructor(
         val accountId = enriched.accountId
 
         return if (silentAuto && accountId != null) {
-            val storedId = commitResolved(
-                type = txType,
-                amount = amount,
-                currencyCode = raw.currencyCode,
-                occurredAtEpochMs = raw.occurredAtEpochMs,
-                merchant = raw.merchant,
-                note = raw.note,
-                accountId = accountId,
-                targetAccountId = enriched.targetAccountId,
-                // Not clamped at zero on purpose: 一木 lets the user type a negative fee as a
-                // discount on a repayment, and BalanceDeltaCalculator already reads a negative
-                // fee as "deduct less". Clamping would quietly turn a discount into a charge.
-                feeAmount = Money(raw.feeScaled),
-                categoryId = enriched.categoryId,
-                ledgerId = enriched.ledgerId,
-                source = source,
-                dedupHash = dedupHash,
-                ctx = ctx,
-                skipSnapshot = skipSnapshot,
-            )
+            val storedId = try {
+                commitResolved(
+                    type = txType,
+                    amount = amount,
+                    currencyCode = raw.currencyCode,
+                    occurredAtEpochMs = raw.occurredAtEpochMs,
+                    merchant = raw.merchant,
+                    note = raw.note,
+                    accountId = accountId,
+                    targetAccountId = enriched.targetAccountId,
+                    // 一木 exports a negative repayment fee when it represents a discount.
+                    feeAmount = Money(raw.feeScaled),
+                    categoryId = enriched.categoryId,
+                    ledgerId = enriched.ledgerId,
+                    source = source,
+                    dedupHash = dedupHash,
+                    ctx = ctx,
+                    skipSnapshot = skipSnapshot,
+                )
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                return CaptureAttempt(
+                    CaptureResult.INVALID,
+                    CaptureFailure(CaptureFailureReason.STORAGE_ERROR, detail = error.message.orEmpty()),
+                )
+            }
             if (storedId == LedgerEngine.DUPLICATE_TRANSACTION_ID) {
                 CaptureAttempt(CaptureResult.SKIPPED_DUPLICATE)
             } else {
@@ -353,30 +362,39 @@ class CapturePipeline @Inject constructor(
         overrideCategoryId: Long? = null,
         skipSnapshot: Boolean = false,
     ): Boolean {
-        val draft = db.pendingDraftDao().getById(draftId)?.toDomain() ?: return false
         val ctx = buildContext()
-        val targetAccId = overrideAccountId ?: draft.suggestedAccountId
-            ?: ctx.accounts.firstOrNull()?.id ?: return false
-
-        commitResolved(
-            type = draft.type,
-            amount = draft.amount,
-            currencyCode = draft.currencyCode,
-            occurredAtEpochMs = draft.occurredAtEpochMs,
-            merchant = draft.merchant,
-            note = draft.note,
-            accountId = targetAccId,
-            targetAccountId = null,
-            feeAmount = Money.ZERO,
-            categoryId = overrideCategoryId ?: draft.suggestedCategoryId,
-            ledgerId = draft.suggestedLedgerId,
-            source = draft.source,
-            dedupHash = draft.dedupHash,
-            ctx = ctx,
-            skipSnapshot = skipSnapshot,
-        )
-        db.pendingDraftDao().deleteById(draftId)
-        return true
+        val confirmed = try {
+            db.withTransaction {
+                val draft = db.pendingDraftDao().getById(draftId)?.toDomain() ?: return@withTransaction false
+                val accountId = overrideAccountId ?: draft.suggestedAccountId
+                    ?: ctx.accounts.firstOrNull()?.id ?: return@withTransaction false
+                commitResolved(
+                    type = draft.type,
+                    amount = draft.amount,
+                    currencyCode = draft.currencyCode,
+                    occurredAtEpochMs = draft.occurredAtEpochMs,
+                    merchant = draft.merchant,
+                    note = draft.note,
+                    accountId = accountId,
+                    targetAccountId = null,
+                    feeAmount = Money.ZERO,
+                    categoryId = overrideCategoryId ?: draft.suggestedCategoryId,
+                    ledgerId = draft.suggestedLedgerId,
+                    source = draft.source,
+                    dedupHash = draft.dedupHash,
+                    ctx = ctx,
+                    skipSnapshot = true,
+                )
+                db.pendingDraftDao().deleteById(draftId)
+                true
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            false
+        }
+        if (confirmed && !skipSnapshot) phase2Engine.captureTodayNetWorthSnapshot()
+        return confirmed
     }
 
     /**
@@ -452,9 +470,9 @@ class CapturePipeline @Inject constructor(
         ctx: CaptureContext,
         skipSnapshot: Boolean = false,
     ): Long {
-        val account = ctx.account(accountId)
-            ?: db.accountDao().getById(accountId)?.toDomain()
-            ?: return -1L
+        val account = checkNotNull(ctx.account(accountId) ?: db.accountDao().getById(accountId)?.toDomain()) {
+            "交易使用的账户已不存在"
+        }
 
         val storedId = ledgerEngine.saveTransaction(
             buildTransaction(

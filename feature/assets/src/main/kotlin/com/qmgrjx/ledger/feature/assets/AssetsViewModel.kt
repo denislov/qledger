@@ -21,6 +21,7 @@ import com.qmgrjx.ledger.core.model.PortfolioOverview
 import com.qmgrjx.ledger.core.model.TransactionDetail
 import com.qmgrjx.ledger.core.model.hasStatementCycle
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -61,6 +62,16 @@ data class AssetsUiState(
         selectedIsolatedLedgerId != null || account.includeInNetWorth
 }
 
+internal suspend fun reportAccountWriteError(error: MutableStateFlow<String?>, write: suspend () -> Unit) {
+    try {
+        write()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        error.value = failure.message ?: "账户操作失败"
+    }
+}
+
 @HiltViewModel
 class AssetsViewModel @Inject constructor(
     private val engine: LedgerEngine,
@@ -69,6 +80,8 @@ class AssetsViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val selectedIsolatedLedgerId = MutableStateFlow<Long?>(null)
+    private val writeError = MutableStateFlow<String?>(null)
+    val accountWriteError: StateFlow<String?> = writeError
 
     private val phase2Flow = combine(
         phase2Engine.observeHoldings(),
@@ -164,7 +177,7 @@ class AssetsViewModel @Inject constructor(
         val resolvedIcon = icon?.takeIf { it.isNotBlank() } ?: defaultIconFor(type)
         val resolvedColor = colorArgb?.takeIf { it != 0L } ?: defaultColorFor(type)
         val resolvedSortOrder = resolveSortOrder(id, isPinned)
-        viewModelScope.launch {
+        launchAccountWrite {
             engine.saveAccount(
                 Account(
                     id = id,
@@ -203,29 +216,29 @@ class AssetsViewModel @Inject constructor(
 
     fun calibrateBalance(accountId: Long, targetBalance: Money) {
         val ledgerId = uiState.value.selectedIsolatedLedgerId ?: uiState.value.activeLedgerId
-        viewModelScope.launch {
+        launchAccountWrite {
             engine.calibrateAccountBalance(accountId, ledgerId, targetBalance)
             phase2Engine.captureTodayNetWorthSnapshot()
         }
     }
 
     fun archiveAccount(accountId: Long) {
-        viewModelScope.launch {
+        launchAccountWrite {
             engine.archiveAccount(accountId)
             phase2Engine.captureTodayNetWorthSnapshot()
         }
     }
 
     /** Brings an archived account back into the list, with its history intact. */
-    fun restoreAccount(account: Account) {
-        viewModelScope.launch {
-            engine.saveAccount(account.copy(isArchived = false))
+    fun restoreAccount(accountId: Long) {
+        launchAccountWrite {
+            engine.restoreAccount(accountId)
             phase2Engine.captureTodayNetWorthSnapshot()
         }
     }
 
     fun repayCreditCard(fromAccountId: Long, cardAccountId: Long, amount: Money) {
-        viewModelScope.launch {
+        launchAccountWrite {
             phase2Engine.repayCreditCard(
                 fromAccountId = fromAccountId,
                 creditCardAccountId = cardAccountId,
@@ -236,7 +249,7 @@ class AssetsViewModel @Inject constructor(
     }
 
     fun settleReimbursement(expenseId: Long, receiveAccountId: Long, amount: Money) {
-        viewModelScope.launch {
+        launchAccountWrite {
             phase2Engine.settleReimbursements(
                 expenseIds = listOf(expenseId),
                 receiveAccountId = receiveAccountId,
@@ -244,6 +257,14 @@ class AssetsViewModel @Inject constructor(
                 ledgerId = uiState.value.activeLedgerId,
             )
         }
+    }
+
+    fun dismissWriteError() {
+        writeError.value = null
+    }
+
+    private fun launchAccountWrite(write: suspend () -> Unit) {
+        viewModelScope.launch { reportAccountWriteError(writeError, write) }
     }
 
     fun createDebt(direction: DebtDirection, counterparty: String, accountId: Long, principal: Money, note: String) {

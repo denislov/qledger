@@ -1,0 +1,231 @@
+package com.qmgrjx.ledger
+
+import androidx.room.Room
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.qmgrjx.ledger.core.capture.sync.BackupPayload
+import com.qmgrjx.ledger.core.capture.sync.WebDavBackupEngine
+import com.qmgrjx.ledger.core.database.DatabaseSeeder
+import com.qmgrjx.ledger.core.database.QLedgerDatabase
+import com.qmgrjx.ledger.core.datastore.UserPreferencesRepository
+import com.qmgrjx.ledger.core.domain.LedgerEngine
+import com.qmgrjx.ledger.core.domain.Phase2FinanceEngine
+import com.qmgrjx.ledger.core.model.Account
+import com.qmgrjx.ledger.core.model.AccountType
+import com.qmgrjx.ledger.core.model.FxRate
+import com.qmgrjx.ledger.core.model.Ledger
+import com.qmgrjx.ledger.core.model.MarketType
+import com.qmgrjx.ledger.core.model.Money
+import com.qmgrjx.ledger.core.model.QuoteResult
+import com.qmgrjx.ledger.core.model.Transaction
+import com.qmgrjx.ledger.core.model.TransactionType
+import com.qmgrjx.ledger.core.network.FxRateProvider
+import com.qmgrjx.ledger.core.network.QuoteRouter
+import com.qmgrjx.ledger.core.security.CryptoBox
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.ByteArrayOutputStream
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
+
+@RunWith(AndroidJUnit4::class)
+class LedgerWriteTest {
+    private lateinit var db: QLedgerDatabase
+    private lateinit var engine: LedgerEngine
+    private var ledgerId = 0L
+
+    private fun finance(): Phase2FinanceEngine = Phase2FinanceEngine(
+        db,
+        engine,
+        UserPreferencesRepository(InstrumentationRegistry.getInstrumentation().context),
+        object : FxRateProvider {
+            override suspend fun fetchRatesToCny() = Result.success(emptyList<FxRate>())
+        },
+        object : QuoteRouter {
+            override suspend fun fetchQuotes(requests: Map<MarketType, List<String>>) =
+                emptyMap<Pair<MarketType, String>, QuoteResult>()
+        },
+    )
+
+    @Before
+    fun setup() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().context
+        db = Room.inMemoryDatabaseBuilder(context, QLedgerDatabase::class.java).build()
+        engine = LedgerEngine(db, DatabaseSeeder(db, seedDemoData = false))
+        ledgerId = engine.saveLedger(Ledger(name = "Test ledger"))
+    }
+
+    @After
+    fun close() {
+        db.close()
+    }
+
+    @Test
+    fun savingAccountDetailsPreservesTransactionsPostedAfterTheFormOpened() = runBlocking {
+        val form = createAccount(Money.fromMajor(100))
+        engine.saveTransaction(expense(form.id))
+
+        engine.saveAccount(form.copy(name = "New name"))
+
+        val saved = requireNotNull(db.accountDao().getById(form.id))
+        assertEquals("New name", saved.name)
+        assertEquals(Money.fromMajor(90).scaled, saved.balanceScaled)
+    }
+
+    @Test
+    fun savingADeletedTransactionDoesNotChangeBalance() = runBlocking {
+        val account = createAccount(Money.fromMajor(100))
+        val expense = expense(account.id)
+        val saved = expense.copy(id = engine.saveTransaction(expense))
+        engine.deleteTransaction(saved.id)
+
+        assertTrue(runCatching { engine.saveTransaction(saved) }.isFailure)
+        assertEquals(Money.fromMajor(100).scaled, db.accountDao().getById(account.id)?.balanceScaled)
+        assertTrue(db.transactionDao().getAllOnce().isEmpty())
+    }
+
+    @Test
+    fun transferWithMissingOrIdenticalTargetCannotDebitTheSource() = runBlocking {
+        val account = createAccount(Money.fromMajor(100))
+        val transfer = expense(account.id).copy(type = TransactionType.TRANSFER)
+
+        for (invalidTarget in listOf(null, Long.MAX_VALUE, account.id)) {
+            val rejected = runCatching {
+                engine.saveTransaction(transfer.copy(targetAccountId = invalidTarget))
+            }
+            assertTrue("Accepted target $invalidTarget", rejected.isFailure)
+            assertEquals(Money.fromMajor(100).scaled, db.accountDao().getById(account.id)?.balanceScaled)
+            assertTrue(db.transactionDao().getAllOnce().isEmpty())
+        }
+    }
+
+    @Test
+    fun balanceOverflowRollsBackBothTransferLegs() = runBlocking {
+        val source = createAccount(Money.fromMajor(100))
+        val target = createAccount(Money(Long.MAX_VALUE))
+        val transfer = expense(source.id).copy(
+            type = TransactionType.TRANSFER,
+            targetAccountId = target.id,
+        )
+
+        assertTrue(runCatching { engine.saveTransaction(transfer) }.isFailure)
+        assertEquals(Money.fromMajor(100).scaled, db.accountDao().getById(source.id)?.balanceScaled)
+        assertEquals(Long.MAX_VALUE, db.accountDao().getById(target.id)?.balanceScaled)
+        assertTrue(db.transactionDao().getAllOnce().isEmpty())
+    }
+
+    @Test
+    fun archiveRestoreAndCalibrationKeepTheirOwnFields() = runBlocking {
+        val account = createAccount(Money.fromMajor(100))
+        engine.saveTransaction(expense(account.id))
+        engine.archiveAccount(account.id)
+        engine.saveAccount(account.copy(name = "Archived name"))
+        assertTrue(requireNotNull(db.accountDao().getById(account.id)).isArchived)
+        engine.restoreAccount(account.id)
+        engine.calibrateAccountBalance(account.id, ledgerId, Money.fromMajor(95))
+
+        val saved = requireNotNull(db.accountDao().getById(account.id))
+        assertEquals("Archived name", saved.name)
+        assertEquals(false, saved.isArchived)
+        assertEquals(Money.fromMajor(95).scaled, saved.balanceScaled)
+        val adjustment = db.transactionDao().getAllOnce().single { it.type == TransactionType.BALANCE_ADJUSTMENT.name }
+        assertEquals(Money.fromMajor(5).scaled, adjustment.accountAmountScaled)
+    }
+
+    @Test
+    fun isolatedLedgerRejectsSharedAccountAndDuplicatePostingIsIdempotent() = runBlocking {
+        val shared = createAccount(Money.fromMajor(100))
+        val isolatedId = engine.saveLedger(Ledger(name = "Isolated ledger", isIsolatedAssets = true))
+        val isolatedAccount = db.accountDao().getAllOnce().single { it.scopeLedgerId == isolatedId }
+        assertEquals(ledgerId, engine.postingLedgerId(shared.id, isolatedId))
+        assertEquals(isolatedId, engine.postingLedgerId(isolatedAccount.id, ledgerId))
+        assertTrue(runCatching { engine.saveTransaction(expense(shared.id).copy(ledgerId = isolatedId)) }.isFailure)
+
+        val first = expense(isolatedAccount.id).copy(ledgerId = isolatedId, dedupHash = "test-import")
+        assertTrue(engine.saveTransaction(first) > 0L)
+        assertEquals(LedgerEngine.DUPLICATE_TRANSACTION_ID, engine.saveTransaction(first))
+        assertEquals(Money.fromMajor(100).scaled, db.accountDao().getById(shared.id)?.balanceScaled)
+        assertEquals(Money.fromMajor(-10).scaled, db.accountDao().getById(isolatedAccount.id)?.balanceScaled)
+        assertEquals(1, db.transactionDao().getAllOnce().size)
+    }
+
+    @Test
+    fun simultaneousRefundsRespectTheOriginalCurrencyAndAccountBalance() = runBlocking {
+        val account = createAccount(Money.fromMajor(1_000))
+        val original = expense(account.id).copy(
+            originalCurrency = "USD",
+            originalAmount = Money.fromMajor(100),
+            accountAmount = Money.fromMajor(700),
+            exchangeRate = "7",
+        )
+        val id = engine.saveTransaction(original)
+        val finance = finance()
+        val outcomes = List(2) {
+            async(Dispatchers.Default) { finance.postRefund(id, Money.fromMajor(60)) }
+        }.awaitAll()
+
+        assertEquals(1, outcomes.count { it.isSuccess })
+        val refund = requireNotNull(db.transactionDao().getById(outcomes.single { it.isSuccess }.getOrThrow()))
+        assertEquals("USD", refund.originalCurrency)
+        assertEquals(Money.fromMajor(60).scaled, refund.originalAmountScaled)
+        assertEquals(Money.fromMajor(420).scaled, refund.accountAmountScaled)
+        assertEquals(Money.fromMajor(720).scaled, db.accountDao().getById(account.id)?.balanceScaled)
+        assertTrue(runCatching { engine.deleteTransaction(id) }.isFailure)
+        assertTrue(engine.saveTransaction(original.copy(id = id, note = "Updated note")) > 0L)
+    }
+
+    @Test
+    fun encryptedBackupIsConsistentAndInvalidRestoreKeepsExistingRecords() = runBlocking {
+        val account = createAccount(Money.fromMajor(1_000))
+        val backup = WebDavBackupEngine(db, OkHttpClient(), Json)
+        val passphrase = "test fixture"
+        val writer = async(Dispatchers.Default) { repeat(20) { engine.saveTransaction(expense(account.id)) } }
+        val (data, manifest) = backup.exportEncryptedLocal(passphrase)
+        writer.await()
+        backup.importEncryptedLocal(data, passphrase)
+
+        assertEquals(manifest.transactionCount, db.transactionDao().getAllOnce().size)
+        val expected = Money.fromMajor(1_000L - 10L * manifest.transactionCount)
+        assertEquals(expected.scaled, db.accountDao().getById(account.id)?.balanceScaled)
+
+        val json = GZIPInputStream(CryptoBox.decrypt(data, passphrase).inputStream())
+            .bufferedReader().use { it.readText() }
+        val payload = Json.decodeFromString<BackupPayload>(json)
+        val badReference = payload.copy(accounts = payload.accounts.map { it.copy(scopeLedgerId = Long.MAX_VALUE) })
+        for (invalid in listOf(payload.copy(formatVersion = 99), badReference)) {
+            val compressed = ByteArrayOutputStream().apply {
+                GZIPOutputStream(this).use { it.write(Json.encodeToString(invalid).encodeToByteArray()) }
+            }.toByteArray()
+            val incompatible = CryptoBox.encrypt(compressed, passphrase)
+            assertTrue(runCatching { backup.importEncryptedLocal(incompatible, passphrase) }.isFailure)
+            assertEquals(expected.scaled, db.accountDao().getById(account.id)?.balanceScaled)
+            assertEquals(manifest.transactionCount, db.transactionDao().getAllOnce().size)
+        }
+    }
+
+    private suspend fun createAccount(balance: Money): Account {
+        val account = Account(name = "Test account", type = AccountType.BANK, balance = balance)
+        return account.copy(id = engine.saveAccount(account))
+    }
+
+    private fun expense(accountId: Long): Transaction = Transaction(
+        ledgerId = ledgerId,
+        type = TransactionType.EXPENSE,
+        accountId = accountId,
+        originalAmount = Money.fromMajor(10),
+        originalCurrency = "CNY",
+        accountAmount = Money.fromMajor(10),
+        occurredAtEpochMs = 1_700_000_000_000L,
+    )
+}

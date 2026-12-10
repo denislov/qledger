@@ -124,6 +124,7 @@ fun AssetsScreen(
     viewModel: AssetsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val accountWriteError by viewModel.accountWriteError.collectAsStateWithLifecycle()
     val financeColors = LocalFinanceColors.current
     val neu = LocalNeuPalette.current
     val listState = rememberLazyListState()
@@ -743,7 +744,7 @@ fun AssetsScreen(
                                 )
                             }
                             Spacer(Modifier.width(8.dp))
-                            FilledTonalButton(onClick = { viewModel.restoreAccount(acc) }) { Text("恢复") }
+                            FilledTonalButton(onClick = { viewModel.restoreAccount(acc.id) }) { Text("恢复") }
                         }
                     }
                 }
@@ -895,6 +896,8 @@ fun AssetsScreen(
         }
     }
 
+    AccountWriteErrorDialog(accountWriteError, viewModel::dismissWriteError)
+
     if (showAccountDialog) {
         AccountEditorDialog(
             initial = editingAccount,
@@ -912,11 +915,11 @@ fun AssetsScreen(
                     name = draft.name,
                     type = draft.type,
                     currencyCode = draft.currencyCode,
-                    initialBalance = draft.balance,
+                    initialBalance = draft.openingBalance ?: Money.ZERO,
                     creditLimit = draft.creditLimit,
                     billingDay = draft.billingDay,
                     repaymentDay = draft.repaymentDay,
-                    scopeLedgerId = editingAccount?.scopeLedgerId ?: state.selectedIsolatedLedgerId,
+                    scopeLedgerId = if (editingAccount == null) state.selectedIsolatedLedgerId else editingAccount?.scopeLedgerId,
                     includeInNetWorth = draft.includeInNetWorth,
                     icon = draft.icon,
                     colorArgb = draft.colorArgb,
@@ -1426,12 +1429,23 @@ private fun AccountRowCompact(
     }
 }
 
+@Composable
+internal fun AccountWriteErrorDialog(message: String?, onDismiss: () -> Unit) {
+    if (message == null) return
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("账户操作失败") },
+        text = { Text(message) },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("确定") } },
+    )
+}
+
 /** What the form hands back. One object instead of eleven positional arguments. */
 private data class AccountDraft(
     val name: String,
     val type: AccountType,
     val currencyCode: String,
-    val balance: Money,
+    val openingBalance: Money?,
     val creditLimit: Money,
     val billingDay: Int?,
     val repaymentDay: Int?,
@@ -1494,11 +1508,10 @@ private fun AccountEditorDialog(
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var type by remember { mutableStateOf(initial?.type ?: AccountType.BANK) }
     var currency by remember { mutableStateOf(initial?.currencyCode ?: "CNY") }
-    var balanceStr by remember {
-        mutableStateOf(initial?.let { balanceInput(it.balance, it.type.isLiability) } ?: "0")
-    }
+    var balanceStr by remember { mutableStateOf("0") }
     var limitStr by remember {
-        mutableStateOf(initial?.creditLimit?.takeIf { it.isPositive }?.formatPlain(0) ?: "")
+        mutableStateOf(initial?.creditLimit?.takeUnless { it.isZero }
+            ?.toBigDecimal()?.stripTrailingZeros()?.toPlainString().orEmpty())
     }
     // Empty when the account has no day stored. A placeholder that reads "5" looks like a value
     // the user already entered, and saving it would quietly move the card's cycle from the 1st
@@ -1538,11 +1551,12 @@ private fun AccountEditorDialog(
     /** Which row is currently open for typing. Null means no number dialog is up. */
     var typing by remember { mutableStateOf<TypingField?>(null) }
 
+    val openingBalance = if (initial == null) balanceFromInput(balanceStr, owed) else null
     val summary = draftSummary(
         name = name,
         type = type,
         currency = currency,
-        balance = balanceFromInput(balanceStr, owed),
+        balance = openingBalance,
         limit = Money.parseOrZero(limitStr),
         billDay = billDaySaved,
         repayDay = repayDaySaved,
@@ -1595,7 +1609,7 @@ private fun AccountEditorDialog(
                                 name = name,
                                 type = type,
                                 currencyCode = currency,
-                                balance = balanceFromInput(balanceStr, owed),
+                                openingBalance = openingBalance,
                                 creditLimit = if (hasStatement) {
                                     Money.parseOrZero(limitStr)
                                 } else {
@@ -1632,13 +1646,15 @@ private fun AccountEditorDialog(
                     onValueChange = { name = it },
                     placeholder = "招商银行储蓄卡",
                 )
-                EditorDivider()
-                EditorTextRow(
-                    label = if (owed) "欠款" else "余额",
-                    value = balanceStr,
-                    onValueChange = { balanceStr = it },
-                    placeholder = if (owed) "还欠多少，还清了填 0" else "现在有多少",
-                )
+                if (initial == null) {
+                    EditorDivider()
+                    EditorTextRow(
+                        label = if (owed) "期初欠款" else "期初余额",
+                        value = balanceStr,
+                        onValueChange = { balanceStr = it },
+                        placeholder = if (owed) "还欠多少，还清了填 0" else "现在有多少",
+                    )
+                }
                 EditorDivider()
                 EditorValueRow(
                     label = "类型",
@@ -2216,7 +2232,7 @@ internal fun draftSummary(
     name: String,
     type: AccountType,
     currency: String,
-    balance: Money,
+    balance: Money?,
     limit: Money,
     billDay: Int?,
     repayDay: Int?,
@@ -2231,7 +2247,7 @@ internal fun draftSummary(
         if (hasStatement && billDay != null && repayDay != null) {
             add("每月 $billDay 号出账 / $repayDay 号还款")
         }
-        if (type.isLiability) {
+        if (balance != null && type.isLiability) {
             add(
                 when {
                     balance.isNegative -> "还欠 ${balance.abs().format(currency)}"
@@ -2239,11 +2255,11 @@ internal fun draftSummary(
                     else -> "已经还清"
                 },
             )
-        } else {
+        } else if (balance != null) {
             add(if (balance.isNegative) "透支 ${balance.abs().format(currency)}" else "余额 ${balance.format(currency)}")
         }
         if (pinned) add("置顶")
-        if (!type.isLiability && balance.isNegative) add("这笔算负债")
+        if (!type.isLiability && balance?.isNegative == true) add("这笔算负债")
     }
     return parts.joinToString(" · ")
 }

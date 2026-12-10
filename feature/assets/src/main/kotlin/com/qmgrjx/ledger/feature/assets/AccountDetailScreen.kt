@@ -103,6 +103,8 @@ fun AccountDetailScreen(
     viewModel: AccountDetailViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val accountWriteError by viewModel.accountWriteError.collectAsStateWithLifecycle()
+    AccountWriteErrorDialog(accountWriteError, viewModel::dismissWriteError)
     val financeColors = LocalFinanceColors.current
     val account = state.account
 

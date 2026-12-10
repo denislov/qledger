@@ -18,6 +18,7 @@ import com.qmgrjx.ledger.core.model.Transaction
 import com.qmgrjx.ledger.core.model.TransactionType
 import com.qmgrjx.ledger.core.ui.calculator.CalculatorEngine
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -158,8 +159,21 @@ class TransactionEditorViewModel @Inject constructor(
         viewModelScope.launch {
             val prefs = prefsRepo.preferences.first()
             if (transactionId == null || transactionId <= 0L) {
+                val postingLedger = if (initialAccountId != null) {
+                    try {
+                        engine.postingLedgerId(initialAccountId, prefs.activeLedgerId)
+                    } catch (error: IllegalStateException) {
+                        draft.update { it.copy(errorMessage = error.message) }
+                        return@launch
+                    } catch (error: IllegalArgumentException) {
+                        draft.update { it.copy(errorMessage = error.message) }
+                        return@launch
+                    }
+                } else {
+                    prefs.activeLedgerId
+                }
                 draft.value = TransactionEditorState(
-                    ledgerId = prefs.activeLedgerId,
+                    ledgerId = postingLedger,
                     originalCurrency = prefs.baseCurrency,
                     occurredAtEpochMs = System.currentTimeMillis(),
                     // Pre-selects the account the editor was opened from (记账 on an account's
@@ -373,19 +387,36 @@ class TransactionEditorViewModel @Inject constructor(
             receiptUri = state.receiptUri,
         )
 
-        viewModelScope.launch {
-            engine.saveTransaction(tx, state.selectedTags.toList())
+        writeTransaction("账单保存失败") {
+            val previous = tx.id.takeIf { it > 0L }?.let { engine.getTransactionWithTags(it)?.first }
+            val updated = if (previous == null) tx else tx.copy(
+                linkedTransactionId = previous.linkedTransactionId,
+                source = previous.source,
+                dedupHash = previous.dedupHash,
+            )
+            engine.saveTransaction(updated, state.selectedTags.toList())
             phase2Engine.captureTodayNetWorthSnapshot()
-            draft.update { it.copy(savedSuccessfully = true, errorMessage = null) }
         }
     }
 
     fun delete() {
         val id = draft.value.editingId
         if (id <= 0L) return
-        viewModelScope.launch {
+        writeTransaction("账单删除失败") {
             engine.deleteTransaction(id)
-            draft.update { it.copy(savedSuccessfully = true) }
+        }
+    }
+
+    private fun writeTransaction(fallback: String, write: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                write()
+                draft.update { it.copy(savedSuccessfully = true, errorMessage = null) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                draft.update { it.copy(errorMessage = error.message ?: fallback) }
+            }
         }
     }
 }

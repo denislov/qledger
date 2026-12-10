@@ -20,7 +20,6 @@ import com.qmgrjx.ledger.core.model.BackupManifest
 import com.qmgrjx.ledger.core.model.WebDavConfig
 import com.qmgrjx.ledger.core.security.CryptoBox
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -156,14 +155,32 @@ class WebDavBackupEngine @Inject constructor(
         withContext(Dispatchers.IO) { restoreEncryptedBytes(encrypted, passphrase, expectedSha256 = null) }
 
     private suspend fun buildEncryptedSnapshot(passphrase: String): Pair<ByteArray, BackupManifest> {
-        val payload = BackupPayload(
+        val payload = readBackupPayload()
+        val plainJsonBytes = json.encodeToString(payload).toByteArray(Charsets.UTF_8)
+        val compressed = gzip(plainJsonBytes)
+        val sha256 = CryptoBox.sha256Hex(compressed)
+        val encrypted = CryptoBox.encrypt(compressed, passphrase)
+
+        val manifest = BackupManifest(
+            deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifBlank { "Android" },
+            createdAtEpochMs = System.currentTimeMillis(),
+            transactionCount = payload.transactions.size,
+            accountCount = payload.accounts.size,
+            holdingCount = payload.holdings.size,
+            payloadSha256 = sha256,
+        )
+        return encrypted to manifest
+    }
+
+    private suspend fun readBackupPayload(): BackupPayload = db.withTransaction {
+        BackupPayload(
             ledgers = db.ledgerDao().getAllOnce().map { LedgerDto(it.id, it.name, it.icon, it.defaultCurrency, it.isIsolatedAssets, it.isArchived, it.sortOrder) },
             accounts = db.accountDao().getAllOnce().map { AccountDto(it.id, it.name, it.type, it.currencyCode, it.balanceScaled, it.creditLimitScaled, it.billingDay, it.repaymentDay, it.scopeLedgerId, it.includeInNetWorth, it.icon, it.colorArgb, it.isArchived, it.sortOrder) },
             categories = db.categoryDao().getAllOnce().map { CategoryDto(it.id, it.parentId, it.name, it.flowType, it.icon, it.colorArgb, it.sortOrder, it.isArchived) },
             tags = db.tagDao().getAllOnce().map { TagDto(it.id, it.name, it.colorArgb) },
             transactions = db.transactionDao().getAllOnce().map { TransactionDto(it.id, it.ledgerId, it.type, it.accountId, it.targetAccountId, it.categoryId, it.originalAmountScaled, it.originalCurrency, it.exchangeRate, it.accountAmountScaled, it.targetAmountScaled, it.feeAmountScaled, it.occurredAtEpochMs, it.linkedTransactionId, it.reimbursementStatus, it.merchant, it.member, it.project, it.note, it.receiptUri, it.source, it.dedupHash) },
             tagRefs = db.transactionDao().getAllTagCrossRefsOnce().map { TagRefDto(it.transactionId, it.tagId) },
-            fxRates = db.fxRateDao().observeAll().first().map { FxRateDto(it.baseCurrency, it.quoteCurrency, it.rateDecimal, it.updatedAtMs) },
+            fxRates = db.fxRateDao().getAllOnce().map { FxRateDto(it.baseCurrency, it.quoteCurrency, it.rateDecimal, it.updatedAtMs) },
             holdings = db.holdingDao().getAllOnce().map { HoldingDto(it.id, it.accountId, it.marketType, it.symbol, it.name, it.sharesDecimal, it.avgCostDecimal, it.currencyCode, it.latestPriceDecimal, it.totalDividendsScaled, it.priceUpdatedAtMs) },
             budgets = db.budgetDao().getAllOnce().map {
                 BudgetDto(
@@ -182,21 +199,6 @@ class WebDavBackupEngine @Inject constructor(
             installments = db.installmentPlanDao().getAllOnce().map { InstallmentDto(it.id, it.ledgerId, it.accountId, it.categoryId, it.title, it.currencyCode, it.totalPrincipalScaled, it.feePerPeriodScaled, it.totalPeriods, it.completedPeriods, it.startEpochDay, it.nextDueEpochDay, it.note) },
             captureRules = db.autoCaptureRuleDao().getAllOnce().map { CaptureRuleDto(it.id, it.name, it.packageFilter, it.keywordRegex, it.targetFlowType, it.targetCategoryId, it.targetAccountId, it.targetLedgerId, it.priority, it.isEnabled) },
         )
-
-        val plainJsonBytes = json.encodeToString(payload).toByteArray(Charsets.UTF_8)
-        val compressed = gzip(plainJsonBytes)
-        val sha256 = CryptoBox.sha256Hex(compressed)
-        val encrypted = CryptoBox.encrypt(compressed, passphrase)
-
-        val manifest = BackupManifest(
-            deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifBlank { "Android" },
-            createdAtEpochMs = System.currentTimeMillis(),
-            transactionCount = payload.transactions.size,
-            accountCount = payload.accounts.size,
-            holdingCount = payload.holdings.size,
-            payloadSha256 = sha256,
-        )
-        return encrypted to manifest
     }
 
     private suspend fun restoreEncryptedBytes(
@@ -210,6 +212,7 @@ class WebDavBackupEngine @Inject constructor(
         }
         val plainJson = String(gunzip(compressed), Charsets.UTF_8)
         val payload = json.decodeFromString<BackupPayload>(plainJson)
+        validateBackup(payload)
 
         db.withTransaction {
             db.transactionDao().deleteAll()
@@ -251,6 +254,29 @@ class WebDavBackupEngine @Inject constructor(
             db.installmentPlanDao().insertAll(payload.installments.map { InstallmentPlanEntity(it.id, it.ledgerId, it.accountId, it.categoryId, it.title, it.currencyCode, it.totalPrincipalScaled, it.feePerPeriodScaled, it.totalPeriods, it.completedPeriods, it.startEpochDay, it.nextDueEpochDay, it.note) })
             db.autoCaptureRuleDao().insertAll(payload.captureRules.map { AutoCaptureRuleEntity(it.id, it.name, it.packageFilter, it.keywordRegex, it.targetFlowType, it.targetCategoryId, it.targetAccountId, it.targetLedgerId, it.priority, it.isEnabled) })
         }
+    }
+
+    private fun validateBackup(payload: BackupPayload) {
+        require(payload.formatVersion == 1) { "此版本无法读取该备份格式" }
+        val ledgerIds = payload.ledgers.mapTo(mutableSetOf()) { it.id }
+        val accountIds = payload.accounts.mapTo(mutableSetOf()) { it.id }
+        val transactionIds = payload.transactions.mapTo(mutableSetOf()) { it.id }
+        val tagIds = payload.tags.mapTo(mutableSetOf()) { it.id }
+        require(ledgerIds.size == payload.ledgers.size && accountIds.size == payload.accounts.size &&
+            transactionIds.size == payload.transactions.size && tagIds.size == payload.tags.size
+        ) { "备份中存在重复的账本、账户、账单或标签编号" }
+        require(payload.accounts.all { it.scopeLedgerId == null || it.scopeLedgerId in ledgerIds }) {
+            "备份中有账户缺少所属账本"
+        }
+        require(payload.transactions.all { transaction ->
+            transaction.ledgerId in ledgerIds && transaction.accountId in accountIds &&
+                (transaction.targetAccountId == null || transaction.targetAccountId in accountIds)
+        }) { "备份中有账单缺少所属账本或关联账户" }
+        require(payload.tagRefs.all { it.transactionId in transactionIds && it.tagId in tagIds }) {
+            "备份中有标签引用了不存在的账单或标签"
+        }
+        val hashes = payload.transactions.mapNotNull { it.dedupHash }
+        require(hashes.size == hashes.toSet().size) { "备份中有重复的导入记录" }
     }
 
     private fun buildFolderUrl(config: WebDavConfig): String {

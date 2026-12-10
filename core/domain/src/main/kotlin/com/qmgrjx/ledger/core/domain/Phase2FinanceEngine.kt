@@ -29,6 +29,7 @@ import com.qmgrjx.ledger.core.model.TransactionType
 import com.qmgrjx.ledger.core.model.hasStatementCycle
 import com.qmgrjx.ledger.core.network.FxRateProvider
 import com.qmgrjx.ledger.core.network.QuoteRouter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -174,7 +175,7 @@ class Phase2FinanceEngine @Inject constructor(
 
         ledgerEngine.saveTransaction(
             Transaction(
-                ledgerId = ledgerId,
+                ledgerId = ledgerEngine.postingLedgerId(creditCardAccountId, ledgerId),
                 type = TransactionType.REPAYMENT,
                 accountId = fromAccountId,
                 targetAccountId = creditCardAccountId,
@@ -228,30 +229,46 @@ class Phase2FinanceEngine @Inject constructor(
         note: String = "消费退款",
     ): Result<Long> = runCatching {
         require(refundAmount.isPositive) { "退款金额必须大于 0" }
-        val original = db.transactionDao().getById(originalTransactionId)?.toDomain()
-            ?: error("原消费记录不存在")
-        val alreadyRefunded = Money(db.transactionDao().getRefundedScaledFor(originalTransactionId))
-        require(alreadyRefunded + refundAmount <= original.accountAmount) {
-            "累计退款金额不能超过原消费金额"
-        }
+        db.withTransaction {
+            val transactionDao = db.transactionDao()
+            val original = checkNotNull(transactionDao.getById(originalTransactionId)?.toDomain()) {
+                "原消费记录不存在"
+            }
+            require(TransactionClassifier.isExpense(original.type) && original.originalAmount.isPositive) {
+                "请选择可退款的消费记录"
+            }
+            require(refundAmount <= original.originalAmount) { "退款金额不能超过原消费金额" }
+            val accountRefund = Money.fromBigDecimal(
+                refundAmount.toBigDecimal().multiply(original.accountAmount.toBigDecimal())
+                    .divide(original.originalAmount.toBigDecimal(), Money.SCALE, RoundingMode.HALF_UP),
+            )
+            require(accountRefund.isPositive) { "折算后的退款金额必须大于 0" }
+            val alreadyRefunded = Money(transactionDao.getRefundedScaledFor(originalTransactionId))
+            require(accountRefund <= original.accountAmount - alreadyRefunded) {
+                "累计退款金额不能超过原消费金额"
+            }
 
-        val id = ledgerEngine.saveTransaction(
-            Transaction(
-                ledgerId = original.ledgerId,
-                type = TransactionType.REFUND,
-                accountId = original.accountId,
-                categoryId = original.categoryId,
-                originalAmount = refundAmount,
-                originalCurrency = original.originalCurrency,
-                accountAmount = refundAmount,
-                occurredAtEpochMs = System.currentTimeMillis(),
-                linkedTransactionId = originalTransactionId,
-                merchant = original.merchant,
-                note = note.ifBlank { "退款：${original.note}" },
-            ),
-        )
-        captureTodayNetWorthSnapshot()
-        id
+            val id = ledgerEngine.saveTransaction(
+                Transaction(
+                    ledgerId = original.ledgerId,
+                    type = TransactionType.REFUND,
+                    accountId = original.accountId,
+                    categoryId = original.categoryId,
+                    originalAmount = refundAmount,
+                    originalCurrency = original.originalCurrency,
+                    exchangeRate = original.exchangeRate,
+                    accountAmount = accountRefund,
+                    occurredAtEpochMs = System.currentTimeMillis(),
+                    linkedTransactionId = originalTransactionId,
+                    merchant = original.merchant,
+                    note = note.ifBlank { "退款：${original.note}" },
+                ),
+            )
+            captureTodayNetWorthSnapshot()
+            id
+        }
+    }.onFailure {
+        if (it is CancellationException) throw it
     }
 
     // --- Debt Tracking ---
@@ -289,7 +306,7 @@ class Phase2FinanceEngine @Inject constructor(
                 DebtDirection.LENT_OUT -> -principal
                 DebtDirection.BORROWED_IN -> principal
             }
-            db.accountDao().adjustBalance(accountId, delta.scaled)
+            ledgerEngine.adjustAccountBalance(accountId, delta)
             db.transactionDao().insert(
                 Transaction(
                     ledgerId = ledgerId,
@@ -329,7 +346,7 @@ class Phase2FinanceEngine @Inject constructor(
                 DebtDirection.LENT_OUT -> clamped
                 DebtDirection.BORROWED_IN -> -clamped
             }
-            db.accountDao().adjustBalance(accountId, delta.scaled)
+            ledgerEngine.adjustAccountBalance(accountId, delta)
             db.transactionDao().insert(
                 Transaction(
                     ledgerId = debt.ledgerId,
@@ -542,7 +559,7 @@ class Phase2FinanceEngine @Inject constructor(
                 val cashAcc = db.accountDao().getById(deductCashAccountId)?.toDomain()
                 if (cashAcc != null) {
                     val deductAmount = FxConverter.convert(tradeValue, currencyCode, cashAcc.currencyCode, fxRates)
-                    db.accountDao().adjustBalance(deductCashAccountId, -deductAmount.scaled)
+                    ledgerEngine.adjustAccountBalance(deductCashAccountId, -deductAmount)
                     db.transactionDao().insert(
                         Transaction(
                             ledgerId = ledgerId,
@@ -596,7 +613,7 @@ class Phase2FinanceEngine @Inject constructor(
                 val cashAcc = db.accountDao().getById(creditCashAccountId)?.toDomain()
                 if (cashAcc != null) {
                     val creditAmount = FxConverter.convert(proceeds, holding.currencyCode, cashAcc.currencyCode, fxRates)
-                    db.accountDao().adjustBalance(creditCashAccountId, creditAmount.scaled)
+                    ledgerEngine.adjustAccountBalance(creditCashAccountId, creditAmount)
                     db.transactionDao().insert(
                         Transaction(
                             ledgerId = ledgerId,
@@ -632,7 +649,7 @@ class Phase2FinanceEngine @Inject constructor(
                 val cashAcc = db.accountDao().getById(creditCashAccountId)?.toDomain()
                 if (cashAcc != null) {
                     val creditAmount = FxConverter.convert(dividendAmount, holding.currencyCode, cashAcc.currencyCode, fxRates)
-                    db.accountDao().adjustBalance(creditCashAccountId, creditAmount.scaled)
+                    ledgerEngine.adjustAccountBalance(creditCashAccountId, creditAmount)
                     db.transactionDao().insert(
                         Transaction(
                             ledgerId = ledgerId,
@@ -705,10 +722,10 @@ class Phase2FinanceEngine @Inject constructor(
 
     suspend fun captureTodayNetWorthSnapshot() {
         val prefs = prefsRepo.preferences.first()
-        val accounts = db.accountDao().observeActive().first().map { it.toDomain() }
+        val accounts = db.accountDao().getAllOnce().filterNot { it.isArchived }.map { it.toDomain() }
         val holdings = db.holdingDao().getAllOnce().map { it.toDomain() }
         if (accounts.isEmpty() && holdings.isEmpty()) return
-        val fxRates = db.fxRateDao().observeAll().first().map { it.toDomain() }
+        val fxRates = db.fxRateDao().getAllOnce().map { it.toDomain() }
 
         val overview = AnalyticsCalculator.computeAssetOverview(
             accounts = accounts,

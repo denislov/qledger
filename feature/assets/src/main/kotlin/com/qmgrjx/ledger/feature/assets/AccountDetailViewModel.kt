@@ -167,6 +167,8 @@ class AccountDetailViewModel @Inject constructor(
 
     private val yearMonth = MutableStateFlow(YearMonth.now())
     private val flowFilter = MutableStateFlow(FlowFilter.ALL)
+    private val writeError = MutableStateFlow<String?>(null)
+    val accountWriteError: StateFlow<String?> = writeError
 
     private val recordsFlow = if (accountId <= 0L) {
         flowOf(emptyList())
@@ -523,7 +525,7 @@ class AccountDetailViewModel @Inject constructor(
         val card = uiState.value.account ?: return
         if (!amount.isPositive || fromAccountId == card.id) return
         val ledgerId = card.scopeLedgerId ?: uiState.value.activeLedgerId
-        viewModelScope.launch {
+        launchAccountWrite {
             phase2Engine.repayCreditCard(
                 fromAccountId = fromAccountId,
                 creditCardAccountId = card.id,
@@ -562,10 +564,10 @@ class AccountDetailViewModel @Inject constructor(
             "1.0000"
         }
 
-        viewModelScope.launch {
+        launchAccountWrite {
             engine.saveTransaction(
                 Transaction(
-                    ledgerId = from.scopeLedgerId ?: state.activeLedgerId,
+                    ledgerId = engine.postingLedgerId(from.id, state.activeLedgerId),
                     type = TransactionType.TRANSFER,
                     accountId = from.id,
                     targetAccountId = target.id,
@@ -586,7 +588,7 @@ class AccountDetailViewModel @Inject constructor(
     fun calibrateBalance(target: Money) {
         val account = uiState.value.account ?: return
         val ledgerId = account.scopeLedgerId ?: uiState.value.activeLedgerId
-        viewModelScope.launch {
+        launchAccountWrite {
             engine.calibrateAccountBalance(account.id, ledgerId, target)
             phase2Engine.captureTodayNetWorthSnapshot()
         }
@@ -594,10 +596,18 @@ class AccountDetailViewModel @Inject constructor(
 
     fun archiveAccount() {
         val account = uiState.value.account ?: return
-        viewModelScope.launch {
+        launchAccountWrite {
             engine.archiveAccount(account.id)
             phase2Engine.captureTodayNetWorthSnapshot()
         }
+    }
+
+    fun dismissWriteError() {
+        writeError.value = null
+    }
+
+    private fun launchAccountWrite(write: suspend () -> Unit) {
+        viewModelScope.launch { reportAccountWriteError(writeError, write) }
     }
 
     private companion object {

@@ -69,8 +69,16 @@ interface AccountDao {
     @Update
     suspend fun update(entity: AccountEntity)
 
-    @Query("UPDATE accounts SET balanceScaled = balanceScaled + :deltaScaled WHERE id = :accountId")
-    suspend fun adjustBalance(accountId: Long, deltaScaled: Long)
+    @Query("UPDATE accounts SET isArchived = :archived WHERE id = :accountId")
+    suspend fun setArchived(accountId: Long, archived: Boolean)
+
+    @Query(
+        """
+        UPDATE accounts SET balanceScaled = balanceScaled + :deltaScaled
+        WHERE id = :accountId AND typeof(balanceScaled + :deltaScaled) = 'integer'
+        """,
+    )
+    suspend fun adjustBalance(accountId: Long, deltaScaled: Long): Int
 
     @Query("SELECT * FROM accounts ORDER BY sortOrder ASC, id ASC")
     suspend fun getAllOnce(): List<AccountEntity>
@@ -210,6 +218,9 @@ interface TransactionDao {
     )
     suspend fun getRefundedScaledFor(originalTxId: Long): Long
 
+    @Query("SELECT EXISTS(SELECT 1 FROM transactions WHERE linkedTransactionId = :transactionId)")
+    suspend fun hasLinkedTransactions(transactionId: Long): Boolean
+
     @Query("SELECT COUNT(*) FROM transactions WHERE dedupHash = :hash")
     suspend fun countByDedupHash(hash: String): Int
 
@@ -294,7 +305,7 @@ interface TransactionDao {
     suspend fun insert(entity: TransactionEntity): Long
 
     @Update
-    suspend fun update(entity: TransactionEntity)
+    suspend fun update(entity: TransactionEntity): Int
 
     @Query("DELETE FROM transactions WHERE id = :id")
     suspend fun deleteById(id: Long)
