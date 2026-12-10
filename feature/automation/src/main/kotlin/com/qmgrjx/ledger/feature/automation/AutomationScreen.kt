@@ -1821,16 +1821,21 @@ private fun ImportCompanionPrompt(kind: BillSheetKind?) {
  *    nor the debt account. Telling a user his number is off when it is not is worse than saying
  *    nothing, because he goes and checks and finds no discrepancy — and then distrusts the note.
  * 3. 一木 cannot tell borrowed money from earned money: a loan paid out to a bank card is an income
- *    row on one side and an expense on the other, so the income total reads high.
+ *    row on one side and an expense on the other, so the income total reads high. The net-worth
+ *    line does not move, because the same amount is on both sides.
  * 4. 一木 only exports accounts that had at least one row inside the window. An account with no
  *    activity is absent, and if the same name already exists here (a seeded account, or one the
  *    user made) it keeps its own number — which looks perfectly normal and is wrong. This is the
- *    one error a user cannot detect by comparing totals, which is exactly why it is said out loud.
+ *    one error a user cannot detect by comparing totals, which is exactly why it is said out loud,
+ *    and why it is a sentence of its own rather than a clause.
  *
- * Four sentences, in this order. Every one of them is a fact that changes a number on the assets
+ * Five sentences, in this order. Every one of them is a fact that changes a number on the assets
  * screen — none of them is here to explain the design. Earlier drafts ran to six paragraphs and
  * opened with what the export window is; a user mid-migration does not need the mechanism, only
  * the number he is about to see and whether it is a defect.
+ *
+ * Split across separate `Text`s rather than bulleted in one paragraph: at `font_scale 1.3` a
+ * single block ran to eleven lines and the four facts stopped reading as four.
  *
  * Deliberately no counts. "N accounts show a positive balance" depends on where the export window
  * starts, so it is true for one file and false for the next; the sentence that is always true is
@@ -1861,22 +1866,27 @@ private fun ImportResultNotes() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = "所以余额会和一木不同：欠款可能读成正数，存款少一截。这不是导入错误。",
+                text = "所以欠款可能读成正数、存款少一截，不是导入错误。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = "分期手续费记在付款那张卡上，作为一笔支出，不在欠款里——不是漏记。",
+                text = "分期手续费在付款那张卡上，不在欠款里，不是漏记。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = "两年没记过账的账户不会迁过来；同名账户会留着这里原来的数字，看着正常但不是一木的余额。",
+                text = "两年没记过账的账户不会迁过来。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = "放款到银行卡、取现这类操作，一木分不出借来的钱和挣来的钱，收入会算高（净资产不受影响）。",
+                text = "同名账户会留着原来的数字，看着正常但不是一木的余额。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "放款到银行卡、取现这类操作，收入会算高，净资产不受影响。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
