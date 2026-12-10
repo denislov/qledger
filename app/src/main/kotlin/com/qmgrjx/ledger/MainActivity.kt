@@ -335,7 +335,7 @@ private fun AppLockGate(
                             }
                         } else {
                             Text(
-                                text = "还没有设置备用 PIN 码，可以在 我的 → 隐私与应用锁 里添加。",
+                                text = "还没有设置备用 PIN 码，可以在「安全与隐私」里添加。",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
@@ -475,7 +475,7 @@ private fun NoCredentialPanel(
             textAlign = TextAlign.Center,
         )
         Text(
-            text = "打开清账后，到「我的 → 安全与隐私」里设置一个 4~8 位数字的 PIN 码即可解锁。",
+            text = "打开清账后，到「我的 → 安全与隐私」设置一个 4~8 位数字的 PIN 码即可解锁。",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
