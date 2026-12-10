@@ -12,8 +12,8 @@ android {
     compileSdk = 35
 
     val ciVersionName = (project.findProperty("versionName") as String?)?.removePrefix("v")
-        ?.takeIf { it.isNotBlank() } ?: "1.0.3"
-    val ciVersionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 4
+        ?.takeIf { it.isNotBlank() } ?: "1.0.4"
+    val ciVersionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 5
 
     defaultConfig {
         applicationId = "com.qmgrjx.ledger"
