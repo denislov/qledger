@@ -134,7 +134,9 @@ fun AnalyticsScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                // 16dp, the same left edge as the period line and every card below. At 12dp
+                // the selected pill poked out past the content grid.
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(

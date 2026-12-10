@@ -135,35 +135,46 @@ private fun BottomBarTab(
                 onClick = { onSelectTab(tab) },
             )
             .semantics { contentDescription = if (selected) "${tab.label}，当前页面" else tab.label }
-            .padding(vertical = 5.dp, horizontal = 2.dp),
+            .padding(vertical = 3.dp, horizontal = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        // The pill behind the icon is the unmistakable "you are here" marker. Colour alone
-        // is easy to miss at a glance and unreadable for a colour-blind user, and the icon
-        // tint on its own was too subtle a difference between selected and not.
+        // Every slot gives its icon the same 38dp of height, including the raised 记一笔
+        // button. The selection pill is smaller than that button but centred on the same
+        // axis, so the five labels all start on one line instead of the action label
+        // dropping 3dp below the other four.
         Box(
             modifier = Modifier
-                .height(27.dp)
-                .width(46.dp)
-                .clip(RoundedCornerShape(percent = 50))
-                .background(
-                    if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                ),
+                .height(38.dp)
+                .width(46.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = tab.icon,
-                contentDescription = null,
-                tint = if (selected) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    contentColor
-                },
-                modifier = Modifier.size(21.dp),
-            )
+            // The pill behind the icon is the unmistakable "you are here" marker. Colour alone
+            // is easy to miss at a glance and unreadable for a colour-blind user, and the icon
+            // tint on its own was too subtle a difference between selected and not.
+            Box(
+                modifier = Modifier
+                    .height(27.dp)
+                    .width(46.dp)
+                    .clip(RoundedCornerShape(percent = 50))
+                    .background(
+                        if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = tab.icon,
+                    contentDescription = null,
+                    tint = if (selected) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        contentColor
+                    },
+                    modifier = Modifier.size(21.dp),
+                )
+            }
         }
-        Spacer(Modifier.height(3.dp))
+        Spacer(Modifier.height(2.dp))
         Text(
             text = tab.label,
             style = MaterialTheme.typography.labelMedium,

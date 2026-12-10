@@ -78,6 +78,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -393,30 +394,16 @@ fun AutomationScreen(
 
                     // ---------- 0 · 待确认 ----------
                     0 -> {
-                        item(key = "intro_drafts") {
-                            IntroCard(
-                                icon = Icons.Rounded.TaskAlt,
-                                text = "自动认出来的账目先放在这里，你点确认才会真正记进账本。",
-                            )
-                        }
-
                         item(key = "ai_card") {
                             SectionCard(
                                 icon = Icons.Rounded.AutoAwesome,
                                 title = "AI 记账",
-                                subtitle = "需要你自己准备一个 AI 服务的密钥",
                                 trailing = {
                                     TextButton(onClick = { showAiConfigDialog = true }) {
                                         Text(if (state.isAiReady) "已设置" else "去设置")
                                     }
                                 },
                             ) {
-                                Text(
-                                    text = "把「午饭 38，打车 26」说出来，帮你分成一条条账目。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-
                                 OutlinedTextField(
                                     value = aiPrompt,
                                     onValueChange = { aiPrompt = it },
@@ -475,15 +462,9 @@ fun AutomationScreen(
 
                                 if (!state.isAiReady) {
                                     InlineHint(
-                                        text = "还没填服务商和密钥，填好之后这些按钮才能用。",
+                                        text = "还没填服务商和密钥。",
                                         actionLabel = "去设置",
                                         onAction = { showAiConfigDialog = true },
-                                    )
-                                } else {
-                                    Text(
-                                        text = "服务密钥只保存在这台手机上，不会发给别人。",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                             }
@@ -497,18 +478,9 @@ fun AutomationScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "等你确认的账目",
+                                        text = "等你确认",
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.SemiBold,
-                                    )
-                                    Text(
-                                        text = if (state.pendingDrafts.isEmpty()) {
-                                            "自动识别到的记录会排在这里"
-                                        } else {
-                                            "共 ${state.pendingDrafts.size} 条，确认后才会算进收支"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                                 if (state.pendingDrafts.isNotEmpty()) {
@@ -524,8 +496,7 @@ fun AutomationScreen(
                             item(key = "empty_drafts") {
                                 EmptyCard(
                                     icon = Icons.Rounded.TaskAlt,
-                                    title = "现在没有要确认的账目",
-                                    body = "等你用了自动识别、或者开启了下面的付款自动记录，新账目会出现在这里，先让你过一眼。",
+                                    title = "没有待确认的账目",
                                     actionLabel = "去开启自动记录",
                                     onAction = { activeTab = 2 },
                                 )
@@ -544,33 +515,12 @@ fun AutomationScreen(
 
                     // ---------- 1 · 导入导出 ----------
                     1 -> {
-                        item(key = "intro_import") {
-                            IntroCard(
-                                icon = Icons.Rounded.Description,
-                                text = "把别处的账单搬进来，也可以把账本导出留个底。",
-                            )
-                        }
-
                         item(key = "bill_import_card") {
                             SectionCard(
                                 icon = Icons.Rounded.FileUpload,
                                 title = "导入账单",
-                                subtitle = "微信、支付宝、银行 App 里导出的对账单",
+                                subtitle = "微信、支付宝、一木导出的表格都能读",
                             ) {
-                                Text(
-                                    text = "重复导入不会记两遍。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-
-                                Disclosure(collapsedLabel = "能读哪些文件？点开看看") {
-                                    Text(
-                                        text = ".csv、.xlsx、.xls 都能读，一木导出的也认。",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-
                                 FlowRow(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -588,9 +538,7 @@ fun AutomationScreen(
 
                                 val preview = state.importPreview
                                 if (preview == null) {
-                                    InlineHint(
-                                        text = "还没有选文件。选好后先给你看预览，确认才会记账。",
-                                    )
+                                    InlineHint(text = "选好文件后先给你看预览，确认才会记账。")
                                 } else {
                                     HorizontalDivider()
                                     Text(
@@ -704,11 +652,10 @@ fun AutomationScreen(
                             SectionCard(
                                 icon = Icons.Rounded.FileDownload,
                                 title = "导出账本",
-                                subtitle = "表格给孩子报账、备份数据留给换机用",
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(
-                                        text = "导出表格",
+                                        text = "表格",
                                         style = MaterialTheme.typography.bodyLarge,
                                         fontWeight = FontWeight.Medium,
                                     )
@@ -723,33 +670,15 @@ fun AutomationScreen(
 
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(
-                                        text = "导出备份数据",
+                                        text = "备份数据",
                                         style = MaterialTheme.typography.bodyLarge,
                                         fontWeight = FontWeight.Medium,
-                                    )
-                                    Text(
-                                        text = "一份完整的数据文件，适合留档，或者换到别的记账软件。",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     FilledTonalButton(onClick = { jsonExporter.launch("账本备份.json") }) {
                                         Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(6.dp))
                                         Text("导出备份数据")
                                     }
-                                }
-
-                                Disclosure(collapsedLabel = "导出的文件长什么样？点开看看") {
-                                    Text(
-                                        text = ".csv：第一行表头，一条账目一行。",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Text(
-                                        text = ".json：内容更全，原样导回来不会丢东西。",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
                                 }
                             }
                         }
@@ -758,33 +687,15 @@ fun AutomationScreen(
                     // ---------- 2 · 自动规则 ----------
                     2 -> {
                         if (landing.drawsBlock(AutomationSection.RULES, AutomationBlock.Rules.PAYMENT)) {
-                            item(key = "intro_rules") {
-                                IntroCard(
-                                    icon = Icons.Rounded.AutoMode,
-                                    text = "打开以后，你付完款，账目会自己出现，不用再一笔一笔地输。",
-                                )
-                            }
-    
                             item(key = "accessibility_card") {
                                 SectionCard(
                                     icon = Icons.Rounded.AutoMode,
                                     title = "付款页面自动识别",
-                                    subtitle = "打开系统的辅助功能即可，不用额外装工具",
                                 ) {
-                                    Text(
-                                        text = "在微信、支付宝、云闪付付款完成的那一页认出金额，自动记一笔。",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-    
                                     StatusLine(
-                                        text = if (accessEnabled) {
-                                            "已开启，正在帮你看着付款页面"
-                                        } else {
-                                            "尚未开启 · 需要打开系统的辅助功能"
-                                        },
+                                        text = if (accessEnabled) "已开启" else "尚未开启",
                                         positive = accessEnabled,
-                                        actionLabel = if (accessEnabled) "去系统设置确认" else "去打开",
+                                        actionLabel = if (accessEnabled) "系统设置" else "去开启",
                                         onAction = {
                                             runCatching {
                                                 context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -795,30 +706,15 @@ fun AutomationScreen(
                                             }
                                         },
                                     )
-    
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "认得很准的时候直接入账",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                            )
-                                            Text(
-                                                text = "打开后不再逐条问你。",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                        Switch(
-                                            checked = state.autoCaptureSilent,
-                                            onCheckedChange = viewModel::setAutoCaptureSilent,
-                                        )
-                                    }
-    
+
+                                    SettingSwitchRow(
+                                        title = "认得很准时直接入账",
+                                        checked = state.autoCaptureSilent,
+                                        onCheckedChange = viewModel::setAutoCaptureSilent,
+                                    )
+
                                     InlineHint(
-                                        text = "试记一笔「瑞幸咖啡 ¥19.90」，看看认出来是什么样。",
+                                        text = "可以拿一笔试试看。",
                                         actionLabel = "试一下",
                                         onAction = viewModel::simulateWeChatPaymentCapture,
                                     )
@@ -831,28 +727,21 @@ fun AutomationScreen(
                                 SectionCard(
                                     icon = Icons.Rounded.Lock,
                                     title = "深度自动识别",
-                                    subtitle = "需要额外授权，点开看怎么开",
                                     trailing = {
                                         TextButton(onClick = viewModel::probePrivilegedEnvironment) {
                                             Text("重新检查")
                                         }
                                     },
                                 ) {
-                                    Text(
-                                        text = "银行短信、付款通知都能认出来，不用一直开着辅助功能。",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-    
                                     StatusLine(
                                         text = when {
-                                            !ready && !state.privilegedEnabled -> "尚未开启 · 还没拿到系统授权"
-                                            !ready -> "已经打开，但还没拿到系统授权"
-                                            !state.privilegedEnabled -> "授权好了，还没打开开关"
-                                            else -> "正在工作：付款通知会自动变成账目"
+                                            !ready && !state.privilegedEnabled -> "尚未开启"
+                                            !ready -> "已打开，还没拿到授权"
+                                            !state.privilegedEnabled -> "已授权，还没打开"
+                                            else -> "正在工作"
                                         },
                                         positive = ready && state.privilegedEnabled,
-                                        actionLabel = if (!ready) "去授权" else "马上扫一遍",
+                                        actionLabel = if (!ready) "去授权" else "扫一遍",
                                         onAction = {
                                             if (!ready) {
                                                 viewModel.requestShizukuPermission()
@@ -862,47 +751,22 @@ fun AutomationScreen(
                                         },
                                     )
     
-                                    if (!ready) {
-                                        Text(
-                                            text = "先装上授权工具并打开它，回来点「去授权」。",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-    
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text("开启深度识别", style = MaterialTheme.typography.bodyMedium)
-                                            Text(
-                                                text = "打开后才去读付款通知，关掉就完全不动。",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                        Switch(
-                                            checked = state.privilegedEnabled,
-                                            onCheckedChange = viewModel::setPrivilegedEnabled,
-                                        )
-                                    }
+                                    SettingSwitchRow(
+                                        title = "开启深度识别",
+                                        checked = state.privilegedEnabled,
+                                        onCheckedChange = viewModel::setPrivilegedEnabled,
+                                    )
     
                                     Text(
                                         text = "授权方式：" + when (state.privilegedMode) {
-                                            PrivilegedMode.AUTO -> "自动挑选（哪种能用就用哪种）"
-                                            PrivilegedMode.SHIZUKU -> "你指定了授权工具一"
-                                            PrivilegedMode.ROOT -> "你指定了授权工具二"
+                                            PrivilegedMode.AUTO -> "自动选择"
+                                            PrivilegedMode.SHIZUKU -> "Shizuku"
+                                            PrivilegedMode.ROOT -> "Root"
                                         },
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                                    Disclosure(collapsedLabel = "想自己指定授权方式？点开看看") {
-                                        Text(
-                                            text = "不确定就选自动，本应用会自己挑能用的那一种。",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
+                                    Disclosure(collapsedLabel = "指定授权方式") {
                                         FlowRow(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -927,7 +791,7 @@ fun AutomationScreen(
                                     }
     
                                     InlineHint(
-                                        text = "不确定能不能用？可以拿一条示例银行短信试一下。",
+                                        text = "可以拿一条示例短信试试。",
                                         actionLabel = "试一笔",
                                         onAction = viewModel::simulatePrivilegedBankCapture,
                                     )
@@ -941,24 +805,17 @@ fun AutomationScreen(
                             item(key = "rules_card") {
                                 SectionCard(
                                     icon = Icons.Rounded.Description,
-                                    title = "自动归类规则",
-                                    subtitle = "自己定：看到哪些字，就归到哪个分类",
+                                    title = "自动归类",
                                     trailing = {
                                         IconButton(onClick = { showNewRuleDialog = true }) {
                                             Icon(Icons.Rounded.Add, contentDescription = "新建规则")
                                         }
                                     },
                                 ) {
-                                    Text(
-                                        text = "常见的商家名称本来就会自动猜分类，自己加一条可以盖过它们。",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-    
                                     if (state.rules.isEmpty()) {
                                         InlineHint(
-                                            text = "还没有自己的规则。不加也能用，系统会帮你猜。",
-                                            actionLabel = "新建一条规则",
+                                            text = "还没有规则，不加也能用。",
+                                            actionLabel = "新建一条",
                                             onAction = { showNewRuleDialog = true },
                                         )
                                     } else {
@@ -1008,13 +865,6 @@ fun AutomationScreen(
                          * backup, not the offline file.
                          */
                         if (landing.drawsBlock(AutomationSection.BACKUP, AutomationBlock.Backup.NETWORK)) {
-                            item(key = "intro_cloud") {
-                                IntroCard(
-                                    icon = Icons.Rounded.CloudSync,
-                                    text = "把账本加密备份到你自己的网盘。",
-                                )
-                            }
-
                             item(key = "cloud_card") {
                                 WebDavBackupCard(
                                     initialConfig = state.webDavConfig,
@@ -1039,24 +889,17 @@ fun AutomationScreen(
                                 SectionCard(
                                     icon = Icons.Rounded.Lock,
                                     title = "换机备份",
-                                    subtitle = "不用联网，在本机生成一个加密文件",
                                 ) {
-                                    Text(
-                                        text = "生成一个加密文件，拷到新手机后用同一个密码恢复。",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
                                     OutlinedTextField(
                                         value = localEncPassphrase,
                                         onValueChange = { localEncPassphrase = it },
-                                        label = { Text("备份密码（至少 4 位）") },
-                                        supportingText = { Text("这个密码忘了，备份文件就打不开") },
+                                        label = { Text("备份密码") },
                                         visualTransformation = PasswordVisualTransformation(),
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth(),
                                     )
                                     if (localEncPassphrase.isEmpty()) {
-                                        InlineHint(text = "先设一个密码，才能生成备份文件。")
+                                        InlineHint(text = "先设一个密码，才能生成文件。")
                                     }
                                     FlowRow(
                                         modifier = Modifier.fillMaxWidth(),
@@ -1368,6 +1211,26 @@ private fun PrivilegedModeChip(label: String, selected: Boolean, onClick: () -> 
     FilterChip(selected = selected, onClick = onClick, label = { Text(label) })
 }
 
+/** A switch row with only a name — no second line of explanation. */
+@Composable
+private fun SettingSwitchRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f),
+        )
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
 /** One plain sentence about what the tab does, shown before any control. */
 @Composable
 private fun IntroCard(icon: ImageVector, text: String) {
@@ -1412,25 +1275,35 @@ private fun SectionCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(modifier = Modifier.fillMaxWidth()) {
-                Icon(
-                    icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(Modifier.width(8.dp))
+            // The icon belongs to the title line, and the trailing action is centred against
+            // the whole header. Top-aligning a 40dp text button left its label sitting about
+            // 12dp below a 16sp title; centring keeps the two on one axis, subtitle or not.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                     if (subtitle != null) {
+                        // Keep the subtitle on the title's left edge, not under the icon.
                         Text(
                             text = subtitle,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 28.dp),
                         )
                     }
                 }
@@ -1455,6 +1328,8 @@ private fun StatusLine(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        // Without this the status text rides on top of the 40dp button while its own line is
+        // only 20dp tall, leaving the pair visibly off-centre.
         Text(
             text = text,
             style = MaterialTheme.typography.bodyMedium,
@@ -1464,9 +1339,12 @@ private fun StatusLine(
             } else {
                 MaterialTheme.colorScheme.primary
             },
-            modifier = Modifier.padding(top = 8.dp),
+            modifier = Modifier.align(Alignment.CenterVertically),
         )
-        FilledTonalButton(onClick = onAction) { Text(actionLabel) }
+        FilledTonalButton(
+            onClick = onAction,
+            modifier = Modifier.align(Alignment.CenterVertically),
+        ) { Text(actionLabel) }
     }
 }
 
@@ -1509,7 +1387,7 @@ private fun ImportProgressBlock(
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
             Text(
-                text = "可以随时停。停下的话这一批都不会进账本，账单还在上面。",
+                text = "中途停下的话，这一批都不进账本。",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -2064,46 +1942,12 @@ private fun CaptureFailureReason.explainZh(): String = when (this) {
     CaptureFailureReason.STORAGE_ERROR -> "写入时出错"
 }
 
-/** Quiet helper text with an optional inline action. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun InlineHint(
-    text: String,
-    actionLabel: String? = null,
-    onAction: (() -> Unit)? = null,
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        ),
-    ) {
-        FlowRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(
-                text = text,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (actionLabel != null && onAction != null) {
-                TextButton(onClick = onAction) { Text(actionLabel) }
-            }
-        }
-    }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EmptyCard(
     icon: ImageVector,
     title: String,
-    body: String,
+    body: String? = null,
     actionLabel: String,
     onAction: () -> Unit,
 ) {
@@ -2125,19 +1969,56 @@ private fun EmptyCard(
                 modifier = Modifier.size(24.dp),
             )
             Text(text = title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            Text(
-                text = body,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (body != null) {
+                Text(
+                    text = body,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             FilledTonalButton(onClick = onAction) { Text(actionLabel) }
         }
     }
 }
 
 /**
- * A collapsed help block. Anything technical lives in one of these: the user has to open it, and it
- * always opens with a plain sentence before any technical name shows up.
+ * One line of guidance with an optional text action right after it — no box, no second sentence.
+ * @param text the sentence; kept to one short clause so the row never wraps into a block.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun InlineHint(
+    text: String,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(0.dp),
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (actionLabel != null && onAction != null) {
+            Text(
+                text = actionLabel,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onAction)
+                    .padding(horizontal = 4.dp),
+            )
+        }
+    }
+}
+
+/**
+ * A collapsed help block. Anything technical lives in one of these: the user has to open it.
  */
 @Composable
 private fun Disclosure(
@@ -2182,7 +2063,7 @@ private fun Disclosure(
 @Composable
 private fun DiagnosticsDisclosure(detail: String?) {
     if (detail.isNullOrBlank()) return
-    Disclosure(collapsedLabel = "看不懂？点这里看原始信息（一般不用管）") {
+    Disclosure(collapsedLabel = "调试信息") {
         Text(
             text = detail,
             style = MaterialTheme.typography.labelSmall,
@@ -2273,23 +2154,16 @@ private fun WebDavBackupCard(
     SectionCard(
         icon = Icons.Rounded.CloudSync,
         title = "云端备份",
-        subtitle = "坚果云、Nextcloud、自己的 NAS 都行",
         trailing = {
             TextButton(onClick = { serverUrl = "https://dav.jianguoyun.com/dav/" }) {
-                Text("填坚果云地址")
+                Text("坚果云地址")
             }
         },
     ) {
-        Text(
-            text = "上传前先在手机上加密，网盘方看不到账目内容。密码忘了就打不开。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
         StatusLine(
-            text = if (ready) "已设置好，可以备份了" else "还没设置 · 填好下面几项就能备份",
+            text = if (ready) "已设置" else "未设置",
             positive = ready,
-            actionLabel = if (ready) "检查一下" else "先存起来",
+            actionLabel = if (ready) "检查" else "保存",
             onAction = {
                 if (ready) onTest(currentConfig()) else onSave(currentConfig())
             },
@@ -2314,7 +2188,6 @@ private fun WebDavBackupCard(
             value = password,
             onValueChange = { password = it },
             label = { Text("网盘应用密码") },
-            supportingText = { Text("在网盘的设置里单独生成的密码，不是登录密码") },
             visualTransformation = PasswordVisualTransformation(),
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
@@ -2322,8 +2195,8 @@ private fun WebDavBackupCard(
         OutlinedTextField(
             value = passphrase,
             onValueChange = { passphrase = it },
-            label = { Text("备份密码（至少 6 位，请记牢）") },
-            supportingText = { Text("恢复时要填同一个，忘了就打不开备份") },
+            label = { Text("备份密码") },
+            supportingText = { Text("至少 6 位，忘了就打不开") },
             visualTransformation = PasswordVisualTransformation(),
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
@@ -2331,7 +2204,7 @@ private fun WebDavBackupCard(
         OutlinedTextField(
             value = folder,
             onValueChange = { folder = it },
-            label = { Text("放在网盘的哪个文件夹") },
+            label = { Text("网盘文件夹") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -2341,9 +2214,9 @@ private fun WebDavBackupCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            OutlinedButton(enabled = !isBusy, onClick = { onSave(currentConfig()) }) { Text("保存设置") }
-            OutlinedButton(enabled = !isBusy, onClick = { onTest(currentConfig()) }) { Text("连一下试试") }
-            OutlinedButton(enabled = !isBusy, onClick = { onFetchManifest(currentConfig()) }) { Text("看看云端有什么") }
+            OutlinedButton(enabled = !isBusy, onClick = { onSave(currentConfig()) }) { Text("保存") }
+            OutlinedButton(enabled = !isBusy, onClick = { onTest(currentConfig()) }) { Text("试连") }
+            OutlinedButton(enabled = !isBusy, onClick = { onFetchManifest(currentConfig()) }) { Text("看云端") }
         }
 
         HorizontalDivider()
@@ -2393,9 +2266,7 @@ private fun WebDavBackupCard(
             }
 
             else -> {
-                InlineHint(
-                    text = "还没有云端备份。填好上面几项，点下面的「立即备份」。",
-                )
+                InlineHint(text = "还没有云端备份。")
             }
         }
 

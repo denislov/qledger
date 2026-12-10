@@ -1,8 +1,10 @@
 package com.qmgrjx.ledger.core.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -17,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qmgrjx.ledger.core.model.ThemeMode
 import com.qmgrjx.ledger.core.model.ThemePalette
@@ -458,6 +461,13 @@ private fun ColorScheme.toOledBlack(): ColorScheme = copy(
     inverseOnSurface = Color(0xFF1A1D1C),
 )
 
+/**
+ * Text fields, menus and snackbars take Material's extra-small corner. Its 4dp default read
+ * as a square box next to the 14–20dp cards and buttons, so every input in the app shares
+ * the same soft corner instead.
+ */
+val QLedgerShapes = Shapes(extraSmall = RoundedCornerShape(14.dp))
+
 val QLedgerTypography = Typography(
     displaySmall = TextStyle(
         fontSize = 32.sp,
@@ -542,6 +552,7 @@ fun QLedgerTheme(
         MaterialTheme(
             colorScheme = colorScheme,
             typography = QLedgerTypography,
+            shapes = QLedgerShapes,
             content = content,
         )
     }

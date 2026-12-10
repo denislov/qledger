@@ -67,6 +67,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -261,20 +262,13 @@ fun SettingsSubPageScreen(
             onDismissRequest = { renamingLedger = null },
             title = { Text("给账本改名") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = nameInput,
-                        onValueChange = { nameInput = it.take(20) },
-                        label = { Text("账本名称") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Text(
-                        "改名不影响已经记下的账。",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                OutlinedTextField(
+                    value = nameInput,
+                    onValueChange = { nameInput = it.take(20) },
+                    label = { Text("账本名称") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             },
             confirmButton = {
                 TextButton(
@@ -294,19 +288,10 @@ fun SettingsSubPageScreen(
             onDismissRequest = { archivingLedger = null },
             title = { Text("归档「${ledger.name}」？") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "归档后不在切换列表里，账单不会丢，之后可以恢复。",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    if (ledger.id == state.preferences.activeLedgerId) {
-                        Text(
-                            "它正在使用中，归档后会自动切换到另一个账本。",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
+                Text(
+                    "账单会全部保留，之后可以恢复。",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -351,7 +336,7 @@ fun SettingsSubPageScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "指纹认不出时用它进入，设 4~8 位记得住的数字。",
+                        "4~8 位数字，指纹认不出时用它进入。",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     OutlinedTextField(
@@ -364,9 +349,9 @@ fun SettingsSubPageScreen(
                     )
                     Text(
                         if (replacingExistingPin) {
-                            "保存后旧 PIN 码立即失效，下次打开用新的这个。"
+                            "保存后旧 PIN 码失效。"
                         } else {
-                            "保存后应用锁会立即开启，下次打开需要验证。"
+                            "保存后应用锁立即开启。"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
@@ -452,9 +437,9 @@ private fun PinGuardDialog(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = if (purpose == PinGuardPurpose.CLEAR) {
-                        "拆掉锁要先证明是你本人，别人拿到手机不能替你关。"
+                        "清除 PIN 码前，先确认是你本人。"
                     } else {
-                        "先输入现在的 PIN 码，再设新的。别人拿到手机不能替你改。"
+                        "修改 PIN 码前，先确认是你本人。"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -488,7 +473,7 @@ private fun PinGuardDialog(
                                 onError = {
                                     // The system's own wording can arrive in any language and
                                     // carries error codes, so it is not repeated to the user.
-                                    errorText = "这次没验证成功，可以再试一次，或者输入 PIN 码。"
+                                    errorText = "验证没成功，可以重试或输入 PIN 码。"
                                 },
                             )
                         },
@@ -507,7 +492,7 @@ private fun PinGuardDialog(
                             onVerified()
                         } else {
                             errorText = if (canUseBiometrics) {
-                                "PIN 码不对，再试一次。也可以改用指纹 / 面容。"
+                                "PIN 码不对，可以再试一次，或改用指纹。"
                             } else {
                                 "PIN 码不对，再试一次。"
                             }
@@ -531,18 +516,8 @@ private fun ClearPinConfirmDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "清除后不用验证，谁拿到手机都能直接看到账目。",
+                    "应用锁和指纹一起停用，账单不会动。",
                     style = MaterialTheme.typography.bodyMedium,
-                )
-                Text(
-                    "应用锁和指纹一起停用。想再上锁就回来重设 PIN。",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Text(
-                    "账单、账户和账本一条都不会动，只是不再上锁。",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.primary,
                 )
             }
         },
@@ -573,24 +548,11 @@ private fun LedgerPage(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item(key = "ledger_explain") {
-            InfoCard(
-                icon = Icons.Rounded.Info,
-                title = "账本是什么",
-                lines = listOf(
-                    "日常开销放一个，旅行或装修另记一个，互不打架。",
-                    "独立核算只用自己的账户，不进你的总资产。",
-                    "不开独立核算就用共用的卡，账分开记，总资产一起算。",
-                ),
-            )
-        }
-
         if (state.ledgers.isEmpty()) {
             item(key = "ledgers_empty") {
                 EmptyStateCard(
                     icon = Icons.Rounded.Info,
                     title = "还没有账本",
-                    message = "新建一个账本就能记账，不够用再建第二个。",
                     actionLabel = "新建账本",
                     onAction = onAdd,
                 )
@@ -632,7 +594,9 @@ private fun LedgerPage(
             itemsIndexed(state.recentlyArchivedLedgers, key = { _, l -> "archived_${l.id}" }) { _, ledger ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
+                    // The active ledger cards are 18dp; the archived list is the same list's
+                    // continuation, so it must not change radius halfway down the page.
+                    shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                 ) {
                     Row(
@@ -642,7 +606,7 @@ private fun LedgerPage(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(ledger.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                             Text(
-                                "已归档 · 账单都还在",
+                                "已归档",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -668,7 +632,12 @@ private fun LedgerCard(
     val currency = CurrencyCatalog.find(ledger.defaultCurrency)
 
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        // Tapping the card itself switches to it; the active one is already current, so the
+        // tap does nothing there. The overflow menu holds the destructive half.
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(enabled = !active, onClick = onSwitch),
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (active) {
@@ -678,74 +647,57 @@ private fun LedgerCard(
             },
         ),
     ) {
-        Column(modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = ledger.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        if (active) {
-                            Spacer(Modifier.width(8.dp))
-                            ActiveBadge()
-                        }
-                    }
-                    Spacer(Modifier.height(4.dp))
+        Row(
+            modifier = Modifier.padding(start = 16.dp, end = 4.dp, top = 14.dp, bottom = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = "${currency.symbol} ${currency.nameZh} ${currency.code}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = ledger.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
                     )
+                    if (active) {
+                        Spacer(Modifier.width(8.dp))
+                        ActiveBadge()
+                    }
                 }
-                Box {
-                    IconButton(onClick = { menuOpen = true }) {
-                        Icon(Icons.Rounded.MoreVert, contentDescription = "账本操作")
-                    }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        DropdownMenuItem(
-                            text = { Text("设为当前账本") },
-                            enabled = !active,
-                            onClick = {
-                                menuOpen = false
-                                onSwitch()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("改名") },
-                            onClick = {
-                                menuOpen = false
-                                onRename()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(if (canArchive) "归档（账单保留）" else "归档（至少要留一个账本）") },
-                            enabled = canArchive,
-                            onClick = {
-                                menuOpen = false
-                                onArchive()
-                            },
-                        )
-                    }
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    MetaTag("${currency.code} ${currency.symbol}".trim())
+                    MetaTag(if (ledger.isIsolatedAssets) "独立核算" else "共用账户")
                 }
             }
-
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = if (ledger.isIsolatedAssets) {
-                    "独立核算：只花这个账本自己的账户，钱不算进个人总资产"
-                } else {
-                    "共用账户：和你其他账本用同一批卡，余额与总资产一起算"
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(end = 8.dp),
-            )
-
-            if (!active) {
-                Spacer(Modifier.height(4.dp))
-                TextButton(onClick = onSwitch) { Text("切换到「${ledger.name}」") }
+            Box {
+                IconButton(onClick = { menuOpen = true }) {
+                    Icon(Icons.Rounded.MoreVert, contentDescription = "账本操作")
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text("设为当前账本") },
+                        enabled = !active,
+                        onClick = {
+                            menuOpen = false
+                            onSwitch()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("改名") },
+                        onClick = {
+                            menuOpen = false
+                            onRename()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("归档") },
+                        enabled = canArchive,
+                        onClick = {
+                            menuOpen = false
+                            onArchive()
+                        },
+                    )
+                }
             }
         }
     }
@@ -760,7 +712,7 @@ private fun ActiveBadge() {
             .padding(horizontal = 8.dp, vertical = 2.dp),
     ) {
         Text(
-            text = "正在使用",
+            text = "当前",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onPrimary,
             fontWeight = FontWeight.Medium,
@@ -791,7 +743,7 @@ private fun NewLedgerDialog(
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it.take(20) },
-                        label = { Text("给它起个名字，比如「旅行」") },
+                        label = { Text("给它起个名字") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -815,11 +767,6 @@ private fun NewLedgerDialog(
                 item {
                     SettingToggleRow(
                         title = "独立核算",
-                        description = if (isolated) {
-                            "只用自己新建的账户，钱不算进个人总资产。"
-                        } else {
-                            "与现有账本共用账户，总资产一起算，适合分开记。"
-                        },
                         checked = isolated,
                         onCheckedChange = { isolated = it },
                     )
@@ -853,23 +800,11 @@ private fun RecurringPage(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item(key = "recurring_what") {
-            InfoCard(
-                icon = Icons.Rounded.Info,
-                title = "周期记账做什么",
-                lines = listOf(
-                    "房租、工资这类每月都有的事，设一次就不用月月记。",
-                    "到了日子会自动记一笔，你只要在这里看一眼对不对。",
-                ),
-            )
-        }
-
         if (state.recurringRules.isEmpty()) {
             item(key = "recurring_empty") {
                 EmptyStateCard(
                     icon = Icons.Rounded.Info,
                     title = "还没有周期账单",
-                    message = "设一个每月固定要花的钱，以后就不用惦记着记它了。",
                     actionLabel = "设一个周期账单",
                     onAction = onAdd,
                 )
@@ -878,7 +813,7 @@ private fun RecurringPage(
             itemsIndexed(state.recurringRules, key = { _, r -> r.id }) { _, rule ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                 ) {
                     Column(modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp)) {
@@ -899,9 +834,9 @@ private fun RecurringPage(
                         }
                         Text(
                             text = if (rule.isEnabled) {
-                                "${rule.frequency.displayNameZh} · 下次自动记一笔：${rule.nextRunEpochDay.toDateText()}"
+                                "${rule.frequency.displayNameZh} · 下次 ${rule.nextRunEpochDay.toDateText()}"
                             } else {
-                                "已暂停 · 不会自动记账，剩下的设置都还在"
+                                "已暂停"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -911,7 +846,7 @@ private fun RecurringPage(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            TextButton(onClick = { onRunNow(rule.id) }) { Text("现在就记一笔") }
+                            TextButton(onClick = { onRunNow(rule.id) }) { Text("记一笔") }
                             IconButton(onClick = { onDelete(rule.id) }) {
                                 Icon(
                                     Icons.Rounded.DeleteOutline,
@@ -1077,10 +1012,7 @@ private fun CurrencyPage(
     ) {
         // ---- 主币种
         item(key = "base_currency") {
-            SectionCard(
-                title = "主币种",
-                subtitle = "统计和总资产按它显示。换掉它不改已记的账。",
-            ) {
+            SectionCard(title = "主币种") {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1104,21 +1036,12 @@ private fun CurrencyPage(
                         )
                     }
                 }
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = "现在用 ${baseInfo.symbol} ${baseInfo.nameZh}（$baseCode）做单位。",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
 
         // ---- 汇率表
         item(key = "fx_table") {
-            SectionCard(
-                title = "汇率表",
-                subtitle = "每种外币值多少 ${baseCode}。数字来自网络，也可以自己校正。",
-            ) {
+            SectionCard(title = "汇率") {
                 FilledTonalButton(
                     onClick = onRefresh,
                     enabled = !state.isRefreshingFx,
@@ -1127,26 +1050,20 @@ private fun CurrencyPage(
                     if (state.isRefreshingFx) {
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(10.dp))
-                        Text("正在获取最新汇率…")
+                        Text("正在获取…")
                     } else {
                         Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(10.dp))
-                        Text("一次更新全部汇率")
+                        Text("更新汇率")
                     }
                 }
                 if (state.isRefreshingFx) {
                     Spacer(Modifier.height(10.dp))
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "正在向网络获取 ${rates.size} 种货币的最新价格，请稍等。",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 } else {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = if (newest > 0L) "上次更新：${newest.toUpdatedText()}" else "还没更新过，数字是安装时自带的参考值。",
+                        text = if (newest > 0L) "上次更新：${newest.toUpdatedText()}" else "安装时自带的参考值",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1159,20 +1076,11 @@ private fun CurrencyPage(
                 EmptyStateCard(
                     icon = Icons.Rounded.Info,
                     title = "还没有汇率",
-                    message = "点上面的「一次更新全部汇率」，取到后这里会列出来。",
                     actionLabel = "现在更新",
                     onAction = onRefresh,
                 )
             }
         } else {
-            item(key = "fx_list_header") {
-                Text(
-                    text = "共 ${rates.size} 条汇率 · 点任意一条可以手动校正",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 4.dp),
-                )
-            }
             item(key = "fx_list") {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -1190,18 +1098,6 @@ private fun CurrencyPage(
                             }
                         }
                     }
-                }
-            }
-
-            if (missing.isNotEmpty()) {
-                item(key = "fx_missing") {
-                    Text(
-                        text = "还有 ${missing.size} 种常用货币没有自己的汇率，用到时按参考值估算：" +
-                            missing.joinToString("、") { "${it.nameZh}${it.code}" },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                    )
                 }
             }
         }
@@ -1223,7 +1119,7 @@ private fun FxRateRow(rate: FxRate, onClick: () -> Unit) {
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "${from.nameZh} · ${from.code}",
+                text = from.nameZh,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
             )
@@ -1231,27 +1127,6 @@ private fun FxRateRow(rate: FxRate, onClick: () -> Unit) {
                 text = "1 ${from.code} = ${rate.rateDecimal} ${to.code}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = rate.updatedAtMs.toUpdatedText(),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.outline,
-                maxLines = 1,
-            )
-        }
-        Spacer(Modifier.width(8.dp))
-        Column(horizontalAlignment = Alignment.End) {
-            Text(
-                text = rate.rateDecimal,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            Text(
-                text = "${to.nameZh} / ${from.code}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.outline,
-                maxLines = 1,
             )
         }
     }
@@ -1293,7 +1168,7 @@ private fun FxRateDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "1 ${from.nameZh}（${from.code}）等于多少 ${to.nameZh}（${to.code}）？",
+                    "1 ${from.code} 等于多少 ${to.code}",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 OutlinedTextField(
@@ -1306,16 +1181,11 @@ private fun FxRateDialog(
                 )
                 if (parsed != null) {
                     Text(
-                        text = "换算一下：100 ${from.code} ≈ ${BigDecimal(100).multiply(parsed).setScale(2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()} ${to.code}",
+                        text = "100 ${from.code} ≈ ${BigDecimal(100).multiply(parsed).setScale(2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()} ${to.code}",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
-                Text(
-                    "改这里只影响以后的换算，已经记下的账不会变。",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         },
         confirmButton = {
@@ -1374,18 +1244,9 @@ private fun AppearancePage(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item(key = "appearance_intro") {
-            Text(
-                text = "下面每一项都直接画出用起来的样子，觉得顺眼再点。",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 4.dp),
-            )
-        }
-
         // ---- 深浅
         item(key = "theme_mode") {
-            SectionCard(title = "深浅色", subtitle = "晚上用深色更省眼，纯黑在 OLED 屏上最省电。") {
+            SectionCard(title = "深浅色") {
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                     val tileWidth = (maxWidth - 8.dp) / 2
                     FlowRow(
@@ -1408,14 +1269,7 @@ private fun AppearancePage(
 
         // ---- 配色
         item(key = "theme_palette") {
-            SectionCard(
-                title = "配色",
-                subtitle = if (prefs.dynamicColor) {
-                    "现在跟随壁纸取色，选一个配色会替你关掉它。"
-                } else {
-                    "四种配色，点一下就能看出差别。"
-                },
-            ) {
+            SectionCard(title = "配色") {
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                     val tileWidth = (maxWidth - 8.dp) / 2
                     FlowRow(
@@ -1433,27 +1287,14 @@ private fun AppearancePage(
                         }
                     }
                 }
-                if (prefs.dynamicColor) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "现在的颜色来自壁纸；点任意配色会换成那套。",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
             }
         }
 
         // ---- 动态取色
         item(key = "dynamic_color") {
-            SectionCard(title = "跟随壁纸", subtitle = null) {
+            SectionCard(title = null) {
                 SettingToggleRow(
-                    title = "用手机壁纸的颜色",
-                    description = if (prefs.dynamicColor) {
-                        "开启后配色跟着壁纸变，换壁纸就换一套。"
-                    } else {
-                        "关闭后，使用上面选中的那套固定配色。"
-                    },
+                    title = "跟随壁纸取色",
                     checked = prefs.dynamicColor,
                     onCheckedChange = onSetDynamicColor,
                 )
@@ -1479,8 +1320,11 @@ private fun ModeTile(
     SelectableTile(width = width, selected = selected, onClick = onClick) {
         when (mode) {
             ThemeMode.SYSTEM -> {
+                // The two halves must meet flush in the middle: only the outer corners are
+                // rounded. Rounding each half on all four sides cut a lens-shaped notch into
+                // the seam.
                 Row(
-                    modifier = Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(10.dp)),
+                    modifier = Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(6.dp)),
                 ) {
                     val light = previewColors(palette, dark = false)
                     val dark = previewColors(palette, dark = true)
@@ -1488,12 +1332,14 @@ private fun ModeTile(
                         background = light.background,
                         surface = light.surface,
                         primary = light.primary,
+                        shape = RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp),
                         modifier = Modifier.weight(1f).fillMaxHeight(),
                     )
                     MiniScreen(
                         background = dark.background,
                         surface = dark.surface,
                         primary = dark.primary,
+                        shape = RoundedCornerShape(topEnd = 6.dp, bottomEnd = 6.dp),
                         modifier = Modifier.weight(1f).fillMaxHeight(),
                     )
                 }
@@ -1527,7 +1373,7 @@ private fun PaletteTile(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(52.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(6.dp))
                 .background(colors.background),
         ) {
             Box(
@@ -1535,7 +1381,7 @@ private fun PaletteTile(
                     .fillMaxWidth(0.72f)
                     .height(22.dp)
                     .padding(start = 0.dp)
-                    .clip(RoundedCornerShape(topStart = 10.dp, bottomEnd = 8.dp))
+                    .clip(RoundedCornerShape(topStart = 6.dp, bottomEnd = 8.dp))
                     .background(colors.primary),
             )
             Box(
@@ -1559,10 +1405,11 @@ private fun MiniScreen(
     surface: Color,
     primary: Color,
     modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(6.dp),
 ) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(shape)
             .background(background)
             .padding(7.dp),
     ) {
@@ -1679,53 +1526,6 @@ private fun SecurityPage(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item(key = "lock_summary") {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (security.appLockEnabled) {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerLow
-                    },
-                ),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Lock,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(26.dp),
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (security.appLockEnabled) "清账已上锁" else "清账还没有上锁",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = if (security.appLockEnabled) {
-                                if (security.biometricEnabled) {
-                                    "每次打开都要先验证指纹或 PIN 码。"
-                                } else {
-                                    "每次打开都要先输入 PIN 码。"
-                                }
-                            } else {
-                                "现在任何人拿到手机都能直接看到你的账目。"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        }
-
         if (security.appLockEnabled && !security.hasPin) {
             item(key = "no_pin_warning") {
                 Card(
@@ -1735,154 +1535,78 @@ private fun SecurityPage(
                         containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
                     ),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    Row(
+                        modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             "应用锁开着，但还没有 PIN 码",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
                         )
-                        Text(
-                            "指纹认不出就进不来了。现在补一个 PIN 码。",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        FilledTonalButton(onClick = onEditPin) { Text("现在设置 PIN 码") }
+                        TextButton(onClick = onEditPin) { Text("设置") }
                     }
                 }
             }
         }
 
         item(key = "app_lock") {
-            SectionCard(title = "打开应用时", subtitle = null) {
+            SectionCard(title = "安全锁") {
                 SettingToggleRow(
                     title = "打开应用需要验证",
-                    description = if (security.appLockEnabled) {
-                        "开启后每次打开都要验证，关掉后解锁手机就能看账。"
-                    } else {
-                        "开启后每次打开都要验证，别人拿到手机也看不到账。"
-                    },
                     checked = security.appLockEnabled,
                     onCheckedChange = onAppLock,
                 )
 
-                if (security.appLockEnabled) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                    SettingToggleRow(
-                        title = "用指纹 / 面容解锁",
-                        description = if (security.biometricEnabled) {
-                            "优先用指纹或面容，认不出时才输 PIN 码。"
-                        } else {
-                            "关闭后只能输 PIN 码解锁，慢一点，但不受指纹失灵影响。"
-                        },
-                        checked = security.biometricEnabled,
-                        onCheckedChange = onBiometric,
-                    )
-                }
-            }
-        }
-
-        item(key = "pin") {
-            SectionCard(title = "备用 PIN 码", subtitle = "指纹认不出你的时候，靠它进门。") {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                SettingToggleRow(
+                    title = "用指纹 / 面容解锁",
+                    checked = security.biometricEnabled,
+                    onCheckedChange = onBiometric,
+                    enabled = security.appLockEnabled,
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Fingerprint,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = if (security.hasPin) "已设置" else "还没有设置",
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = onEditPin) {
-                        Text(if (security.hasPin) "修改" else "去设置")
-                    }
-                }
-                if (!security.hasPin) {
-                    Text(
-                        "没有 PIN 码，指纹一失灵就打不开，现在设一个。",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                } else {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                "清除 PIN 码",
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Text(
-                                "清除后打开清账不再需要验证。清除前会先确认一次是你本人。",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.Fingerprint,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = "备用 PIN 码",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        MetaTag(if (security.hasPin) "已设置" else "未设置")
+                    }
+                    if (security.hasPin) {
                         TextButton(onClick = onClearPin) {
                             Text("清除", color = MaterialTheme.colorScheme.error)
                         }
                     }
+                    TextButton(onClick = onEditPin) {
+                        Text(if (security.hasPin) "修改" else "设置")
+                    }
                 }
             }
         }
 
-        item(key = "recovery") {
-            InfoCard(
-                icon = Icons.Rounded.Info,
-                title = "忘记 PIN 码怎么办",
-                lines = listOf(
-                    "① 还记得 PIN 码：点上面的「修改」，直接换成新的。",
-                    "② 指纹还能用：回来清除 PIN 码再重设。",
-                    "③ 指纹也进不去：卸载重装，账单一起清空，找不回。",
-                    "设 PIN 前先导出换机备份，进不去时账单还在。",
-                ),
-            )
-        }
-
         item(key = "hide_amounts") {
-            SectionCard(title = "金额显示", subtitle = null) {
+            SectionCard(title = "金额显示") {
                 SettingToggleRow(
                     title = "打开时先隐去金额",
-                    description = if (prefs.hideAmounts) {
-                        "首页和资产页现在显示 ****，关掉后一直显示。"
-                    } else {
-                        "开启后首页和资产页显示 ****，旁边的人看不到。"
-                    },
                     checked = prefs.hideAmounts,
                     onCheckedChange = onHideAmounts,
-                )
-            }
-        }
-
-        item(key = "privacy_note") {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.VisibilityOff,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.outline,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    "账单不上传；备份在你自己的网盘，密码只在你手里。",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -1893,32 +1617,40 @@ private fun SecurityPage(
 
 @Composable
 private fun SectionCard(
-    title: String,
-    subtitle: String?,
+    title: String?,
+    subtitle: String? = null,
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        // Same 20dp as the section cards on 我的 and 自动记账, so a group of settings looks
+        // like the same kind of surface wherever it appears.
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Column {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                if (subtitle != null) {
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            if (title != null || subtitle != null) {
+                Column {
+                    if (title != null) {
+                        // 16sp sits above the 15sp row titles; at 14sp the section header read
+                        // as smaller than the rows it was introducing.
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    if (subtitle != null) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
             content()
@@ -1929,7 +1661,7 @@ private fun SectionCard(
 @Composable
 private fun SettingToggleRow(
     title: String,
-    description: String,
+    description: String? = null,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     enabled: Boolean = true,
@@ -1944,57 +1676,34 @@ private fun SettingToggleRow(
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
             )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = description,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (description != null) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         Spacer(Modifier.width(12.dp))
         Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
     }
 }
 
+/** A short neutral marker — the only kind of annotation a list row is allowed to carry. */
 @Composable
-private fun InfoCard(
-    icon: ImageVector,
-    title: String,
-    lines: List<String>,
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f),
-        ),
+private fun MetaTag(text: String) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(horizontal = 8.dp, vertical = 2.dp),
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-            lines.forEach { line ->
-                Text(
-                    text = line,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -2002,7 +1711,6 @@ private fun InfoCard(
 private fun EmptyStateCard(
     icon: ImageVector,
     title: String,
-    message: String,
     actionLabel: String,
     onAction: () -> Unit,
 ) {
@@ -2012,9 +1720,9 @@ private fun EmptyStateCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(20.dp),
+            modifier = Modifier.fillMaxWidth().padding(28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Icon(
                 imageVector = icon,
@@ -2027,12 +1735,6 @@ private fun EmptyStateCard(
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
             )
-            Text(
-                text = message,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(4.dp))
             FilledTonalButton(onClick = onAction) { Text(actionLabel) }
         }
     }
@@ -2047,9 +1749,9 @@ private fun Long.toUpdatedText(): String {
     val date = Instant.ofEpochMilli(this).atZone(ZoneId.systemDefault()).toLocalDate()
     val today = LocalDate.now()
     return when {
-        date == today -> "今天更新"
-        date == today.minusDays(1) -> "昨天更新"
-        else -> "${date.format(fxDateFormatter)}更新"
+        date == today -> "今天"
+        date == today.minusDays(1) -> "昨天"
+        else -> date.format(fxDateFormatter)
     }
 }
 
