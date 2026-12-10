@@ -807,7 +807,7 @@ private fun ThinMonthHint(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "不是每个月都花得多，漏记也正常。补上一两笔，这个月的数字就更准了。",
+                text = "不是每个月都花得多，漏记也正常。补一笔这个月就更准。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
