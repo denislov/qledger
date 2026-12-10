@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -64,13 +65,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.qmgrjx.ledger.core.model.Account
@@ -204,8 +208,8 @@ fun AssetsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // 1. Net worth banner.
-            // Stacked rather than side-by-side: at a larger text size the amount and the two
-            // secondary figures each get the full width instead of fighting for it.
+            // Two columns, as the reference app draws it: what you have on the left, what it is
+            // made of on the right. The amount shrinks rather than wrapping or losing digits.
             item(key = "net_worth_banner") {
                 Box(
                     modifier = Modifier
@@ -222,54 +226,121 @@ fun AssetsScreen(
                         .padding(horizontal = 18.dp, vertical = 18.dp),
                 ) {
                     Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "净资产(${state.overview.baseCurrency})",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Icon(
-                                imageVector = if (state.hideAmounts) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = if (state.hideAmounts) "显示金额" else "隐藏金额",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .clickable(onClick = viewModel::toggleHideAmounts),
-                            )
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = state.overview.netWorth.format(
-                                currencyCode = state.overview.baseCurrency,
-                                hideAmount = state.hideAmounts,
-                            ),
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(20.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("总资产  ", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(
-                                    text = state.overview.totalAssets.format(state.overview.baseCurrency, showSymbol = false, hideAmount = state.hideAmounts),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = financeColors.income,
+                        // The two figures sit next to the amount while there is room for both,
+                        // and switch to label-over-value when there is not: that makes the right
+                        // column about 60dp narrower, which is what the amount needs to keep all
+                        // its digits. Nothing here may shrink the money below its smallest size
+                        // and let the end be clipped away.
+                        BoxWithConstraints {
+                            val dense = maxWidth < 300.dp
+                            Row(verticalAlignment = Alignment.Bottom) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        // On a 360dp phone at font_scale 1.3 this label plus the eye are
+                                        // wider than the column the amount needs, so the label gives way
+                                        // first: it may end in "…", the money may not.
+                                        Text(
+                                            text = "净资产(${state.overview.baseCurrency})",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Icon(
+                                            imageVector = if (state.hideAmounts) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                            contentDescription = if (state.hideAmounts) "显示金额" else "隐藏金额",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .clickable(onClick = viewModel::toggleHideAmounts),
+                                        )
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                    // No currency symbol: the label already says which currency this
+                                    // is, and the one number in the app that must never be cut short
+                                    // needs every pixel of the column.
+                                    NetWorthAmount(
+                                        text = state.overview.netWorth.format(
+                                            currencyCode = state.overview.baseCurrency,
+                                            showSymbol = false,
+                                            hideAmount = state.hideAmounts,
+                                        ),
+                                    )
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                val assetsText = state.overview.totalAssets.format(
+                                    state.overview.baseCurrency,
+                                    showSymbol = false,
+                                    hideAmount = state.hideAmounts,
                                 )
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("负资产  ", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(
-                                    text = state.overview.totalLiabilities.format(state.overview.baseCurrency, showSymbol = false, hideAmount = state.hideAmounts),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = financeColors.expense,
+                                val liabilitiesText = state.overview.totalLiabilities.format(
+                                    state.overview.baseCurrency,
+                                    showSymbol = false,
+                                    hideAmount = state.hideAmounts,
                                 )
+                                Column(horizontalAlignment = Alignment.End) {
+                                    if (dense) {
+                                        Text(
+                                            text = "总资产",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Text(
+                                            text = assetsText,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = financeColors.income,
+                                            maxLines = 1,
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = "负资产",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Text(
+                                            text = liabilitiesText,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = financeColors.expense,
+                                            maxLines = 1,
+                                        )
+                                    } else {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = "总资产",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = assetsText,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = financeColors.income,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                        Spacer(Modifier.height(4.dp))
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = "负资产",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = liabilitiesText,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = financeColors.expense,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                         if (excludedFromNetWorth > 0) {
@@ -395,7 +466,7 @@ fun AssetsScreen(
             }
 
             // 4. Collapsible account group cards
-            state.overview.groupedAccounts.forEach { (groupTitle, accounts) ->
+            orderedAssetGroups(state.overview.groupedAccounts).forEach { (groupTitle, accounts) ->
                 item(key = "group_$groupTitle") {
                     val isCollapsed = collapsedGroups[groupTitle] == true
                     val counted = accounts.filter { state.countsTowardNetWorth(it) }
@@ -417,21 +488,24 @@ fun AssetsScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
+                                    // The count rides in the title of a collapsed group, the way the
+                                    // reference app does it, and is dropped once the rows are visible —
+                                    // the reader can count them, and the header stays one line.
                                     Text(
-                                        text = groupTitle,
+                                        text = if (isCollapsed) "$groupTitle（${accounts.size}）" else groupTitle,
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                                    Text(
-                                        text = if (excludedCount == 0) {
-                                            "${accounts.size} 个账户 · 计入净资产"
-                                        } else {
-                                            "${accounts.size} 个账户 · 其中 $excludedCount 个不计入净资产"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.outline,
-                                    )
+                                    // "计入净资产" is the default and says nothing, so the line only
+                                    // appears when some account here is actually left out of the total.
+                                    if (excludedCount > 0) {
+                                        Text(
+                                            text = "其中 $excludedCount 个不计入净资产",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.outline,
+                                        )
+                                    }
                                 }
                                 Spacer(Modifier.width(8.dp))
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -451,7 +525,13 @@ fun AssetsScreen(
                                     }
                                     Spacer(Modifier.width(4.dp))
                                     Icon(
-                                        imageVector = if (isCollapsed) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess,
+                                        // "›" when closed and "⌄" when open, as the reference app
+                                        // draws them: the pair reads as "there is more this way".
+                                        imageVector = if (isCollapsed) {
+                                            Icons.AutoMirrored.Rounded.KeyboardArrowRight
+                                        } else {
+                                            Icons.Rounded.ExpandMore
+                                        },
                                         contentDescription = if (isCollapsed) "展开" else "收起",
                                         tint = MaterialTheme.colorScheme.outline,
                                         modifier = Modifier.size(18.dp),
@@ -468,7 +548,10 @@ fun AssetsScreen(
                                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                                     )
                                 }
-                                accounts.forEachIndexed { idx, acc ->
+                                // No rule between rows: the reference app separates them with
+                                // whitespace alone, and the row already carries an icon and a
+                                // right-aligned amount to anchor the eye.
+                                accounts.forEach { acc ->
                                     AccountRowCompact(
                                         account = acc,
                                         baseCurrency = state.overview.baseCurrency,
@@ -479,12 +562,6 @@ fun AssetsScreen(
                                         onClick = { onOpenAccount(acc.id) },
                                         onMore = { actionSheetAccount = acc },
                                     )
-                                    if (idx < accounts.lastIndex) {
-                                        HorizontalDivider(
-                                            modifier = Modifier.padding(start = 62.dp, end = 16.dp),
-                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
-                                        )
-                                    }
                                 }
                             }
                         }
@@ -1132,6 +1209,35 @@ private fun PillarCard(
 }
 
 /** A plain, honest empty state with exactly one way forward. */
+/**
+ * Prints one line of money at the largest size that fits the width it was given.
+ *
+ * The asset banner shares its row with 总资产 / 负资产, so the column left for the amount depends
+ * on two numbers the app does not control: the text scale, and how many digits the reader has.
+ * A seven-figure net worth at font_scale 1.3 is wider than that column, and the two outcomes a
+ * fixed style offers are both wrong — a wrapped amount, or one ending in "…". So the amount is
+ * measured and the style steps down a point at a time until it fits, bottoming out at 14sp.
+ */
+@Composable
+private fun NetWorthAmount(text: String, modifier: Modifier = Modifier) {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val base = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold)
+    BoxWithConstraints(modifier = modifier) {
+        val widthPx = with(density) { maxWidth.toPx() }
+        val fitted = remember(text, widthPx, base, measurer) {
+            var size = base.fontSize
+            var widest = measurer.measure(text, base, maxLines = 1).size.width
+            while (widest > widthPx && size.value > 14f) {
+                size = (size.value - 1f).sp
+                widest = measurer.measure(text, base.copy(fontSize = size), maxLines = 1).size.width
+            }
+            base.copy(fontSize = size)
+        }
+        Text(text = text, style = fitted, maxLines = 1, softWrap = false)
+    }
+}
+
 @Composable
 private fun EmptyPanel(
     title: String,
@@ -1249,17 +1355,13 @@ private fun AccountRowCompact(
             }
             Spacer(Modifier.width(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
+                // No chevron: the whole row opens the account, and an arrow next to a number
+                // that is itself the widest thing on the row only narrows the name.
                 Text(
                     text = account.balance.format(account.currencyCode, showSymbol = false, hideAmount = hideAmounts),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = if (account.balance.isNegative) financeColors.expense else financeColors.income,
-                )
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = "查看明细",
-                    tint = MaterialTheme.colorScheme.outline,
-                    modifier = Modifier.size(18.dp),
                 )
             }
             IconButton(
@@ -2130,6 +2232,21 @@ private fun CurrencyPickerDialog(
 }
 
 /** The one-line read-back the user confirms before saving. */
+/**
+ * Puts the group whose accounts owe money above the ones that hold it.
+ *
+ * The overview groups accounts by type family and hands them over in account order, so which
+ * group lands first depends on when each account was created. The reference app always draws
+ * the credit group first: it is the only group with a due date attached and an amount to pay,
+ * and the cash total below it is what is left afterwards. Order within the same kind is kept,
+ * and an empty group is not promoted just because its title mentions credit.
+ */
+internal fun orderedAssetGroups(
+    groups: Map<String, List<Account>>,
+): List<Pair<String, List<Account>>> = groups.entries
+    .sortedBy { (_, accounts) -> if (accounts.any { it.type.isLiability }) 0 else 1 }
+    .map { it.key to it.value }
+
 internal fun draftSummary(
     name: String,
     type: AccountType,
