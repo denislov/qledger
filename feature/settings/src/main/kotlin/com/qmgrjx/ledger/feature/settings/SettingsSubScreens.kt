@@ -1780,12 +1780,6 @@ private fun SecurityPage(
                         checked = security.biometricEnabled,
                         onCheckedChange = onBiometric,
                     )
-                } else {
-                    Text(
-                        "现在没有开启。开启后，每次打开清账都需要验证身份。",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
             }
         }
