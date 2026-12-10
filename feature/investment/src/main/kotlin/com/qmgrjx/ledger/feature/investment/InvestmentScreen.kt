@@ -1032,7 +1032,7 @@ private fun BuyHoldingDialog(
 
                 if (cashAccounts.isEmpty()) {
                     Text(
-                        text = "还没有能付钱的账户（储蓄卡、电子钱包或现金）。可以先去「资产」里建一个，或者这次只记持仓。",
+                        text = "还没有能付钱的账户，先去「资产」里建一个，或这次只记持仓。",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.outline,
                     )
@@ -1177,7 +1177,7 @@ private fun HoldingActionDialog(
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Text(
-                            text = "行情接口取不到的时候，可以自己填。改完市值和盈亏会立刻跟着变。",
+                            text = "行情取不到时可以自己填。",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1267,7 +1267,7 @@ private fun HoldingActionDialog(
                     }
                     if (cashAccounts.isEmpty()) {
                         Text(
-                            text = "还没有能收钱的账户。可以先去「资产」里建一个，或者这次只改持仓。",
+                            text = "还没有能收钱的账户，先去「资产」里建一个，或这次只改持仓。",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.outline,
                         )
