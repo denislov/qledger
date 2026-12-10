@@ -815,7 +815,7 @@ fun AnalyticsScreen(
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     Text(
-                                        text = "还没有设置预算，所以看不出这个月花得快不快。设一个每月上限，花超了会提醒你。",
+                                        text = "还没设置预算。设个月度上限，花超了会提醒你。",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
