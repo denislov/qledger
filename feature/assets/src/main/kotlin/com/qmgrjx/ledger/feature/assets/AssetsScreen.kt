@@ -2167,24 +2167,38 @@ internal fun draftSummary(
 }
 
 /**
- * What the chosen type actually means for this form. The group name alone ("流动资金") repeats
- * for four different types, so it told the user nothing; this says what they will be able to do
- * with the account once it exists.
+ * What the chosen type actually means for this form, in the smallest number of words that still
+ * lets the user tell it apart from its neighbours.
+ *
+ * The sentence has one job: say where the money is. An earlier version ended nine of the thirteen
+ * with 「只有余额」, which is a fact about a field that is not on screen yet — the user has filled
+ * nothing in, so "there is no 额度 here" answers a question he has not asked, and the nine hints
+ * that shared it were indistinguishable from each other. The absence of the limit card is said by
+ * the form itself: pick 储蓄卡 and the second card does not appear.
+ *
+ * 额度 is now named only on the two types that really have a revolving limit. Naming it elsewhere
+ * would promise a field the user will not get.
+ *
+ * Why a list and not the grouped icon grid the reference app uses: 一木 fills a grid because it
+ * ships forty-odd brand icons (支付宝 / 微信 / 京东 / 抖音月付 …) that tell the cells apart. We have
+ * no brand icons, so thirteen types in a grid would share one set of generic marks and read as a
+ * wall of identical shapes. A list has the horizontal room for the sentence above, and that
+ * sentence is doing the job the icons do there.
  */
 internal fun typeHintFor(type: AccountType): String = when (type) {
-    AccountType.CASH -> "手上的现金，只有余额"
-    AccountType.BANK -> "银行卡、存折，只有余额"
-    AccountType.E_WALLET -> "微信、支付宝这类钱包，只有余额"
-    AccountType.PREPAID -> "饭卡、交通卡、会员卡，钱先充进去再花"
-    AccountType.CREDIT_CARD -> "银行信用卡，能填额度和每月账单日"
-    AccountType.CREDIT_PAY -> "花呗、白条、分付，有额度也出账单"
-    AccountType.LOAN -> "借呗、微粒贷这类借款，能填额度和还款日"
+    AccountType.CASH -> "手上有多少现金"
+    AccountType.BANK -> "银行卡、存折"
+    AccountType.E_WALLET -> "微信、支付宝、云闪付"
+    AccountType.PREPAID -> "饭卡、公交卡，先充后用"
+    AccountType.CREDIT_CARD -> "能填额度和每月账单日"
+    AccountType.CREDIT_PAY -> "花呗、白条、分付，有额度"
+    AccountType.LOAN -> "借呗、微粒贷，填借款总额"
     AccountType.MORTGAGE -> "房贷、车贷这类长期贷款"
-    AccountType.INVESTMENT -> "股票、基金、理财，只有余额"
-    AccountType.RECEIVABLE -> "别人欠你的钱，只有余额"
-    AccountType.PAYABLE -> "你欠别人的钱，只有余额"
-    AccountType.FIXED_ASSET -> "房、车这类固定资产，只有余额"
-    AccountType.VALUABLE -> "闲置的数码、家具等，按估值记"
+    AccountType.INVESTMENT -> "股票、基金、理财"
+    AccountType.RECEIVABLE -> "别人欠你的钱"
+    AccountType.PAYABLE -> "你欠别人的钱"
+    AccountType.FIXED_ASSET -> "房子、车子这类"
+    AccountType.VALUABLE -> "转手能卖的旧东西"
 }
 
 internal fun iconLabelFor(key: String): String = when (key) {
