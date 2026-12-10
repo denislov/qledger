@@ -42,10 +42,10 @@ sealed interface AutomationLanding {
     /**
      * Whether the block numbered [block] of [section] is drawn.
      *
-     * Only [AutomationSection.BACKUP] has more than one block, so this is a no-op everywhere else —
-     * see [AutomationEntry.block]. It filters rather than scrolls: an earlier version scrolled the
-     * list to the block's index, and on device 「换机备份」 still opened with the cloud form's tail on
-     * screen, because a block shorter than the viewport cannot be scrolled to the top.
+     * Sections split into blocks are [AutomationSection.BACKUP] and [AutomationSection.RULES] — see
+     * [AutomationBlock]. It filters rather than scrolls: an earlier version scrolled the list to the
+     * block's index, and on device 「换机备份」 still opened with the cloud form's tail on screen,
+     * because a block shorter than the viewport cannot be scrolled to the top.
      */
     fun drawsBlock(section: AutomationSection, block: Int): Boolean
 
@@ -101,9 +101,9 @@ enum class AutomationSection(
     /**
      * How many blocks this section holds, counted from 0.
      *
-     * Every section but the backup one is a single job and has exactly one block. Declared here so
-     * that [AutomationEntry.block] can be checked against it: a row pointing at block 1 of a
-     * one-block section would draw an empty page, and nothing else would notice.
+     * Every section but the backup and rules ones is a single job and has exactly one block.
+     * Declared here so that [AutomationEntry.block] can be checked against it: a row pointing at
+     * block 1 of a one-block section would draw an empty page, and nothing else would notice.
      */
     val blocks: Int,
 ) {
@@ -113,8 +113,16 @@ enum class AutomationSection(
     /** Import a statement, export the ledger. */
     IMPORT("导入导出", blocks = 1),
 
-    /** Payment recognition and the category rules. */
-    RULES("自动规则", blocks = 1),
+    /**
+     * Two blocks: recognising payments, and the category rules.
+     *
+     * Measured, not assumed: the section holds `accessibility_card` + `deep_capture_card` (both
+     * about reading a payment as it happens) and then `rules_card`, whose own title is
+     * 「自动归类规则」 and whose subtitle is 「自己定：看到哪些字，就归到哪个分类」. They share a
+     * section because they answer one question — "how do I stop typing every entry" — and a user
+     * who pressed 「自动分类」 has no reason to be shown three cards about payment capture.
+     */
+    RULES("自动规则", blocks = 2),
 
     /**
      * Two blocks: the cloud backup card and the offline encrypted file card.
@@ -126,7 +134,12 @@ enum class AutomationSection(
     ;
 
     companion object {
-        /** Clamped so a route built by an older version cannot land outside the list. */
+        /**
+         * Clamped as a defence, not as a patch for a past release: no shipped version ever built a
+         * route value outside this list, and the only caller passes `tab` from the route. It is here
+         * for a *future* encoding — or a partial build — that names a section this build does not
+         * have, so that it lands on a real page instead of throwing.
+         */
         fun ofOrdinal(raw: Int): AutomationSection = entries[raw.coerceIn(0, entries.lastIndex)]
     }
 }
@@ -135,11 +148,12 @@ enum class AutomationSection(
  * The settings rows that open the automation screen, one constant per row.
  *
  * [title] is the row's own label, word for word, so the screen confirms the choice the user made
- * instead of renaming it.
+ * instead of renaming it. That is why 「自动记账」 and 「自动分类」 are two entries and not one:
+ * they are two different rows in settings, and one constant cannot print two titles.
  *
- * [block] is which block of [section] this row is about, counted from 0 within the section. Block 0
- * also brings the section's one-sentence intro, because that sentence describes the section from the
- * first block's point of view; later blocks do not, since it would describe a different form.
+ * [block] is which block of [section] this row is about — see [AutomationBlock]. Block 0 also
+ * brings the section's one-sentence intro, because that sentence describes the section from the
+ * first block's point of view; later blocks do not, since it would describe a different job.
  *
  * In a section that is split into blocks, a solo page draws **only** this block. The earlier attempt
  * scrolled the list to the block's index instead, and it did not work: measured on device,
@@ -148,20 +162,20 @@ enum class AutomationSection(
  * its maximum scroll offset. Scrolling cannot put a block at the top when there is not enough
  * content below it.
  *
- * Only the backup section is split, and deliberately so. The other sections draw several cards each
- * (导入导出 has the import card and the export card), but a block is only a block when it is a
- * *different form asking for different input*: the cloud card asks for a 网盘地址 and the offline card
- * asks for a file. A ledger export further down the import page is not an insult to someone who
- * pressed 导入账单 — and hiding it would take away the only way to reach export from that row. A
- * 坚果云 address form is a different matter.
+ * A block is only a block when it is a *different job*: two cards asking for the same kind of input
+ * (导入账单 next to 导出账本) stay on one page, because hiding the second would take away the only
+ * way to reach it from that row.
  */
 enum class AutomationEntry(
     val title: String,
     val section: AutomationSection,
     val block: Int,
 ) {
-    /** 「自动记账」 and 「自动分类」 both mean the rules; 「自动记账」 is the umbrella, 「自动分类」 a part. */
-    RULES("自动规则", AutomationSection.RULES, block = 0),
+    /** 「自动记账」 — recognising a payment and recording it. The row's own words, not 「自动规则」. */
+    RULES("自动记账", AutomationSection.RULES, block = AutomationBlock.Rules.PAYMENT),
+
+    /** 「自动分类」 — the keyword rules that override the guessed category. */
+    CATEGORY("自动分类", AutomationSection.RULES, block = AutomationBlock.Rules.CATEGORY),
 
     /** 「AI 记账」. */
     AI("AI 记账", AutomationSection.PENDING, block = 0),
@@ -170,25 +184,49 @@ enum class AutomationEntry(
     IMPORT("导入账单", AutomationSection.IMPORT, block = 0),
 
     /** 「云端备份」 — the network form, which is the first block of the backup section. */
-    CLOUD("云端备份", AutomationSection.BACKUP, block = AutomationBackupBlock.NETWORK),
+    CLOUD("云端备份", AutomationSection.BACKUP, block = AutomationBlock.Backup.NETWORK),
 
     /** 「换机备份」 — the offline encrypted file, the second block of the same section. */
-    MIGRATE("换机备份", AutomationSection.BACKUP, block = AutomationBackupBlock.OFFLINE),
+    MIGRATE("换机备份", AutomationSection.BACKUP, block = AutomationBlock.Backup.OFFLINE),
     ;
 }
 
 /**
- * The blocks of [AutomationSection.BACKUP], named.
+ * The blocks of the two sections that are split, named.
  *
  * The rows pick a block and the screen asks whether to draw it, so the numbers are a contract
- * between the two, and neither side is covered by a test that would catch an off-by-one: the wrong
- * number would show one job and hide the other, quietly. Naming them keeps the literal out of both
- * places, and lets a test assert which row means which block.
+ * between the two, and no test would catch an off-by-one: the wrong number would show one job and
+ * hide the other, quietly. Naming them keeps the literal out of both places, and lets a test assert
+ * which row means which block.
  */
-object AutomationBackupBlock {
-    /** The network form: 网盘地址, 网盘账号, 网盘应用密码. What 「云端备份」 asks for. */
-    const val NETWORK: Int = 0
+object AutomationBlock {
 
-    /** The offline encrypted file, generated on the phone. What 「换机备份」 asks for. */
-    const val OFFLINE: Int = 1
+    /** Blocks of [AutomationSection.BACKUP], in screen order. */
+    object Backup {
+        /** The network form: 网盘地址, 网盘账号, 网盘应用密码. What 「云端备份」 asks for. */
+        const val NETWORK: Int = 0
+
+        /** The offline encrypted file, generated on the phone. What 「换机备份」 asks for. */
+        const val OFFLINE: Int = 1
+    }
+
+    /** Blocks of [AutomationSection.RULES], in screen order. */
+    object Rules {
+        /**
+         * 「付款页面自动识别」 + 「深度自动识别」. What 「自动记账」 asks for.
+         *
+         * This block keeps the section's intro sentence, because that sentence is about a payment
+         * being recorded without typing.
+         */
+        const val PAYMENT: Int = 0
+
+        /**
+         * 「自动归类规则」. What 「自动分类」 asks for.
+         *
+         * Carries its own title and subtitle — 「自己定：看到哪些字，就归到哪个分类」 — so a solo page
+         * opening here still says what it is before the first control. The intro sentence is not
+         * drawn, because it describes payment capture.
+         */
+        const val CATEGORY: Int = 1
+    }
 }

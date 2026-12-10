@@ -1,6 +1,6 @@
 package com.qmgrjx.ledger.feature.automation
 
-import com.qmgrjx.ledger.core.model.AutomationBackupBlock
+import com.qmgrjx.ledger.core.model.AutomationBlock
 import com.qmgrjx.ledger.core.model.AutomationEntry
 import com.qmgrjx.ledger.core.model.AutomationLanding
 import com.qmgrjx.ledger.core.model.AutomationSection
@@ -33,7 +33,9 @@ class AutomationLandingTest {
     @Test
     fun theTitleIsTheRowTheUserPressed() {
         // Word for word the settings row, so the screen confirms the choice instead of renaming it.
-        assertEquals("自动规则", AutomationEntry.RULES.title)
+        // 「自动记账」 and 「自动分类」 are two rows and must not both come back as 「自动规则」.
+        assertEquals("自动记账", AutomationEntry.RULES.title)
+        assertEquals("自动分类", AutomationEntry.CATEGORY.title)
         assertEquals("导入账单", AutomationEntry.IMPORT.title)
         assertEquals("云端备份", AutomationEntry.CLOUD.title)
         assertEquals("换机备份", AutomationEntry.MIGRATE.title)
@@ -59,13 +61,48 @@ class AutomationLandingTest {
         )
         assertEquals(
             "「换机备份」要落在它自己那块，不是网盘那块",
-            AutomationBackupBlock.OFFLINE,
+            AutomationBlock.Backup.OFFLINE,
             AutomationEntry.MIGRATE.block,
         )
         assertEquals(
             "「云端备份」要落在网盘那块",
-            AutomationBackupBlock.NETWORK,
+            AutomationBlock.Backup.NETWORK,
             AutomationEntry.CLOUD.block,
+        )
+    }
+
+    /**
+     * The two rules rows are two jobs, measured rather than assumed.
+     *
+     * The section holds `intro_rules` + `accessibility_card` + `deep_capture_card` (all about reading
+     * a payment as it happens) and then `rules_card`, whose own title is 「自动归类规则」 and whose
+     * subtitle is 「自己定：看到哪些字，就归到哪个分类」. A user who pressed 「自动分类」 has no reason
+     * to be shown three cards about payment capture, so they are separate blocks.
+     */
+    @Test
+    fun theTwoRulesRowsAreTwoBlocksAndEachSaysItsOwnName() {
+        assertEquals(AutomationSection.RULES, AutomationEntry.RULES.section)
+        assertEquals(AutomationSection.RULES, AutomationEntry.CATEGORY.section)
+        assertNotEquals(
+            "两行落在同一块，等于「自动分类」还是看到付款识别的三张卡",
+            AutomationEntry.RULES.block,
+            AutomationEntry.CATEGORY.block,
+        )
+        assertEquals("自动记账", AutomationEntry.RULES.title)
+        assertEquals("自动分类", AutomationEntry.CATEGORY.title)
+
+        val category = AutomationLanding.FromSettings(AutomationEntry.CATEGORY)
+        assertTrue("「自动分类」要画规则那卡", category.drawsBlock(AutomationSection.RULES, AutomationBlock.Rules.CATEGORY))
+        assertTrue(
+            "「自动分类」不能把三张付款识别卡也画出来",
+            !category.drawsBlock(AutomationSection.RULES, AutomationBlock.Rules.PAYMENT),
+        )
+
+        val payment = AutomationLanding.FromSettings(AutomationEntry.RULES)
+        assertTrue("「自动记账」要画付款识别那块", payment.drawsBlock(AutomationSection.RULES, AutomationBlock.Rules.PAYMENT))
+        assertTrue(
+            "「自动记账」不能把分类规则也画出来",
+            !payment.drawsBlock(AutomationSection.RULES, AutomationBlock.Rules.CATEGORY),
         )
     }
 
@@ -82,21 +119,21 @@ class AutomationLandingTest {
         val migrate = AutomationLanding.FromSettings(AutomationEntry.MIGRATE)
         assertTrue(
             "换机备份要画它自己那块",
-            migrate.drawsBlock(AutomationSection.BACKUP, AutomationEntry.MIGRATE.block),
+            migrate.drawsBlock(AutomationSection.BACKUP, AutomationBlock.Backup.OFFLINE),
         )
         assertTrue(
             "换机备份不能把网盘那张表也画出来",
-            !migrate.drawsBlock(AutomationSection.BACKUP, AutomationEntry.CLOUD.block),
+            !migrate.drawsBlock(AutomationSection.BACKUP, AutomationBlock.Backup.NETWORK),
         )
 
         val cloud = AutomationLanding.FromSettings(AutomationEntry.CLOUD)
         assertTrue(
             "云端备份要画网盘那块",
-            cloud.drawsBlock(AutomationSection.BACKUP, AutomationEntry.CLOUD.block),
+            cloud.drawsBlock(AutomationSection.BACKUP, AutomationBlock.Backup.NETWORK),
         )
         assertTrue(
             "云端备份不能把换机备份那块也画出来",
-            !cloud.drawsBlock(AutomationSection.BACKUP, AutomationEntry.MIGRATE.block),
+            !cloud.drawsBlock(AutomationSection.BACKUP, AutomationBlock.Backup.OFFLINE),
         )
     }
 

@@ -532,9 +532,24 @@ private fun QLedgerRoot(
                 onConsumedPendingRoute()
             }
             "automation" -> {
-                // The shortcut and the capture notification both mean "the automation area",
-                // and neither names one job: both land on the whole thing, chips included.
+                // The capture notification means "the automation area": it was fired by an event,
+                // not by a person pressing a feature, so it lands on 待确认 with the chips, where
+                // the draft it just captured is waiting. 
                 navController.navigate("automation?tab=0&entry=")
+                onConsumedPendingRoute()
+            }
+            /*
+             * The launcher shortcut is labelled 「AI 记账」, so it opens that one job instead of the
+             * whole area — otherwise the user presses a shortcut naming AI and lands among three
+             * other sections. A separate route value is required, not `automation?tab=0&entry=AI`:
+             * this is an exact-match `when`, so a full route would match nothing and the shortcut
+             * would silently do nothing. `enumValueOf` is deliberate — a typo in the XML should
+             * throw in a debug build rather than quietly land on the wrong job.
+             */
+            "automation_ai" -> {
+                navController.navigate(
+                    "automation?tab=${AutomationEntry.AI.section.ordinal}&entry=${AutomationEntry.AI.name}",
+                )
                 onConsumedPendingRoute()
             }
             "investment" -> {

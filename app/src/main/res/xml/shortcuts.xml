@@ -22,7 +22,11 @@
             android:action="android.intent.action.VIEW"
             android:targetPackage="com.qmgrjx.ledger"
             android:targetClass="com.qmgrjx.ledger.MainActivity">
-            <extra android:name="open_route" android:value="automation" />
+            <!-- Opens the one job this shortcut is named after: the AI input, not the whole area.
+                 The value is a route name, not a route: `pendingOpenRoute` is matched with a `when`
+                 over exact strings, so a full route here would match no branch and the shortcut
+                 would quietly do nothing. -->
+            <extra android:name="open_route" android:value="automation_ai" />
         </intent>
     </shortcut>
 

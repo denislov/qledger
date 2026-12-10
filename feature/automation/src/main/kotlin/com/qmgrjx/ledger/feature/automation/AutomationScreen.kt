@@ -97,7 +97,7 @@ import com.qmgrjx.ledger.core.capture.bill.payerlessGroups
 import com.qmgrjx.ledger.core.capture.privileged.PrivilegedMode
 import com.qmgrjx.ledger.core.model.Account
 import com.qmgrjx.ledger.core.model.AccountType
-import com.qmgrjx.ledger.core.model.AutomationBackupBlock
+import com.qmgrjx.ledger.core.model.AutomationBlock
 import com.qmgrjx.ledger.core.model.AutomationLanding
 import com.qmgrjx.ledger.core.model.AutomationSection
 import com.qmgrjx.ledger.core.model.FlowType
@@ -757,235 +757,239 @@ fun AutomationScreen(
 
                     // ---------- 2 · 自动规则 ----------
                     2 -> {
-                        item(key = "intro_rules") {
-                            IntroCard(
-                                icon = Icons.Rounded.AutoMode,
-                                text = "打开以后，你付完款，账目会自己出现，不用再一笔一笔地输。",
-                            )
-                        }
-
-                        item(key = "accessibility_card") {
-                            SectionCard(
-                                icon = Icons.Rounded.AutoMode,
-                                title = "付款页面自动识别",
-                                subtitle = "打开系统的辅助功能即可，不用额外装工具",
-                            ) {
-                                Text(
-                                    text = "在微信、支付宝、云闪付付款完成的那一页认出金额，自动记一笔。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-
-                                StatusLine(
-                                    text = if (accessEnabled) {
-                                        "已开启，正在帮你看着付款页面"
-                                    } else {
-                                        "尚未开启 · 需要打开系统的辅助功能"
-                                    },
-                                    positive = accessEnabled,
-                                    actionLabel = if (accessEnabled) "去系统设置确认" else "去打开",
-                                    onAction = {
-                                        runCatching {
-                                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                                        }.onFailure {
-                                            scope.launch {
-                                                snackbarHostState.showSnackbar("打不开系统设置，请在手机的「设置」里找辅助功能")
-                                            }
-                                        }
-                                    },
-                                )
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "认得很准的时候直接入账",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                        )
-                                        Text(
-                                            text = "打开后不再逐条问你。",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    Switch(
-                                        checked = state.autoCaptureSilent,
-                                        onCheckedChange = viewModel::setAutoCaptureSilent,
-                                    )
-                                }
-
-                                InlineHint(
-                                    text = "试记一笔「瑞幸咖啡 ¥19.90」，看看认出来是什么样。",
-                                    actionLabel = "试一下",
-                                    onAction = viewModel::simulateWeChatPaymentCapture,
+                        if (landing.drawsBlock(AutomationSection.RULES, AutomationBlock.Rules.PAYMENT)) {
+                            item(key = "intro_rules") {
+                                IntroCard(
+                                    icon = Icons.Rounded.AutoMode,
+                                    text = "打开以后，你付完款，账目会自己出现，不用再一笔一笔地输。",
                                 )
                             }
-                        }
-
-                        item(key = "deep_capture_card") {
-                            val env = state.privilegedEnv
-                            val ready = env.isReady
-                            SectionCard(
-                                icon = Icons.Rounded.Lock,
-                                title = "深度自动识别",
-                                subtitle = "需要额外授权，点开看怎么开",
-                                trailing = {
-                                    TextButton(onClick = viewModel::probePrivilegedEnvironment) {
-                                        Text("重新检查")
-                                    }
-                                },
-                            ) {
-                                Text(
-                                    text = "银行短信、付款通知都能认出来，不用一直开着辅助功能。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-
-                                StatusLine(
-                                    text = when {
-                                        !ready && !state.privilegedEnabled -> "尚未开启 · 还没拿到系统授权"
-                                        !ready -> "已经打开，但还没拿到系统授权"
-                                        !state.privilegedEnabled -> "授权好了，还没打开开关"
-                                        else -> "正在工作：付款通知会自动变成账目"
-                                    },
-                                    positive = ready && state.privilegedEnabled,
-                                    actionLabel = if (!ready) "去授权" else "马上扫一遍",
-                                    onAction = {
-                                        if (!ready) {
-                                            viewModel.requestShizukuPermission()
+    
+                            item(key = "accessibility_card") {
+                                SectionCard(
+                                    icon = Icons.Rounded.AutoMode,
+                                    title = "付款页面自动识别",
+                                    subtitle = "打开系统的辅助功能即可，不用额外装工具",
+                                ) {
+                                    Text(
+                                        text = "在微信、支付宝、云闪付付款完成的那一页认出金额，自动记一笔。",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+    
+                                    StatusLine(
+                                        text = if (accessEnabled) {
+                                            "已开启，正在帮你看着付款页面"
                                         } else {
-                                            viewModel.scanPrivilegedNotificationsNow()
+                                            "尚未开启 · 需要打开系统的辅助功能"
+                                        },
+                                        positive = accessEnabled,
+                                        actionLabel = if (accessEnabled) "去系统设置确认" else "去打开",
+                                        onAction = {
+                                            runCatching {
+                                                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                            }.onFailure {
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar("打不开系统设置，请在手机的「设置」里找辅助功能")
+                                                }
+                                            }
+                                        },
+                                    )
+    
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "认得很准的时候直接入账",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                            )
+                                            Text(
+                                                text = "打开后不再逐条问你。",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        Switch(
+                                            checked = state.autoCaptureSilent,
+                                            onCheckedChange = viewModel::setAutoCaptureSilent,
+                                        )
+                                    }
+    
+                                    InlineHint(
+                                        text = "试记一笔「瑞幸咖啡 ¥19.90」，看看认出来是什么样。",
+                                        actionLabel = "试一下",
+                                        onAction = viewModel::simulateWeChatPaymentCapture,
+                                    )
+                                }
+                            }
+    
+                            item(key = "deep_capture_card") {
+                                val env = state.privilegedEnv
+                                val ready = env.isReady
+                                SectionCard(
+                                    icon = Icons.Rounded.Lock,
+                                    title = "深度自动识别",
+                                    subtitle = "需要额外授权，点开看怎么开",
+                                    trailing = {
+                                        TextButton(onClick = viewModel::probePrivilegedEnvironment) {
+                                            Text("重新检查")
                                         }
                                     },
-                                )
-
-                                if (!ready) {
+                                ) {
                                     Text(
-                                        text = "先装上授权工具并打开它，回来点「去授权」。",
+                                        text = "银行短信、付款通知都能认出来，不用一直开着辅助功能。",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                                }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text("开启深度识别", style = MaterialTheme.typography.bodyMedium)
+    
+                                    StatusLine(
+                                        text = when {
+                                            !ready && !state.privilegedEnabled -> "尚未开启 · 还没拿到系统授权"
+                                            !ready -> "已经打开，但还没拿到系统授权"
+                                            !state.privilegedEnabled -> "授权好了，还没打开开关"
+                                            else -> "正在工作：付款通知会自动变成账目"
+                                        },
+                                        positive = ready && state.privilegedEnabled,
+                                        actionLabel = if (!ready) "去授权" else "马上扫一遍",
+                                        onAction = {
+                                            if (!ready) {
+                                                viewModel.requestShizukuPermission()
+                                            } else {
+                                                viewModel.scanPrivilegedNotificationsNow()
+                                            }
+                                        },
+                                    )
+    
+                                    if (!ready) {
                                         Text(
-                                            text = "打开后才去读付款通知，关掉就完全不动。",
-                                            style = MaterialTheme.typography.labelSmall,
+                                            text = "先装上授权工具并打开它，回来点「去授权」。",
+                                            style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
-                                    Switch(
-                                        checked = state.privilegedEnabled,
-                                        onCheckedChange = viewModel::setPrivilegedEnabled,
-                                    )
-                                }
-
-                                Text(
-                                    text = "授权方式：" + when (state.privilegedMode) {
-                                        PrivilegedMode.AUTO -> "自动挑选（哪种能用就用哪种）"
-                                        PrivilegedMode.SHIZUKU -> "你指定了授权工具一"
-                                        PrivilegedMode.ROOT -> "你指定了授权工具二"
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Disclosure(collapsedLabel = "想自己指定授权方式？点开看看") {
-                                    Text(
-                                        text = "不确定就选自动，本应用会自己挑能用的那一种。",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    FlowRow(
+    
+                                    Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(0.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        PrivilegedModeChip(
-                                            label = "自动选择",
-                                            selected = state.privilegedMode == PrivilegedMode.AUTO,
-                                            onClick = { viewModel.setPrivilegedMode(PrivilegedMode.AUTO) },
-                                        )
-                                        PrivilegedModeChip(
-                                            label = "Shizuku",
-                                            selected = state.privilegedMode == PrivilegedMode.SHIZUKU,
-                                            onClick = { viewModel.setPrivilegedMode(PrivilegedMode.SHIZUKU) },
-                                        )
-                                        PrivilegedModeChip(
-                                            label = "Root",
-                                            selected = state.privilegedMode == PrivilegedMode.ROOT,
-                                            onClick = { viewModel.setPrivilegedMode(PrivilegedMode.ROOT) },
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("开启深度识别", style = MaterialTheme.typography.bodyMedium)
+                                            Text(
+                                                text = "打开后才去读付款通知，关掉就完全不动。",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        Switch(
+                                            checked = state.privilegedEnabled,
+                                            onCheckedChange = viewModel::setPrivilegedEnabled,
                                         )
                                     }
+    
+                                    Text(
+                                        text = "授权方式：" + when (state.privilegedMode) {
+                                            PrivilegedMode.AUTO -> "自动挑选（哪种能用就用哪种）"
+                                            PrivilegedMode.SHIZUKU -> "你指定了授权工具一"
+                                            PrivilegedMode.ROOT -> "你指定了授权工具二"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Disclosure(collapsedLabel = "想自己指定授权方式？点开看看") {
+                                        Text(
+                                            text = "不确定就选自动，本应用会自己挑能用的那一种。",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        FlowRow(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(0.dp),
+                                        ) {
+                                            PrivilegedModeChip(
+                                                label = "自动选择",
+                                                selected = state.privilegedMode == PrivilegedMode.AUTO,
+                                                onClick = { viewModel.setPrivilegedMode(PrivilegedMode.AUTO) },
+                                            )
+                                            PrivilegedModeChip(
+                                                label = "Shizuku",
+                                                selected = state.privilegedMode == PrivilegedMode.SHIZUKU,
+                                                onClick = { viewModel.setPrivilegedMode(PrivilegedMode.SHIZUKU) },
+                                            )
+                                            PrivilegedModeChip(
+                                                label = "Root",
+                                                selected = state.privilegedMode == PrivilegedMode.ROOT,
+                                                onClick = { viewModel.setPrivilegedMode(PrivilegedMode.ROOT) },
+                                            )
+                                        }
+                                    }
+    
+                                    InlineHint(
+                                        text = "不确定能不能用？可以拿一条示例银行短信试一下。",
+                                        actionLabel = "试一笔",
+                                        onAction = viewModel::simulatePrivilegedBankCapture,
+                                    )
+    
+                                    DiagnosticsDisclosure(state.diagnostic)
                                 }
-
-                                InlineHint(
-                                    text = "不确定能不能用？可以拿一条示例银行短信试一下。",
-                                    actionLabel = "试一笔",
-                                    onAction = viewModel::simulatePrivilegedBankCapture,
-                                )
-
-                                DiagnosticsDisclosure(state.diagnostic)
                             }
                         }
 
-                        item(key = "rules_card") {
-                            SectionCard(
-                                icon = Icons.Rounded.Description,
-                                title = "自动归类规则",
-                                subtitle = "自己定：看到哪些字，就归到哪个分类",
-                                trailing = {
-                                    IconButton(onClick = { showNewRuleDialog = true }) {
-                                        Icon(Icons.Rounded.Add, contentDescription = "新建规则")
-                                    }
-                                },
-                            ) {
-                                Text(
-                                    text = "常见的商家名称本来就会自动猜分类，自己加一条可以盖过它们。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-
-                                if (state.rules.isEmpty()) {
-                                    InlineHint(
-                                        text = "还没有自己的规则。不加也能用，系统会帮你猜。",
-                                        actionLabel = "新建一条规则",
-                                        onAction = { showNewRuleDialog = true },
+                        if (landing.drawsBlock(AutomationSection.RULES, AutomationBlock.Rules.CATEGORY)) {
+                            item(key = "rules_card") {
+                                SectionCard(
+                                    icon = Icons.Rounded.Description,
+                                    title = "自动归类规则",
+                                    subtitle = "自己定：看到哪些字，就归到哪个分类",
+                                    trailing = {
+                                        IconButton(onClick = { showNewRuleDialog = true }) {
+                                            Icon(Icons.Rounded.Add, contentDescription = "新建规则")
+                                        }
+                                    },
+                                ) {
+                                    Text(
+                                        text = "常见的商家名称本来就会自动猜分类，自己加一条可以盖过它们。",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                                } else {
-                                    state.rules.forEach { rule ->
-                                        val catName = state.categories
-                                            .firstOrNull { it.id == rule.targetCategoryId }?.name
-                                        HorizontalDivider()
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = rule.name,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    fontWeight = FontWeight.Medium,
+    
+                                    if (state.rules.isEmpty()) {
+                                        InlineHint(
+                                            text = "还没有自己的规则。不加也能用，系统会帮你猜。",
+                                            actionLabel = "新建一条规则",
+                                            onAction = { showNewRuleDialog = true },
+                                        )
+                                    } else {
+                                        state.rules.forEach { rule ->
+                                            val catName = state.categories
+                                                .firstOrNull { it.id == rule.targetCategoryId }?.name
+                                            HorizontalDivider()
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = rule.name,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.Medium,
+                                                    )
+                                                    Text(
+                                                        text = "备注里出现「${rule.keywordRegex}」时" +
+                                                            (catName?.let { "，记到 $it" } ?: "，自动归类"),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
+                                                Switch(
+                                                    checked = rule.isEnabled,
+                                                    onCheckedChange = { viewModel.toggleRule(rule, it) },
                                                 )
-                                                Text(
-                                                    text = "备注里出现「${rule.keywordRegex}」时" +
-                                                        (catName?.let { "，记到 $it" } ?: "，自动归类"),
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
-                                            }
-                                            Switch(
-                                                checked = rule.isEnabled,
-                                                onCheckedChange = { viewModel.toggleRule(rule, it) },
-                                            )
-                                            IconButton(onClick = { viewModel.deleteRule(rule.id) }) {
-                                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除规则")
+                                                IconButton(onClick = { viewModel.deleteRule(rule.id) }) {
+                                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除规则")
+                                                }
                                             }
                                         }
                                     }
@@ -1003,7 +1007,7 @@ fun AutomationScreen(
                          * field. The intro sentence belongs to block 0 because it describes the network
                          * backup, not the offline file.
                          */
-                        if (landing.drawsBlock(AutomationSection.BACKUP, AutomationBackupBlock.NETWORK)) {
+                        if (landing.drawsBlock(AutomationSection.BACKUP, AutomationBlock.Backup.NETWORK)) {
                             item(key = "intro_cloud") {
                                 IntroCard(
                                     icon = Icons.Rounded.CloudSync,
@@ -1030,7 +1034,7 @@ fun AutomationScreen(
                             }
                         }
 
-                        if (landing.drawsBlock(AutomationSection.BACKUP, AutomationBackupBlock.OFFLINE)) {
+                        if (landing.drawsBlock(AutomationSection.BACKUP, AutomationBlock.Backup.OFFLINE)) {
                             item(key = "local_encrypted_card") {
                                 SectionCard(
                                     icon = Icons.Rounded.Lock,

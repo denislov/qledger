@@ -201,7 +201,7 @@ fun SettingsScreen(
                             icon = Icons.AutoMirrored.Rounded.Rule,
                             label = "自动分类",
                             modifier = Modifier.weight(1f),
-                            onClick = { onOpenAutomation(AutomationEntry.RULES) },
+                            onClick = { onOpenAutomation(AutomationEntry.CATEGORY) },
                         )
                     }
                     Row(modifier = Modifier.fillMaxWidth()) {
