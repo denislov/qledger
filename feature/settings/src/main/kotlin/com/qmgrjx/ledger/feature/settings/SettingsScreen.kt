@@ -260,8 +260,8 @@ fun SettingsScreen(
                 MenuDivider()
                 MenuRowItem(
                     icon = Icons.Rounded.SwapVert,
-                    title = "导入微信 / 支付宝账单",
-                    subtitle = "自动去重，重复的账不会记两遍",
+                    title = "导入账单",
+                    subtitle = "微信、支付宝、一木导出的表格都能读，重复不会记两遍",
                     onClick = { onOpenAutomation(AutomationEntry.IMPORT) },
                 )
             }
