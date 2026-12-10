@@ -97,6 +97,9 @@ import com.qmgrjx.ledger.core.capture.bill.payerlessGroups
 import com.qmgrjx.ledger.core.capture.privileged.PrivilegedMode
 import com.qmgrjx.ledger.core.model.Account
 import com.qmgrjx.ledger.core.model.AccountType
+import com.qmgrjx.ledger.core.model.AutomationBackupBlock
+import com.qmgrjx.ledger.core.model.AutomationLanding
+import com.qmgrjx.ledger.core.model.AutomationSection
 import com.qmgrjx.ledger.core.model.FlowType
 import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.PendingDraft
@@ -118,12 +121,18 @@ import java.time.format.DateTimeFormatter
  * gets. Technical names never appear in body copy, card summaries or the main flow: they live
  * inside a 详情 block the user chooses to open, next to a sentence saying what that thing is and
  * why it is needed. Raw diagnostics sit there too, never inline.
+ *
+ * Entered two ways, and the difference is what the user asked for — see [AutomationLanding]. From
+ * a settings row that names one job, the section chips are not drawn: the user picked that job, and
+ * a row of three other jobs on top of it invites them to wander off it. The title then says which
+ * job is on screen — the settings row's own words, not a re-labelling of the section, because two
+ * rows can open the same section and each should see its own words back.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AutomationScreen(
     onBack: () -> Unit,
-    initialTab: Int = 0,
+    landing: AutomationLanding = AutomationLanding.Sections,
     modifier: Modifier = Modifier,
     viewModel: AutomationViewModel = hiltViewModel(),
 ) {
@@ -133,7 +142,19 @@ fun AutomationScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     // 0 = 待确认 (AI 记账 + 待确认队列), 1 = 导入导出, 2 = 自动规则, 3 = 云端备份
-    var activeTab by remember { mutableStateOf(initialTab.coerceIn(0, 3)) }
+    var activeTab by remember {
+        mutableStateOf(
+            when (landing) {
+                AutomationLanding.Sections -> 0
+                is AutomationLanding.FromSettings -> landing.entry.section.ordinal
+            },
+        )
+    }
+    /*
+     * Whether the chips are drawn. Deliberately not a second piece of state: it is a property of
+     * the request the screen was opened with, and it must not change while the screen is open.
+     */
+    val showsSectionChips = landing.showsSectionChips
     var aiPrompt by remember { mutableStateOf("") }
     var showAiConfigDialog by remember { mutableStateOf(false) }
     var showNewRuleDialog by remember { mutableStateOf(false) }
@@ -291,7 +312,19 @@ fun AutomationScreen(
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
                     }
                 },
-                title = { Text("自动记账", fontWeight = FontWeight.SemiBold) },
+                title = {
+                    /*
+                     * Always the name of what is on screen. In the whole-area form that is the
+                     * area's name; in the one-job form it is the job the user pressed — and it
+                     * follows `activeTab`, because 「去开启自动记录」 on 待确认 moves to 自动规则 by
+                     * itself, and a title still naming the row they came in through would then be
+                     * pointing at a section they are no longer looking at.
+                     */
+                    Text(
+                        text = landing.titleFor(AutomationSection.ofOrdinal(activeTab)),
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                },
             )
         },
     ) { innerPadding ->
@@ -312,41 +345,43 @@ fun AutomationScreen(
             }
 
             // Wrap instead of scrolling sideways: at a large font size the row simply gets taller.
-            FlowRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(0.dp),
-            ) {
-                TabChip(
-                    icon = Icons.Rounded.TaskAlt,
-                    label = if (state.pendingDrafts.isNotEmpty()) {
-                        "待确认 ${state.pendingDrafts.size}"
-                    } else {
-                        "待确认"
-                    },
-                    selected = activeTab == 0,
-                    onClick = { activeTab = 0 },
-                )
-                TabChip(
-                    icon = Icons.Rounded.Description,
-                    label = "导入导出",
-                    selected = activeTab == 1,
-                    onClick = { activeTab = 1 },
-                )
-                TabChip(
-                    icon = Icons.Rounded.AutoMode,
-                    label = "自动规则",
-                    selected = activeTab == 2,
-                    onClick = { activeTab = 2 },
-                )
-                TabChip(
-                    icon = Icons.Rounded.CloudSync,
-                    label = "云端备份",
-                    selected = activeTab == 3,
-                    onClick = { activeTab = 3 },
-                )
+            if (showsSectionChips) {
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
+                ) {
+                    TabChip(
+                        icon = Icons.Rounded.TaskAlt,
+                        label = if (state.pendingDrafts.isNotEmpty()) {
+                            "待确认 ${state.pendingDrafts.size}"
+                        } else {
+                            "待确认"
+                        },
+                        selected = activeTab == 0,
+                        onClick = { activeTab = 0 },
+                    )
+                    TabChip(
+                        icon = Icons.Rounded.Description,
+                        label = "导入导出",
+                        selected = activeTab == 1,
+                        onClick = { activeTab = 1 },
+                    )
+                    TabChip(
+                        icon = Icons.Rounded.AutoMode,
+                        label = "自动规则",
+                        selected = activeTab == 2,
+                        onClick = { activeTab = 2 },
+                    )
+                    TabChip(
+                        icon = Icons.Rounded.CloudSync,
+                        label = "云端备份",
+                        selected = activeTab == 3,
+                        onClick = { activeTab = 3 },
+                    )
+                }
             }
 
             LazyColumn(
@@ -961,74 +996,85 @@ fun AutomationScreen(
 
                     // ---------- 3 · 云端备份 ----------
                     3 -> {
-                        item(key = "intro_cloud") {
-                            IntroCard(
-                                icon = Icons.Rounded.CloudSync,
-                                text = "把账本加密备份到你自己的网盘。",
-                            )
+                        /*
+                         * Drawn per block, not filtered by scroll position: 「云端备份」 is block 0 and
+                         * 「换机备份」 is block 1 (see [AutomationEntry.block]). Each draws its own sentence
+                         * and its own form, so a user asking for an offline file never sees a 网盘地址
+                         * field. The intro sentence belongs to block 0 because it describes the network
+                         * backup, not the offline file.
+                         */
+                        if (landing.drawsBlock(AutomationSection.BACKUP, AutomationBackupBlock.NETWORK)) {
+                            item(key = "intro_cloud") {
+                                IntroCard(
+                                    icon = Icons.Rounded.CloudSync,
+                                    text = "把账本加密备份到你自己的网盘。",
+                                )
+                            }
+
+                            item(key = "cloud_card") {
+                                WebDavBackupCard(
+                                    initialConfig = state.webDavConfig,
+                                    remoteManifest = state.remoteManifest,
+                                    manifestError = state.remoteManifestError,
+                                    isBusy = state.isBusy,
+                                    diagnostic = state.diagnostic,
+                                    onSave = viewModel::saveWebDavConfig,
+                                    onTest = viewModel::testWebDav,
+                                    onFetchManifest = viewModel::fetchRemoteManifest,
+                                    onBackup = viewModel::backupToWebDav,
+                                    onRestore = { config ->
+                                        pendingRestoreConfig = config
+                                        showRestoreConfirm = true
+                                    },
+                                )
+                            }
                         }
 
-                        item(key = "cloud_card") {
-                            WebDavBackupCard(
-                                initialConfig = state.webDavConfig,
-                                remoteManifest = state.remoteManifest,
-                                manifestError = state.remoteManifestError,
-                                isBusy = state.isBusy,
-                                diagnostic = state.diagnostic,
-                                onSave = viewModel::saveWebDavConfig,
-                                onTest = viewModel::testWebDav,
-                                onFetchManifest = viewModel::fetchRemoteManifest,
-                                onBackup = viewModel::backupToWebDav,
-                                onRestore = { config ->
-                                    pendingRestoreConfig = config
-                                    showRestoreConfirm = true
-                                },
-                            )
-                        }
-
-                        item(key = "local_encrypted_card") {
-                            SectionCard(
-                                icon = Icons.Rounded.Lock,
-                                title = "换机备份",
-                                subtitle = "不用联网，在本机生成一个加密文件",
-                            ) {
-                                Text(
-                                    text = "生成一个加密文件，拷到新手机后用同一个密码恢复。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                OutlinedTextField(
-                                    value = localEncPassphrase,
-                                    onValueChange = { localEncPassphrase = it },
-                                    label = { Text("备份密码（至少 4 位）") },
-                                    supportingText = { Text("这个密码忘了，备份文件就打不开") },
-                                    visualTransformation = PasswordVisualTransformation(),
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                                if (localEncPassphrase.isEmpty()) {
-                                    InlineHint(text = "先设一个密码，才能生成备份文件。")
-                                }
-                                FlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                        if (landing.drawsBlock(AutomationSection.BACKUP, AutomationBackupBlock.OFFLINE)) {
+                            item(key = "local_encrypted_card") {
+                                SectionCard(
+                                    icon = Icons.Rounded.Lock,
+                                    title = "换机备份",
+                                    subtitle = "不用联网，在本机生成一个加密文件",
                                 ) {
-                                    FilledTonalButton(
-                                        enabled = localEncPassphrase.length >= 4 && !state.isBusy,
-                                        onClick = { localEncExporter.launch("账本备份.enc") },
-                                    ) {
-                                        Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("保存备份文件")
+                                    Text(
+                                        text = "生成一个加密文件，拷到新手机后用同一个密码恢复。",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    OutlinedTextField(
+                                        value = localEncPassphrase,
+                                        onValueChange = { localEncPassphrase = it },
+                                        label = { Text("备份密码（至少 4 位）") },
+                                        supportingText = { Text("这个密码忘了，备份文件就打不开") },
+                                        visualTransformation = PasswordVisualTransformation(),
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    if (localEncPassphrase.isEmpty()) {
+                                        InlineHint(text = "先设一个密码，才能生成备份文件。")
                                     }
-                                    OutlinedButton(
-                                        enabled = localEncPassphrase.length >= 4 && !state.isBusy,
-                                        onClick = { localEncImporter.launch(arrayOf("*/*")) },
+                                    FlowRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("从文件恢复")
+                                        FilledTonalButton(
+                                            enabled = localEncPassphrase.length >= 4 && !state.isBusy,
+                                            onClick = { localEncExporter.launch("账本备份.enc") },
+                                        ) {
+                                            Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("保存备份文件")
+                                        }
+                                        OutlinedButton(
+                                            enabled = localEncPassphrase.length >= 4 && !state.isBusy,
+                                            onClick = { localEncImporter.launch(arrayOf("*/*")) },
+                                        ) {
+                                            Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("从文件恢复")
+                                        }
                                     }
                                 }
                             }

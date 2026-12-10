@@ -56,6 +56,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.qmgrjx.ledger.core.model.AutomationEntry
 import com.qmgrjx.ledger.core.model.CurrencyCatalog
 
 enum class SettingsSubPage {
@@ -75,7 +76,7 @@ enum class SettingsSubPage {
  */
 @Composable
 fun SettingsScreen(
-    onOpenAutomation: (Int) -> Unit = {},
+    onOpenAutomation: (AutomationEntry) -> Unit = {},
     onOpenSubPage: (SettingsSubPage) -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: SettingsViewModel = hiltViewModel(),
@@ -182,7 +183,7 @@ fun SettingsScreen(
                             icon = Icons.Rounded.AutoMode,
                             label = "自动记账",
                             modifier = Modifier.weight(1f),
-                            onClick = { onOpenAutomation(2) },
+                            onClick = { onOpenAutomation(AutomationEntry.RULES) },
                         )
                         GridShortcutItem(
                             icon = Icons.Rounded.EventRepeat,
@@ -194,13 +195,13 @@ fun SettingsScreen(
                             icon = Icons.Rounded.AutoAwesome,
                             label = "AI 记账",
                             modifier = Modifier.weight(1f),
-                            onClick = { onOpenAutomation(0) },
+                            onClick = { onOpenAutomation(AutomationEntry.AI) },
                         )
                         GridShortcutItem(
                             icon = Icons.AutoMirrored.Rounded.Rule,
                             label = "自动分类",
                             modifier = Modifier.weight(1f),
-                            onClick = { onOpenAutomation(2) },
+                            onClick = { onOpenAutomation(AutomationEntry.RULES) },
                         )
                     }
                     Row(modifier = Modifier.fillMaxWidth()) {
@@ -246,7 +247,7 @@ fun SettingsScreen(
                     },
                     techNote = "备份文件在网盘里也是加了密码的，别人打不开",
                     trailingText = if (backupConfigured) "已开启" else "未开启",
-                    onClick = { onOpenAutomation(3) },
+                    onClick = { onOpenAutomation(AutomationEntry.CLOUD) },
                 )
                 MenuDivider()
                 MenuRowItem(
@@ -254,14 +255,14 @@ fun SettingsScreen(
                     title = "换机备份",
                     subtitle = "导出一个加密文件，换手机时原样还原",
                     techNote = "文件加了密码，只有你能打开",
-                    onClick = { onOpenAutomation(3) },
+                    onClick = { onOpenAutomation(AutomationEntry.MIGRATE) },
                 )
                 MenuDivider()
                 MenuRowItem(
                     icon = Icons.Rounded.SwapVert,
                     title = "导入微信 / 支付宝账单",
                     subtitle = "自动去重，重复的账不会记两遍",
-                    onClick = { onOpenAutomation(1) },
+                    onClick = { onOpenAutomation(AutomationEntry.IMPORT) },
                 )
             }
         }

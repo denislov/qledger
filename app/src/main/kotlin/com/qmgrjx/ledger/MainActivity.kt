@@ -84,6 +84,9 @@ import com.qmgrjx.ledger.core.model.UserPreferences
 import com.qmgrjx.ledger.core.security.BiometricAuthHelper
 import com.qmgrjx.ledger.core.security.CryptoBox
 import com.qmgrjx.ledger.core.ui.components.QLedgerBottomBar
+import com.qmgrjx.ledger.core.model.AutomationEntry
+import com.qmgrjx.ledger.core.model.AutomationLanding
+import com.qmgrjx.ledger.core.model.AutomationSection
 import com.qmgrjx.ledger.core.ui.components.QLedgerTab
 import com.qmgrjx.ledger.core.ui.theme.QLedgerTheme
 import com.qmgrjx.ledger.core.ui.theme.resolveDarkTheme
@@ -105,7 +108,7 @@ import javax.inject.Inject
 // and account/{accountId} are reachable from widgets, shortcuts and notification taps.
 private const val ROUTE_EDITOR = "editor?txId={txId}&accountId={accountId}"
 private const val ROUTE_INVESTMENT = "investment"
-private const val ROUTE_AUTOMATION = "automation?tab={tab}"
+private const val ROUTE_AUTOMATION = "automation?tab={tab}&entry={entry}"
 private const val ROUTE_SETTINGS_SUB = "settings_sub/{page}"
 private const val ROUTE_ACCOUNT_DETAIL = "account/{accountId}"
 
@@ -529,7 +532,9 @@ private fun QLedgerRoot(
                 onConsumedPendingRoute()
             }
             "automation" -> {
-                navController.navigate("automation?tab=0")
+                // The shortcut and the capture notification both mean "the automation area",
+                // and neither names one job: both land on the whole thing, chips included.
+                navController.navigate("automation?tab=0&entry=")
                 onConsumedPendingRoute()
             }
             "investment" -> {
@@ -626,7 +631,11 @@ private fun QLedgerRoot(
             }
             composable(QLedgerTab.SETTINGS.route) {
                 SettingsScreen(
-                    onOpenAutomation = { tab -> navController.navigate("automation?tab=$tab") },
+                    onOpenAutomation = { row ->
+                        // `entry=`: the user pressed the row that names this job, so the screen must
+                        // not open with three other jobs on top of it.
+                        navController.navigate("automation?tab=${row.section.ordinal}&entry=${row.name}")
+                    },
                     onOpenSubPage = { page -> navController.navigate("settings_sub/${page.name}") },
                 )
             }
@@ -652,6 +661,10 @@ private fun QLedgerRoot(
                         type = NavType.IntType
                         defaultValue = 0
                     },
+                    navArgument("entry") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    },
                 ),
                 enterTransition = { detailEnter() },
                 exitTransition = { detailExit() },
@@ -659,8 +672,17 @@ private fun QLedgerRoot(
                 popExitTransition = { detailPopExit() },
             ) { entry ->
                 val tab = entry.arguments?.getInt("tab") ?: 0
+                /*
+                 * An entry name means the settings list sent us, so the user asked for one job by
+                 * name. Anything else (the launcher shortcut, the capture notification, a route
+                 * written before this existed) means the automation area as a whole.
+                 */
+                val row = entry.arguments?.getString("entry").orEmpty()
+                val fromSettings = AutomationEntry.entries.firstOrNull { it.name == row }
                 AutomationScreen(
-                    initialTab = tab,
+                    landing = fromSettings
+                        ?.let { AutomationLanding.FromSettings(it) }
+                        ?: AutomationLanding.Sections,
                     onBack = { navController.popBackStack() },
                 )
             }
