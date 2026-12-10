@@ -616,7 +616,7 @@ fun AssetsScreen(
             ) {
                 Text("已归档账户", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text(
-                    text = "归档的账户不再计入净资产，历史记录都还在。恢复后它会回到原来的分组里。",
+                    text = "归档的账户不计入净资产，流水都还在，恢复后回到原分组。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -684,7 +684,7 @@ fun AssetsScreen(
                 Text("待报销单据 (${state.pendingReimbursements.size})", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 if (state.pendingReimbursements.isEmpty()) {
                     Text(
-                        text = "还没有垫付记录。记支出时打开「标记报销」，垫付的钱就会归到这里。",
+                        text = "还没有垫付记录。记支出时打开「标记报销」就会到这里。",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -741,7 +741,7 @@ fun AssetsScreen(
                 }
                 if (state.debts.isEmpty()) {
                     Text(
-                        text = "还没有借贷往来。朋友间借钱、向机构借款，都可以记在这里，剩余多少一目了然。",
+                        text = "还没有借贷。朋友间借钱、向机构借款都记在这里。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
