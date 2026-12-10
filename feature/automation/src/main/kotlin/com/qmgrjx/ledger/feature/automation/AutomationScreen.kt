@@ -1936,7 +1936,7 @@ private fun ImportResultNotes() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = "放款到银行卡、取现这类操作，收入会算高，净资产不受影响。",
+                text = "放款到银行卡、取现，收入会算高，净资产不受影响。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
