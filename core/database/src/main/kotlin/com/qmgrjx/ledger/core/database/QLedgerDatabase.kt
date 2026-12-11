@@ -14,6 +14,7 @@ import com.qmgrjx.ledger.core.database.dao.FxRateDao
 import com.qmgrjx.ledger.core.database.dao.HoldingDao
 import com.qmgrjx.ledger.core.database.dao.InstallmentPlanDao
 import com.qmgrjx.ledger.core.database.dao.LedgerDao
+import com.qmgrjx.ledger.core.database.dao.LoanPlanDao
 import com.qmgrjx.ledger.core.database.dao.NetWorthSnapshotDao
 import com.qmgrjx.ledger.core.database.dao.PendingDraftDao
 import com.qmgrjx.ledger.core.database.dao.RecurringRuleDao
@@ -29,6 +30,9 @@ import com.qmgrjx.ledger.core.database.entity.FxRateEntity
 import com.qmgrjx.ledger.core.database.entity.HoldingEntity
 import com.qmgrjx.ledger.core.database.entity.InstallmentPlanEntity
 import com.qmgrjx.ledger.core.database.entity.LedgerEntity
+import com.qmgrjx.ledger.core.database.entity.LoanPlanAllocationEntity
+import com.qmgrjx.ledger.core.database.entity.LoanPlanPeriodEntity
+import com.qmgrjx.ledger.core.database.entity.LoanPlanRevisionEntity
 import com.qmgrjx.ledger.core.database.entity.NetWorthSnapshotEntity
 import com.qmgrjx.ledger.core.database.entity.PendingDraftEntity
 import com.qmgrjx.ledger.core.database.entity.RecurringRuleEntity
@@ -68,8 +72,11 @@ annotation class SeedDemoData
         AutoCaptureRuleEntity::class,
         PendingDraftEntity::class,
         TransactionFtsEntity::class,
+        LoanPlanRevisionEntity::class,
+        LoanPlanPeriodEntity::class,
+        LoanPlanAllocationEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = true,
 )
 abstract class QLedgerDatabase : RoomDatabase() {
@@ -87,8 +94,50 @@ abstract class QLedgerDatabase : RoomDatabase() {
     abstract fun installmentPlanDao(): InstallmentPlanDao
     abstract fun autoCaptureRuleDao(): AutoCaptureRuleDao
     abstract fun pendingDraftDao(): PendingDraftDao
+    abstract fun loanPlanDao(): LoanPlanDao
 
     companion object {
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `loan_plan_revisions` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `accountId` INTEGER NOT NULL,
+                        `effectiveEpochDay` INTEGER NOT NULL, `change` TEXT NOT NULL, `method` TEXT NOT NULL,
+                        `openingPrincipalScaled` INTEGER NOT NULL, `firstDueEpochDay` INTEGER NOT NULL,
+                        `paymentDay` INTEGER NOT NULL, `periodCount` INTEGER NOT NULL,
+                        `annualRatePercent` TEXT NOT NULL, `recurringFeeScaled` INTEGER NOT NULL,
+                        FOREIGN KEY(`accountId`) REFERENCES `accounts`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_loan_plan_revisions_accountId` ON `loan_plan_revisions` (`accountId`)")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `loan_plan_periods` (
+                        `revisionId` INTEGER NOT NULL, `number` INTEGER NOT NULL, `dueEpochDay` INTEGER NOT NULL,
+                        `principalScaled` INTEGER NOT NULL, `interestScaled` INTEGER NOT NULL, `feeScaled` INTEGER NOT NULL,
+                        `interestCreditScaled` INTEGER NOT NULL, `feeCreditScaled` INTEGER NOT NULL,
+                        PRIMARY KEY(`revisionId`, `number`),
+                        FOREIGN KEY(`revisionId`) REFERENCES `loan_plan_revisions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `loan_plan_allocations` (
+                        `transactionId` INTEGER NOT NULL, `revisionId` INTEGER NOT NULL, `periodNumber` INTEGER NOT NULL,
+                        `postedEpochDay` INTEGER NOT NULL, `principalScaled` INTEGER NOT NULL, `interestScaled` INTEGER NOT NULL,
+                        `feeScaled` INTEGER NOT NULL, PRIMARY KEY(`transactionId`, `revisionId`, `periodNumber`),
+                        FOREIGN KEY(`transactionId`) REFERENCES `transactions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(`revisionId`) REFERENCES `loan_plan_revisions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_loan_plan_allocations_revisionId` ON `loan_plan_allocations` (`revisionId`)")
+            }
+        }
+
         val MIGRATION_8_9 = object : Migration(8, 9) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(

@@ -18,6 +18,7 @@ import com.qmgrjx.ledger.core.model.DebtRecord
 import com.qmgrjx.ledger.core.model.DebtStatus
 import com.qmgrjx.ledger.core.model.Holding
 import com.qmgrjx.ledger.core.model.InstallmentPlan
+import com.qmgrjx.ledger.core.model.LoanPrepayment
 import com.qmgrjx.ledger.core.model.MarketType
 import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.NetWorthSnapshot
@@ -43,6 +44,7 @@ import kotlinx.coroutines.flow.map
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
+import java.time.Instant
 import java.time.ZoneId
 import java.time.YearMonth
 import java.util.UUID
@@ -64,6 +66,7 @@ class Phase2FinanceEngine @Inject constructor(
     private val prefsRepo: UserPreferencesRepository,
     private val fxRateProvider: FxRateProvider,
     private val quoteRouter: QuoteRouter,
+    private val loanPlans: LoanPlanEngine = LoanPlanEngine(db),
 ) {
     // --- Observations ---
 
@@ -172,31 +175,42 @@ class Phase2FinanceEngine @Inject constructor(
         amounts: RepaymentAmounts,
         ledgerId: Long,
         requestId: String,
+        prepayment: LoanPrepayment? = null,
+        occurredAtMs: Long = System.currentTimeMillis(),
     ) = db.withTransaction {
         val amount = amounts.principal
-        require(amount.isPositive && !amounts.interest.isNegative && !amounts.fee.isNegative) { "请检查还款金额" }
+        require(!amount.isNegative && !amounts.interest.isNegative && !amounts.fee.isNegative && amounts.total.isPositive) { "请检查还款金额" }
         val dedupHash = "credit-repayment:$creditCardAccountId:$requestId"
         if (db.transactionDao().countByDedupHash(dedupHash) > 0) return@withTransaction
         val from = checkNotNull(db.accountDao().getById(fromAccountId)?.toDomain()) { "付款账户已不存在" }
         val card = checkNotNull(db.accountDao().getById(creditCardAccountId)?.toDomain()) { "还款账户已不存在" }
         require(!from.type.isLiability && card.type.hasStatementCycle) { "请选择可用于还款的账户" }
         val rates = db.fxRateDao().getAllOnce().map { it.toDomain() }
-        val targetAmount = FxConverter.convert(amount, from.currencyCode, card.currencyCode, rates)
-        require(targetAmount.isPositive) { "折算后的本金须大于 0" }
-        if (card.type.editingFields.loan) {
-            require(card.balance.isNegative && targetAmount <= card.balance.abs()) { "偿还本金不能超过当前贷款欠款" }
+        fun inLoanCurrency(value: Money) = FxConverter.convert(value, from.currencyCode, card.currencyCode, rates)
+        val targetAmount = inLoanCurrency(amount)
+        require(!amount.isPositive || targetAmount.isPositive) { "折算后的本金须大于 0" }
+        val loan = card.type.editingFields.loan
+        if (loan) {
+            val debt = if (card.balance.isNegative) card.balance.abs() else Money.ZERO
+            require(targetAmount <= debt) { "偿还本金不能超过当前贷款欠款" }
         } else {
-            require(amounts.interest.isZero && amounts.fee.isZero) { "利息和费用仅适用于贷款还款" }
+            require(targetAmount.isPositive && amounts.interest.isZero && amounts.fee.isZero && prepayment == null) {
+                "信用还款需要填写还款金额"
+            }
         }
         val postingLedger = ledgerEngine.postingLedgerId(card.id, ledgerId)
-        val now = System.currentTimeMillis()
         val repayment = ledgerEngine.saveTransaction(
             Transaction(
                 ledgerId = postingLedger, type = TransactionType.REPAYMENT, accountId = from.id,
                 targetAccountId = card.id, originalAmount = amount, originalCurrency = from.currencyCode,
                 exchangeRate = FxConverter.resolveRate(from.currencyCode, card.currencyCode, rates).stripTrailingZeros().toPlainString(),
                 accountAmount = amount, targetAmount = targetAmount, feeAmount = amounts.fee,
-                occurredAtEpochMs = now, note = if (card.type.editingFields.loan) "偿还贷款本金" else "信用还款",
+                occurredAtEpochMs = occurredAtMs, note = when {
+                    prepayment != null -> "提前偿还贷款本金"
+                    loan && targetAmount.isZero -> "结算贷款利息或费用"
+                    loan -> "偿还贷款本金"
+                    else -> "信用还款"
+                },
                 dedupHash = dedupHash,
             ),
         )
@@ -205,10 +219,15 @@ class Phase2FinanceEngine @Inject constructor(
                 Transaction(
                     ledgerId = postingLedger, type = TransactionType.EXPENSE, accountId = from.id,
                     originalAmount = amounts.interest, originalCurrency = from.currencyCode, accountAmount = amounts.interest,
-                    occurredAtEpochMs = now, note = "贷款利息 · ${card.name}", linkedTransactionId = repayment,
+                    occurredAtEpochMs = occurredAtMs, note = "贷款利息 · ${card.name}", linkedTransactionId = repayment,
                     dedupHash = "$dedupHash:interest",
                 ),
             )
+        }
+        if (loan) {
+            val postedOn = Instant.ofEpochMilli(occurredAtMs).atZone(ZoneId.systemDefault()).toLocalDate()
+            loanPlans.recordPayment(card, repayment, RepaymentAmounts(targetAmount, inLoanCurrency(amounts.interest), inLoanCurrency(amounts.fee)),
+                postedOn, prepayment)
         }
         captureTodayNetWorthSnapshot()
     }

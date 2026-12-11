@@ -104,6 +104,7 @@ fun AccountLedgerScreen(
     onBack: () -> Unit,
     onEditTransaction: (Long) -> Unit,
     onEditAccount: (Long) -> Unit,
+    onOpenLoanPlan: (Long) -> Unit,
     onOpenStatistics: (Long, AccountActivitySelection) -> Unit,
     // Optional and trailing so the default keeps working for any caller that has no account in
     // hand. Passing the id here is what makes 记账 open the editor already on this account.
@@ -358,74 +359,78 @@ fun AccountLedgerScreen(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = account?.type?.billTitleZh ?: "本期账单",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Text(
-                                    // Not 已还清 when nothing was billed but a balance exists:
-                                    // an imported account carries its debt in the balance and
-                                    // never produces a cycle, so claiming a payment is a lie.
-                                    text = when {
-                                        bill.billedDueAmount.isPositive && bill.daysUntilDue > 0 -> "最早 ${bill.daysUntilDue} 天后到期"
-                                        bill.billedDueAmount.isPositive && bill.daysUntilDue == 0L -> "最早今天到期"
-                                        bill.billedDueAmount.isPositive -> "最早已逾期 ${-bill.daysUntilDue} 天"
-                                        bill.unbilledAmount.isPositive -> "本期未出账"
-                                        bill.totalDebt.isPositive -> "本期无账单"
-                                        else -> "本期已还清"
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = when {
-                                        bill.billedDueAmount.isPositive && bill.daysUntilDue <= 0L ->
-                                            financeColors.expense
-                                        bill.billedDueAmount.isPositive -> MaterialTheme.colorScheme.primary
-                                        bill.billedDueAmount.isZero && !bill.totalDebt.isPositive -> financeColors.income
-                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    maxLines = 2,
-                                )
-                            }
-                            BillRow(
-                                "已出账待还",
-                                bill.billedDueAmount.format(state.currencyCode, hideAmount = state.hideAmounts),
-                            )
-                            BillRow(
-                                "未出账消费",
-                                bill.unbilledAmount.format(state.currencyCode, hideAmount = state.hideAmounts),
-                            )
-                            if (bill.unassignedDebt.isPositive) {
-                                BillRow("未归期欠款", bill.unassignedDebt.format(state.currencyCode, hideAmount = state.hideAmounts))
-                            }
-                            if (bill.overpayment.isPositive) {
-                                BillRow("溢缴金额", bill.overpayment.format(state.currencyCode, hideAmount = state.hideAmounts))
-                            }
-                            bill.loanRepayments?.let { totals ->
-                                BillRow("已入账本金还款", totals.principal.format(state.currencyCode, hideAmount = state.hideAmounts))
-                                for ((currency, costs) in totals.costsByCurrency) {
+                            val loanRepayments = bill.loanRepayments
+                            if (loanRepayments != null) {
+                                Text("贷款还款记录", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                BillRow("累计偿还本金", loanRepayments.principal.format(state.currencyCode, hideAmount = state.hideAmounts))
+                                for ((currency, costs) in loanRepayments.costsByCurrency) {
                                     if (costs.interest.isPositive) BillRow("已付利息 · $currency", costs.interest.format(currency, hideAmount = state.hideAmounts))
                                     if (costs.fee.isPositive) BillRow("已付手续费 · $currency", costs.fee.format(currency, hideAmount = state.hideAmounts))
                                 }
-                            }
-                            if (state.showsRevolvingLimit) {
+                                TextButton(onClick = { onOpenLoanPlan(bill.account.id) }) { Text("贷款计划") }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = account?.type?.billTitleZh ?: "本期账单",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        // Not 已还清 when nothing was billed but a balance exists:
+                                        // an imported account carries its debt in the balance and
+                                        // never produces a cycle, so claiming a payment is a lie.
+                                        text = when {
+                                            bill.billedDueAmount.isPositive && bill.daysUntilDue > 0 -> "最早 ${bill.daysUntilDue} 天后到期"
+                                            bill.billedDueAmount.isPositive && bill.daysUntilDue == 0L -> "最早今天到期"
+                                            bill.billedDueAmount.isPositive -> "最早已逾期 ${-bill.daysUntilDue} 天"
+                                            bill.unbilledAmount.isPositive -> "本期未出账"
+                                            bill.totalDebt.isPositive -> "本期无账单"
+                                            else -> "本期已还清"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = when {
+                                            bill.billedDueAmount.isPositive && bill.daysUntilDue <= 0L ->
+                                                financeColors.expense
+                                            bill.billedDueAmount.isPositive -> MaterialTheme.colorScheme.primary
+                                            bill.billedDueAmount.isZero && !bill.totalDebt.isPositive -> financeColors.income
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 2,
+                                    )
+                                }
                                 BillRow(
-                                    "可用额度",
-                                    bill.availableCredit.format(state.currencyCode, hideAmount = state.hideAmounts),
+                                    "已出账待还",
+                                    bill.billedDueAmount.format(state.currencyCode, hideAmount = state.hideAmounts),
                                 )
-                            }
-                            if (bill.billedDueAmount.isPositive) BillRow("最早还款日", bill.nextRepaymentDate.toString())
-                            if (state.showsMissingLimitHint) {
-                                Text(
-                                    text = "还没填这张卡的额度，填上就能看到可用额度还剩多少。",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                BillRow(
+                                    "未出账消费",
+                                    bill.unbilledAmount.format(state.currencyCode, hideAmount = state.hideAmounts),
                                 )
+                                if (bill.unassignedDebt.isPositive) {
+                                    BillRow("未归期欠款", bill.unassignedDebt.format(state.currencyCode, hideAmount = state.hideAmounts))
+                                }
+                                if (bill.overpayment.isPositive) {
+                                    BillRow("溢缴金额", bill.overpayment.format(state.currencyCode, hideAmount = state.hideAmounts))
+                                }
+                                if (state.showsRevolvingLimit) {
+                                    BillRow(
+                                        "可用额度",
+                                        bill.availableCredit.format(state.currencyCode, hideAmount = state.hideAmounts),
+                                    )
+                                }
+                                if (bill.billedDueAmount.isPositive) BillRow("最早还款日", bill.nextRepaymentDate.toString())
+                                if (state.showsMissingLimitHint) {
+                                    Text(
+                                        text = "还没填这张卡的额度，填上就能看到可用额度还剩多少。",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                     }
@@ -880,7 +885,7 @@ internal fun RepayDialog(
     }
     var interestInput by rememberSaveable(account.id) { mutableStateOf("") }
     var feeInput by rememberSaveable(account.id) { mutableStateOf("") }
-    val amount = Money.parse(amountInput)?.takeIf { it.isPositive }
+    val amount = if (loan && amountInput.isBlank()) Money.ZERO else Money.parse(amountInput)?.takeIf { !it.isNegative }
     val interest = if (interestInput.isBlank()) Money.ZERO else Money.parse(interestInput)?.takeUnless { it.isNegative }
     val fee = if (feeInput.isBlank()) Money.ZERO else Money.parse(feeInput)?.takeUnless { it.isNegative }
     val amounts = if (amount != null && interest != null && fee != null) RepaymentAmounts(amount, interest, fee) else null
@@ -903,10 +908,7 @@ internal fun RepayDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                // 本期账单 only exists for a card with a statement cycle. A 网贷/信用支付
-                // account has a debt but no statement, so we show the debt and nothing else
-                // rather than a fabricated ¥0.00 statement.
-                if (bill != null) {
+                if (bill != null && !loan) {
                     BillRow(
                         "本期账单",
                         state.currentCycleSpend.format(account.currencyCode, hideAmount = state.hideAmounts),
@@ -915,7 +917,7 @@ internal fun RepayDialog(
                 // 待还 only earns that name when there is a closed statement still open. A
                 // fully-paid statement leaves 待还 at ¥0.00 while unbilled spend and any
                 // carried balance still owe money, so the row switches to 当前欠款.
-                if (billedDue.isPositive) {
+                if (billedDue.isPositive && !loan) {
                     BillRow(
                         "待还",
                         billedDue.format(account.currencyCode, hideAmount = state.hideAmounts),
@@ -1003,8 +1005,8 @@ internal fun RepayDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = from != null && amounts != null && total != null && converted?.isPositive == true &&
-                    (!loan || converted <= state.outstandingDebt),
+                enabled = from != null && amounts != null && total?.isPositive == true && converted != null &&
+                    (if (loan) converted <= state.outstandingDebt && (!amounts.principal.isPositive || converted.isPositive) else converted.isPositive),
                 onClick = { if (from != null && amounts != null) onConfirm(from.id, amounts, requestId) },
             ) { Text("确认还款") }
         },

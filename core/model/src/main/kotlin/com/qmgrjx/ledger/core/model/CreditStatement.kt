@@ -23,8 +23,12 @@ data class CreditStatementPeriod(
     val status: BillCycleStatus,
 )
 
-data class RepaymentAmounts(val principal: Money, val interest: Money = Money.ZERO, val fee: Money = Money.ZERO) {
+data class RepaymentAmounts(val principal: Money = Money.ZERO, val interest: Money = Money.ZERO, val fee: Money = Money.ZERO) {
     val total: Money get() = principal + interest + fee
+
+    operator fun plus(other: RepaymentAmounts) = RepaymentAmounts(principal + other.principal, interest + other.interest, fee + other.fee)
+
+    operator fun minus(other: RepaymentAmounts) = RepaymentAmounts(principal - other.principal, interest - other.interest, fee - other.fee)
 }
 
 data class LoanRepaymentTotals(val principal: Money, val costsByCurrency: Map<String, LoanCosts>)

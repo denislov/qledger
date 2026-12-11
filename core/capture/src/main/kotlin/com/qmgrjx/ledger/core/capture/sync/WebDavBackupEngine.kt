@@ -62,6 +62,7 @@ data class BackupPayload(
     val installments: List<InstallmentDto>,
     val captureRules: List<CaptureRuleDto>,
     val statementRules: List<StatementRuleDto> = emptyList(),
+    val loanPlans: LoanPlanBackup = LoanPlanBackup(),
 )
 
 @Serializable
@@ -240,6 +241,7 @@ class WebDavBackupEngine @Inject constructor(
             statementRules = db.accountDao().getAllStatementRules().map {
                 StatementRuleDto(it.accountId, it.startsEpochDay, it.billingDay, it.repaymentDay)
             },
+            loanPlans = db.loanPlanDao().exportPlans(),
         )
     }
 
@@ -286,6 +288,7 @@ class WebDavBackupEngine @Inject constructor(
             db.categoryDao().insertAll(payload.categories.map { CategoryEntity(it.id, it.parentId, it.name, it.flowType, it.icon, it.colorArgb, it.sortOrder, it.isArchived) })
             db.tagDao().insertAll(payload.tags.map { TagEntity(it.id, it.name, it.colorArgb) })
             db.transactionDao().insertAll(payload.transactions.map { TransactionEntity(it.id, it.ledgerId, it.type, it.accountId, it.targetAccountId, it.categoryId, it.originalAmountScaled, it.originalCurrency, it.exchangeRate, it.accountAmountScaled, it.targetAmountScaled, it.feeAmountScaled, it.occurredAtEpochMs, it.linkedTransactionId, it.reimbursementStatus, it.merchant, it.member, it.project, it.note, it.receiptUri, it.source, it.dedupHash) })
+            db.loanPlanDao().importPlans(payload.loanPlans)
             db.transactionDao().insertTagCrossRefs(payload.tagRefs.map { TransactionTagCrossRef(it.transactionId, it.tagId) })
             db.fxRateDao().upsertAll(payload.fxRates.map { FxRateEntity(it.baseCurrency, it.quoteCurrency, it.rateDecimal, it.updatedAtMs) })
             db.holdingDao().insertAll(payload.holdings.map { HoldingEntity(it.id, it.accountId, it.marketType, it.symbol, it.name, it.sharesDecimal, it.avgCostDecimal, it.currencyCode, it.latestPriceDecimal, it.totalDividendsScaled, it.priceUpdatedAtMs) })
@@ -311,6 +314,7 @@ class WebDavBackupEngine @Inject constructor(
     }
 
     private fun validateBackup(payload: BackupPayload) {
+        payload.loanPlans.validate(payload.accounts, payload.transactions)
         require(payload.formatVersion == 1) { "此版本无法读取该备份格式" }
         val ledgerIds = payload.ledgers.mapTo(mutableSetOf()) { it.id }
         val accountIds = payload.accounts.mapTo(mutableSetOf()) { it.id }

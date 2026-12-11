@@ -99,6 +99,7 @@ import com.qmgrjx.ledger.feature.assets.AccountActivitySelection
 import com.qmgrjx.ledger.feature.assets.AccountEditorScreen
 import com.qmgrjx.ledger.feature.assets.AccountLedgerScreen
 import com.qmgrjx.ledger.feature.assets.AccountStatisticsScreen
+import com.qmgrjx.ledger.feature.assets.LoanPlanScreen
 import com.qmgrjx.ledger.feature.assets.AssetsScreen
 import com.qmgrjx.ledger.feature.automation.AutomationScreen
 import com.qmgrjx.ledger.feature.investment.InvestmentScreen
@@ -121,6 +122,7 @@ private const val ACCOUNT_SCOPE_ARGS = "?ledgerId={ledgerId}&startDay={startDay}
 private const val ROUTE_ACCOUNT_DETAIL = "account/{accountId}$ACCOUNT_SCOPE_ARGS"
 private const val ROUTE_ACCOUNT_STATISTICS = "account/{accountId}/statistics$ACCOUNT_SCOPE_ARGS"
 private const val ROUTE_ACCOUNT_EDITOR = "account/{accountId}/edit?scopeId={scopeId}"
+private const val ROUTE_LOAN_PLAN = "account/{accountId}/loan-plan"
 
 private fun accountEditorRoute(id: Long, scopeId: Long?): String = "account/$id/edit?scopeId=${scopeId ?: 0L}"
 
@@ -671,6 +673,7 @@ private fun QmgrjxRoot(
                     onBack = { navController.popBackStack() },
                     onEditTransaction = { txId -> navController.navigate("editor?txId=$txId") },
                     onEditAccount = { accountId -> navController.navigate(accountEditorRoute(accountId, null)) },
+                    onOpenLoanPlan = { accountId -> navController.navigate("account/$accountId/loan-plan") },
                     onOpenStatistics = { accountId, selection ->
                         navController.navigate(scopedAccountRoute("account/$accountId/statistics", selection))
                     },
@@ -694,6 +697,19 @@ private fun QmgrjxRoot(
                 popExitTransition = { detailPopExit() },
             ) {
                 AccountEditorScreen(onBack = { navController.popBackStack() })
+            }
+            composable(
+                route = ROUTE_LOAN_PLAN,
+                arguments = listOf(navArgument("accountId") { type = NavType.LongType }),
+                enterTransition = { detailEnter() },
+                exitTransition = { detailExit() },
+                popEnterTransition = { detailPopEnter() },
+                popExitTransition = { detailPopExit() },
+            ) {
+                LoanPlanScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenTransaction = { id -> navController.navigate("editor?txId=$id") },
+                )
             }
             composable(
                 route = ROUTE_ACCOUNT_STATISTICS,

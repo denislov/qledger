@@ -22,6 +22,7 @@ import com.qmgrjx.ledger.core.model.RepaymentAmounts
 import com.qmgrjx.ledger.core.model.Transaction
 import com.qmgrjx.ledger.core.model.TransactionDetail
 import com.qmgrjx.ledger.core.model.TransactionType
+import com.qmgrjx.ledger.core.model.editingFields
 import com.qmgrjx.ledger.core.model.hasRevolvingLimit
 import com.qmgrjx.ledger.core.model.hasStatementCycle
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -118,7 +119,7 @@ data class AccountDetailUiState(
         get() = account?.let { acc ->
             acc.type.isLiability &&
                 acc.type != AccountType.PAYABLE &&
-                (acc.principalOrLimit.isPositive || acc.balance.isNegative)
+                (acc.type.editingFields.loan || acc.principalOrLimit.isPositive || acc.balance.isNegative)
         } == true
     /** For credit cards a negative balance means outstanding debt. */
     val outstandingDebt: Money
@@ -317,7 +318,7 @@ class AccountDetailViewModel @Inject constructor(
      */
     fun repay(fromAccountId: Long, amounts: RepaymentAmounts, requestId: String) {
         val card = uiState.value.account ?: return
-        if (!amounts.principal.isPositive || fromAccountId == card.id) return
+        if (fromAccountId == card.id) return
         val ledgerId = card.scopeLedgerId ?: uiState.value.activeLedgerId
         launchAccountWrite {
             phase2Engine.repayCreditCard(

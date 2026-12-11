@@ -11,6 +11,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.time.LocalDate
 
 @RunWith(AndroidJUnit4::class)
 class AccountMigrationTest {
@@ -23,15 +24,15 @@ class AccountMigrationTest {
 
     @Test
     fun everyReleasedSchemaRetainsAccountsAndTransfers() {
-        for (version in 1..8) {
+        for (version in 1..9) {
             val databaseName = "account-migration-$version.db"
             try {
                 helper.createDatabase(databaseName, version).use(::writeOldAccounts)
                 helper.runMigrationsAndValidate(
-                    databaseName, 9, true,
+                    databaseName, 10, true,
                     QLedgerDatabase.MIGRATION_1_2, QLedgerDatabase.MIGRATION_2_3, QLedgerDatabase.MIGRATION_3_4,
                     QLedgerDatabase.MIGRATION_4_5, QLedgerDatabase.MIGRATION_5_6, QLedgerDatabase.MIGRATION_6_7,
-                    QLedgerDatabase.MIGRATION_7_8, QLedgerDatabase.MIGRATION_8_9,
+                    QLedgerDatabase.MIGRATION_7_8, QLedgerDatabase.MIGRATION_8_9, QLedgerDatabase.MIGRATION_9_10,
                 ).use { migrated -> verifyMigratedAccounts(migrated, version) }
             } finally {
                 instrumentation.targetContext.deleteDatabase(databaseName)
@@ -54,6 +55,10 @@ class AccountMigrationTest {
         )
         if (hasSeparatePrincipal) {
             db.execSQL("UPDATE accounts SET loanPrincipalScaled = creditLimitScaled, creditLimitScaled = 0 WHERE type IN ('LOAN', 'MORTGAGE')")
+        }
+        if (db.version >= 9) {
+            val baseline = LocalDate.MIN.toEpochDay()
+            db.execSQL("INSERT INTO account_statement_rules VALUES (10, $baseline, 5, 25), (11, $baseline, 1, 12), (12, $baseline, 1, 20)")
         }
         db.execSQL(
             """
@@ -116,6 +121,10 @@ class AccountMigrationTest {
             assertEquals(listOf(11L, 1L, 12L), (0..2).map(rows::getLong))
             assertTrue(rows.moveToNext())
             assertEquals(listOf(12L, 1L, 20L), (0..2).map(rows::getLong))
+        }
+        db.query("SELECT COUNT(*) FROM loan_plan_revisions").use { rows ->
+            assertTrue(rows.moveToFirst())
+            assertEquals(0L, rows.getLong(0))
         }
     }
 }

@@ -90,7 +90,8 @@ interface AccountDao {
           (SELECT COUNT(*) FROM debt_records WHERE accountId = :id) +
           (SELECT COUNT(*) FROM installment_plans WHERE accountId = :id) +
           (SELECT COUNT(*) FROM auto_capture_rules WHERE targetAccountId = :id) +
-          (SELECT COUNT(*) FROM pending_drafts WHERE suggestedAccountId = :id OR suggestedTargetAccountId = :id)
+          (SELECT COUNT(*) FROM pending_drafts WHERE suggestedAccountId = :id OR suggestedTargetAccountId = :id) +
+          (SELECT COUNT(*) FROM loan_plan_revisions WHERE accountId = :id)
         """,
     )
     suspend fun countOtherReferences(id: Long): Int
