@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -25,10 +27,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -36,6 +38,8 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -57,6 +61,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,15 +70,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.qmgrjx.ledger.core.domain.FxConverter
 import com.qmgrjx.ledger.core.model.Account
+import com.qmgrjx.ledger.core.model.Ledger
 import com.qmgrjx.ledger.core.model.billTitleZh
-import com.qmgrjx.ledger.core.model.DEFAULT_BILLING_DAY
 import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.TransactionType
 import com.qmgrjx.ledger.core.ui.components.IconRegistry
@@ -80,22 +85,21 @@ import com.qmgrjx.ledger.core.ui.components.NeuCard
 import com.qmgrjx.ledger.core.ui.components.NeuHeroCard
 import com.qmgrjx.ledger.core.ui.theme.LocalFinanceColors
 import com.qmgrjx.ledger.core.ui.theme.LocalNeuPalette
-import com.qmgrjx.ledger.core.ui.theme.QmgrjxTokens
 import java.time.format.TextStyle
+import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.launch
 import java.util.Locale
 
-/**
- * Per-account ledger sub-page:
- * - Solid tonal balance hero card with month inflow / outflow / net
- * - Credit card billing block when applicable
- * - 记账 / 还款 / 转账 quick actions
- * - Card accounts are grouped by statement cycle; other accounts group by month and day.
- */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun AccountDetailScreen(
+fun AccountLedgerScreen(
     onBack: () -> Unit,
     onEditTransaction: (Long) -> Unit,
+    onOpenStatistics: (Long, AccountActivitySelection) -> Unit,
     // Optional and trailing so the default keeps working for any caller that has no account in
     // hand. Passing the id here is what makes 记账 open the editor already on this account.
     onAddTransaction: (Long) -> Unit = { onEditTransaction(-1L) },
@@ -107,6 +111,14 @@ fun AccountDetailScreen(
     AccountWriteErrorDialog(accountWriteError, viewModel::dismissWriteError)
     val financeColors = LocalFinanceColors.current
     val account = state.account
+    val listState = rememberLazyListState()
+    val scrollScope = rememberCoroutineScope()
+    fun changeView(update: () -> Unit) {
+        update()
+        scrollScope.launch { listState.scrollToItem(0) }
+    }
+    var showDates by rememberSaveable { mutableStateOf(false) }
+    var showLedgerPicker by remember { mutableStateOf(false) }
 
     var showMenu by remember { mutableStateOf(false) }
     var showCalibrateDialog by remember { mutableStateOf(false) }
@@ -140,8 +152,13 @@ fun AccountDetailScreen(
                 }
             },
             actions = {
-                IconButton(onClick = { state.account?.let { onAddTransaction(it.id) } }) {
-                    Icon(Icons.Rounded.Add, contentDescription = "记一笔")
+                IconButton(
+                    onClick = {
+                        account?.let { onOpenStatistics(it.id, AccountActivitySelection(state.ledgerId, state.dates)) }
+                    },
+                    enabled = account != null,
+                ) {
+                    Icon(Icons.Rounded.BarChart, contentDescription = "账户统计")
                 }
                 IconButton(onClick = viewModel::toggleHideAmounts) {
                     Icon(
@@ -149,7 +166,7 @@ fun AccountDetailScreen(
                         contentDescription = "隐藏金额",
                     )
                 }
-                Box {
+                if (account?.isArchived == false) Box {
                     IconButton(onClick = { showMenu = true }) {
                         Icon(Icons.Rounded.MoreVert, contentDescription = "更多")
                     }
@@ -192,7 +209,15 @@ fun AccountDetailScreen(
             },
         )
 
+        if (!state.loaded || account == null) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (state.loaded) Text("找不到此账户") else CircularProgressIndicator()
+            }
+            return@Column
+        }
+
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -218,7 +243,7 @@ fun AccountDetailScreen(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
-                                        imageVector = IconRegistry.resolve(account?.icon),
+                                        imageVector = IconRegistry.resolve(account.icon),
                                         contentDescription = null,
                                         tint = neu.onHero,
                                         modifier = Modifier.size(18.dp),
@@ -231,7 +256,7 @@ fun AccountDetailScreen(
                                     color = neu.onHeroMuted,
                                 )
                             }
-                            if (state.showsRevolvingLimit && account != null) {
+                            if (state.showsRevolvingLimit) {
                                 Spacer(Modifier.width(8.dp))
                                 Text(
                                     text = "额度 ${account.creditLimit.format(account.currencyCode, hideAmount = state.hideAmounts)}",
@@ -246,7 +271,7 @@ fun AccountDetailScreen(
                             text = if (state.isCreditCard) {
                                 state.outstandingDebt.format(state.currencyCode, hideAmount = state.hideAmounts)
                             } else {
-                                account?.balance?.format(state.currencyCode, hideAmount = state.hideAmounts) ?: "—"
+                                account.balance.format(state.currencyCode, hideAmount = state.hideAmounts)
                             },
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Bold,
@@ -254,7 +279,7 @@ fun AccountDetailScreen(
                             color = neu.onHero,
                         )
 
-                        if (state.showsRevolvingLimit && account != null) {
+                        if (state.showsRevolvingLimit) {
                             val available = state.creditBill?.availableCredit
                                 ?: (account.creditLimit - state.outstandingDebt).let {
                                     if (it.isNegative) Money.ZERO else it
@@ -282,7 +307,7 @@ fun AccountDetailScreen(
                                     maxLines = 1,
                                 )
                             }
-                            LinearProgressIndicator(
+                            if (!state.hideAmounts) LinearProgressIndicator(
                                 progress = { availableRatio },
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -295,44 +320,13 @@ fun AccountDetailScreen(
                             )
                         }
 
-                        HorizontalDivider(color = neu.onHero.copy(alpha = 0.18f))
-
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(24.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            HeroMetric(
-                                label = "${state.yearMonth.monthValue}月流入",
-                                value = state.monthInflow.format(state.currencyCode, hideAmount = state.hideAmounts),
-                                color = neu.onHero,
-                                labelColor = neu.onHeroMuted,
-                            )
-                            HeroMetric(
-                                label = "${state.yearMonth.monthValue}月流出",
-                                value = state.monthOutflow.format(state.currencyCode, hideAmount = state.hideAmounts),
-                                color = neu.onHero,
-                                labelColor = neu.onHeroMuted,
-                            )
-                            HeroMetric(
-                                label = "净变动",
-                                value = state.monthNet.format(
-                                    state.currencyCode,
-                                    showSign = true,
-                                    hideAmount = state.hideAmounts,
-                                ),
-                                color = neu.onHero,
-                                labelColor = neu.onHeroMuted,
-                                alignEnd = true,
-                            )
-                        }
                     }
                 }
             }
 
-            item(key = "quick_actions") {
+            if (!account.isArchived) item(key = "quick_actions") {
                 QuickActionRow(
-                    canAct = account != null,
+                    canAct = true,
                     canRepay = state.canRepay,
                     onRecord = { state.account?.let { onAddTransaction(it.id) } },
                     onRepay = { showRepayDialog = true },
@@ -418,152 +412,85 @@ fun AccountDetailScreen(
                 }
             }
 
-            val cycles = state.billingCycles
-            if (cycles == null) {
-                item(key = "month_controls") {
-                    // The month stepper and the filter are stacked lines, but they are plain
-                    // children of this Column - not one Row inside another. Nesting the
-                    // filter inside a Row next to a fillMaxWidth() sibling left it with zero
-                    // width, which wrapped it into a tall invisible block and hid the chips.
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = viewModel::previousMonth, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "上一月")
-                            }
-                            Text(
-                                text = "${state.yearMonth.year}年${state.yearMonth.monthValue}月",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            IconButton(
-                                onClick = viewModel::nextMonth,
-                                modifier = Modifier.size(32.dp),
-                                enabled = state.canStepForward,
-                            ) {
-                                Icon(
-                                    Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                    contentDescription = "下一月",
-                                    tint = if (state.canStepForward) {
-                                        MaterialTheme.colorScheme.onSurface
-                                    } else {
-                                        MaterialTheme.colorScheme.outlineVariant
-                                    },
+            item(key = "filters") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (state.isCreditCard) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(!state.showCycles, { changeView { viewModel.showCycles(false) } }, { Text("每日流水") })
+                            FilterChip(state.showCycles, { changeView { viewModel.showCycles(true) } }, { Text("每期账单") })
+                        }
+                    }
+                    if (!state.showCycles) {
+                        val thisMonth = AccountDateRange.forMonth(YearMonth.now())
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(state.dates == null, { changeView { viewModel.setDates(null) } }, { Text("全部日期") })
+                            FilterChip(state.dates == thisMonth, { changeView { viewModel.setDates(thisMonth) } }, { Text("本月") })
+                            val custom = state.dates?.takeUnless { it == thisMonth }
+                            FilterChip(custom != null, { showDates = true }, { Text(custom?.label() ?: "选择日期") })
+                            if (account.scopeLedgerId == null && state.ledgers.isNotEmpty()) {
+                                LedgerScopeMenu(
+                                    ledgers = state.ledgers,
+                                    selectedId = state.ledgerId,
+                                    expanded = showLedgerPicker,
+                                    onExpand = { showLedgerPicker = it },
+                                    onSelect = { id -> changeView { viewModel.setLedger(id) } },
                                 )
                             }
                         }
-
-                        FlowFilterRow(
-                            selected = state.flowFilter,
-                            onSelect = viewModel::setFlowFilter,
-                        )
-                        Text(
-                            text = "这个账户的记录会按日期归到这里，切换月份就能翻看历史。",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.outline,
-                        )
                     }
-                }
-            } else {
-                item(key = "cycle_controls") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = "按账单周期",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        FlowFilterRow(
-                            selected = state.flowFilter,
-                            onSelect = viewModel::setFlowFilter,
-                        )
-                        Text(
-                            text = "这张卡每月 ${account?.billingDay ?: DEFAULT_BILLING_DAY} 日结账，" +
-                                "每组顶上是当期账单额和是否还清。",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.outline,
-                        )
-                    }
+                    FlowFilterRow(state.flowFilter) { filter -> changeView { viewModel.setFlowFilter(filter) } }
                 }
             }
 
-            val isEmpty = if (cycles != null) cycles.isEmpty() else state.dayGroups.isEmpty()
-            if (isEmpty) {
-                item(key = "empty") {
-                    NeuCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        cornerRadius = 16.dp,
+            val cycles = state.billingCycles
+            val editBill = onEditTransaction.takeUnless { account.isArchived }
+            when {
+                state.loadError != null -> item(key = "load_error") {
+                    Column {
+                        Text("暂时无法读取账户流水")
+                        TextButton(onClick = viewModel::retryHistory) { Text("重试") }
+                    }
+                }
+                cycles?.isEmpty() == true || (cycles == null && state.dayGroups.isEmpty()) -> item(key = "empty") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            val hasAnyRecord = state.totalRecordCount > 0
-                            Text(
-                                text = when {
-                                    state.flowFilter == FlowFilter.EXPENSE && hasAnyRecord ->
-                                        "这个月没有支出，只有收入"
-                                    state.flowFilter == FlowFilter.INCOME && hasAnyRecord ->
-                                        "这个月没有收入，只有支出"
-                                    state.flowFilter == FlowFilter.ALL && cycles != null ->
-                                        "这张卡还没有消费记录"
-                                    state.flowFilter == FlowFilter.ALL ->
-                                        "${state.yearMonth.monthValue}月还没有记录"
-                                    else -> "没有${state.flowFilter.label}记录"
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Text(
-                                text = when {
-                                    hasAnyRecord -> "点「全部」可以看到其他 ${state.totalRecordCount} 条记录。"
-                                    state.canStepForward -> "还没走到今天，先记一笔就会出现在这里。"
-                                    else -> "可以往前翻看之前的月份，或者现在就记一笔。"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            if (hasAnyRecord) {
-                                FilledTonalButton(onClick = { viewModel.setFlowFilter(FlowFilter.ALL) }) {
-                                    Text("看全部记录")
-                                }
-                            } else {
-                                FilledTonalButton(
-                                    onClick = { state.account?.let { onAddTransaction(it.id) } },
-                                ) { Text("记一笔") }
-                            }
+                        Text(when {
+                            state.hasMore -> "已加载的流水中没有符合筛选的记录"
+                            state.flowFilter != FlowFilter.ALL -> "所选范围没有${state.flowFilter.label}记录"
+                            else -> "所选范围没有账单"
+                        })
+                        if (state.flowFilter != FlowFilter.ALL && state.totalRecordCount > 0) {
+                            TextButton(onClick = { changeView { viewModel.setFlowFilter(FlowFilter.ALL) } }) { Text("查看全部方向") }
                         }
                     }
                 }
-            } else if (cycles != null) {
-                // One header per statement cycle, then that cycle's days as ordinary cards.
-                cycles.forEach { cycle ->
-                    item(key = "cycle_header_${cycle.dateRange}") {
-                        CycleHeader(cycle = cycle, currencyCode = state.currencyCode, hideAmounts = state.hideAmounts)
+                cycles != null -> cycles.forEach { cycle ->
+                    item(key = "cycle_${cycle.dateRange}") {
+                        CycleHeader(cycle, state.currencyCode, state.hideAmounts)
                     }
-                    items(cycle.dayGroups, key = { "${cycle.dateRange}_${it.date.toEpochDay()}" }) { group ->
-                        DayGroupCard(
-                            group = group,
-                            currencyCode = state.currencyCode,
-                            hideAmounts = state.hideAmounts,
-                            onEditTransaction = onEditTransaction,
-                        )
-                    }
+                    accountDays(cycle.dayGroups, state.currencyCode, state.hideAmounts, editBill)
                 }
-            } else {
-                items(state.dayGroups, key = { it.date.toEpochDay() }) { group ->
-                    DayGroupCard(
-                        group = group,
-                        currencyCode = state.currencyCode,
-                        hideAmounts = state.hideAmounts,
-                        onEditTransaction = onEditTransaction,
-                    )
+                else -> accountDays(state.dayGroups, state.currencyCode, state.hideAmounts, editBill, state.nextRecordDate)
+            }
+            if (state.hasMore) item(key = "more") {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    OutlinedButton(onClick = viewModel::loadMore) { Text("加载更早的流水") }
                 }
             }
         }
+    }
+
+    if (showDates) {
+        AccountDateRangeDialog(
+            initial = state.dates ?: AccountDateRange.forMonth(YearMonth.now()),
+            onDismiss = { showDates = false },
+            onApply = { dates ->
+                showDates = false
+                changeView { viewModel.setDates(dates) }
+            },
+        )
     }
 
     if (showRepayDialog && account != null) {
@@ -834,76 +761,67 @@ private fun CycleBadge(status: BillCycleStatus, isCurrent: Boolean) {
     }
 }
 
-@Composable
-private fun DayGroupCard(
-    group: AccountDayGroup,
+@OptIn(ExperimentalLayoutApi::class)
+private fun LazyListScope.accountDays(
+    groups: List<AccountDayGroup>,
     currencyCode: String,
     hideAmounts: Boolean,
-    onEditTransaction: (Long) -> Unit,
+    onEditTransaction: ((Long) -> Unit)?,
+    nextRecordDate: LocalDate? = null,
 ) {
-    NeuCard(
-        modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 16.dp,
-    ) {
-        Column(modifier = Modifier.padding(vertical = 8.dp)) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+    groups.forEach { group ->
+        item(key = "date_${group.date.toEpochDay()}", contentType = "day") {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Text(
-                    text = buildString {
-                        append("${group.date.monthValue}月${group.date.dayOfMonth}日 ")
-                        append(
-                            group.date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.CHINA),
-                        )
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                Spacer(Modifier.width(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (group.inflow.isPositive) {
-                        Text(
-                            text = "入 ${group.inflow.format(currencyCode, hideAmount = hideAmounts)}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                        )
-                    }
-                    if (group.outflow.isPositive) {
-                        Text(
-                            text = "出 ${group.outflow.format(currencyCode, hideAmount = hideAmounts)}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                        )
-                    }
+                val date = group.date
+                val weekday = date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.CHINA)
+                val year = if (date.year == LocalDate.now().year) "" else "${date.year}年"
+                Text("$year${date.monthValue}月${date.dayOfMonth}日 $weekday",
+                    style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                if (group.inflow.isPositive) {
+                    Text("入 ${group.inflow.format(currencyCode, hideAmount = hideAmounts)}",
+                        style = MaterialTheme.typography.labelMedium)
+                }
+                if (group.outflow.isPositive) {
+                    Text("出 ${group.outflow.format(currencyCode, hideAmount = hideAmounts)}",
+                        style = MaterialTheme.typography.labelMedium)
+                }
+                if (date == nextRecordDate) {
+                    Text("已加载小计", style = MaterialTheme.typography.labelSmall)
                 }
             }
+        }
+        items(group.records, key = { it.detail.transaction.id }, contentType = { "bill" }) { record ->
+            NeuCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 12.dp) {
+                AccountRecordRow(record, currencyCode, hideAmounts, onEditTransaction?.let { edit ->
+                    { edit(record.detail.transaction.id) }
+                })
+            }
+        }
+    }
+}
 
-            HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-            )
-
-            group.records.forEachIndexed { index, record ->
-                AccountRecordRow(
-                    record = record,
-                    currencyCode = currencyCode,
-                    hideAmounts = hideAmounts,
-                    onClick = { onEditTransaction(record.detail.transaction.id) },
-                )
-                if (index < group.records.lastIndex) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 66.dp, end = 16.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
-                    )
-                }
+@Composable
+private fun LedgerScopeMenu(
+    ledgers: List<Ledger>, selectedId: Long?, expanded: Boolean,
+    onExpand: (Boolean) -> Unit, onSelect: (Long?) -> Unit,
+) {
+    val label = selectedId?.let { id -> ledgers.firstOrNull { it.id == id }?.name ?: "指定账本" } ?: "全部账本"
+    Box {
+        TextButton(onClick = { onExpand(true) }) { Text(label) }
+        DropdownMenu(expanded = expanded, onDismissRequest = { onExpand(false) }) {
+            DropdownMenuItem(text = { Text("全部账本") }, onClick = {
+                onExpand(false)
+                onSelect(null)
+            })
+            ledgers.forEach { ledger ->
+                DropdownMenuItem(text = { Text(ledger.name) }, onClick = {
+                    onExpand(false)
+                    onSelect(ledger.id)
+                })
             }
         }
     }
@@ -1221,34 +1139,6 @@ private fun TransferDialog(
 }
 
 @Composable
-private fun HeroMetric(
-    label: String,
-    value: String,
-    color: Color,
-    labelColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    alignEnd: Boolean = false,
-) {
-    Column(
-        horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = labelColor,
-            maxLines = 1,
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = color,
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
 private fun BillRow(label: String, value: String) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1276,7 +1166,7 @@ private fun AccountRecordRow(
     record: AccountRecord,
     currencyCode: String,
     hideAmounts: Boolean,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
 ) {
     val financeColors = LocalFinanceColors.current
     val tx = record.detail.transaction
@@ -1295,7 +1185,7 @@ private fun AccountRecordRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(enabled = onClick != null) { onClick?.invoke() }
             .padding(horizontal = 16.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1324,40 +1214,52 @@ private fun AccountRecordRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (record.subtitle.isNotBlank()) {
-                Text(
-                    text = record.subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            val time = Instant.ofEpochMilli(tx.occurredAtEpochMs).atZone(ZoneId.systemDefault()).format(ACCOUNT_ROW_TIME)
+            val detailLine = listOfNotNull(time, record.detail.ledger?.name, record.subtitle.takeIf { it.isNotBlank() })
+            Text(
+                text = detailLine.joinToString(" · "),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
 
         Spacer(Modifier.width(8.dp))
 
-        Text(
-            text = record.delta.format(
-                currencyCode = currencyCode,
-                showSign = record.delta.isPositive,
-                hideAmount = hideAmounts,
-            ),
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = when (record.direction) {
-                RecordDirection.IN -> financeColors.income
-                RecordDirection.OUT -> financeColors.expense
-                RecordDirection.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            maxLines = 1,
-        )
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                text = record.delta.format(
+                    currencyCode = currencyCode,
+                    showSign = record.delta.isPositive,
+                    hideAmount = hideAmounts,
+                ),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = when (record.direction) {
+                    RecordDirection.IN -> financeColors.income
+                    RecordDirection.OUT -> financeColors.expense
+                    RecordDirection.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
+            if (!tx.originalCurrency.equals(currencyCode, ignoreCase = true)) {
+                Text(
+                    text = tx.originalAmount.format(tx.originalCurrency, hideAmount = hideAmounts),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
 
-        Icon(
-            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = "查看这笔",
-            tint = MaterialTheme.colorScheme.outlineVariant,
-            modifier = Modifier.size(16.dp),
-        )
+        if (onClick != null) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = "查看这笔",
+                tint = MaterialTheme.colorScheme.outlineVariant,
+                modifier = Modifier.size(16.dp),
+            )
+        }
     }
 }
+
+private val ACCOUNT_ROW_TIME = DateTimeFormatter.ofPattern("HH:mm")

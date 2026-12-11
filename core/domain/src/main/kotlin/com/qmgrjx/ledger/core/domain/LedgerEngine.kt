@@ -7,6 +7,7 @@ import com.qmgrjx.ledger.core.database.dao.TransactionDao
 import com.qmgrjx.ledger.core.database.entity.FxRateEntity
 import com.qmgrjx.ledger.core.database.entity.TagEntity
 import com.qmgrjx.ledger.core.database.entity.TransactionTagCrossRef
+import com.qmgrjx.ledger.core.database.entity.TransactionWithTags
 import com.qmgrjx.ledger.core.database.mapper.toDomain
 import com.qmgrjx.ledger.core.database.mapper.toEntity
 import com.qmgrjx.ledger.core.model.Account
@@ -42,6 +43,9 @@ class LedgerEngine @Inject constructor(
 
     fun observeAccounts(): Flow<List<Account>> =
         db.accountDao().observeActive().map { list -> list.map { it.toDomain() } }
+
+    fun observeAccount(accountId: Long): Flow<Account?> =
+        db.accountDao().observeById(accountId).map { it?.toDomain() }
 
     /**
      * Accounts the user has put away. They stop counting towards 净资产 but keep their records,
@@ -161,16 +165,24 @@ class LedgerEngine @Inject constructor(
         }
     }
 
-    fun observeAccountTransactions(accountId: Long): Flow<List<TransactionDetail>> = combine(
-        db.transactionDao().observeByAccount(accountId),
-        observeLedgers(),
-        observeAccounts(),
+    fun observeAccountTransactions(
+        accountId: Long,
+        ledgerId: Long? = null,
+        startMs: Long = Long.MIN_VALUE,
+        endMs: Long = Long.MAX_VALUE,
+        pageCount: Int? = null,
+    ): Flow<AccountTransactionWindow> = combine(
+        db.invalidationTracker.createFlow("transactions", "transaction_tag_xref", "tags").map {
+            readAccountWindow(accountId, ledgerId, startMs, endMs, pageCount)
+        },
+        db.ledgerDao().observeAll().map { rows -> rows.map { it.toDomain() } },
+        db.accountDao().observeAll().map { rows -> rows.map { it.toDomain() } },
         observeCategories(),
-    ) { rows, ledgers, accounts, categories ->
+    ) { (rows, nextTime), ledgers, accounts, categories ->
         val ledgerMap = ledgers.associateBy { it.id }
         val accountMap = accounts.associateBy { it.id }
         val categoryMap = categories.associateBy { it.id }
-        rows.map { row ->
+        val records = rows.map { row ->
             val tx = row.transaction.toDomain()
             val cat = tx.categoryId?.let { categoryMap[it] }
             val parentCat = cat?.parentId?.let { categoryMap[it] }
@@ -184,6 +196,37 @@ class LedgerEngine @Inject constructor(
                 tags = row.tags.map { it.toDomain() },
             )
         }
+        AccountTransactionWindow(records, nextTime)
+    }
+
+    fun observeAccountStatistics(accountId: Long, ledgerId: Long?, startMs: Long, endMs: Long): Flow<List<Transaction>> =
+        db.transactionDao().observeAccountStatistics(accountId, ledgerId, startMs, endMs)
+            .map { rows -> rows.map { it.toDomain() } }
+
+    private suspend fun readAccountWindow(
+        accountId: Long, ledgerId: Long?, startMs: Long, endMs: Long, pageCount: Int?,
+    ): Pair<List<TransactionWithTags>, Long?> = db.withTransaction {
+        val dao = db.transactionDao()
+        if (pageCount == null) {
+            return@withTransaction dao.getAccountPage(
+                accountId, ledgerId, startMs, endMs, Long.MAX_VALUE, Long.MAX_VALUE, Int.MAX_VALUE,
+            ) to null
+        }
+        val loaded = mutableListOf<TransactionWithTags>()
+        var cursorTime = Long.MAX_VALUE
+        var cursorId = Long.MAX_VALUE
+        repeat(pageCount) { index ->
+            val lastPage = index == pageCount - 1
+            val limit = if (lastPage) ACCOUNT_PAGE_SIZE + 1 else ACCOUNT_PAGE_SIZE
+            val page = dao.getAccountPage(accountId, ledgerId, startMs, endMs, cursorTime, cursorId, limit)
+            loaded.addAll(if (page.size > ACCOUNT_PAGE_SIZE) page.take(ACCOUNT_PAGE_SIZE) else page)
+            if (lastPage || page.size < ACCOUNT_PAGE_SIZE) {
+                return@withTransaction loaded to page.getOrNull(ACCOUNT_PAGE_SIZE)?.transaction?.occurredAtEpochMs
+            }
+            cursorTime = page.last().transaction.occurredAtEpochMs
+            cursorId = page.last().transaction.id
+        }
+        loaded to null
     }
 
     suspend fun getTransactionWithTags(id: Long): Pair<Transaction, List<Tag>>? {
@@ -412,7 +455,12 @@ class LedgerEngine @Inject constructor(
     }
 
     companion object {
+        private const val ACCOUNT_PAGE_SIZE = 80
         /** Returned by [saveTransaction] when the unique dedup index rejected the row. */
         const val DUPLICATE_TRANSACTION_ID: Long = -1L
     }
+}
+
+data class AccountTransactionWindow(val records: List<TransactionDetail>, val nextRecordTime: Long? = null) {
+    val hasMore: Boolean get() = nextRecordTime != null
 }

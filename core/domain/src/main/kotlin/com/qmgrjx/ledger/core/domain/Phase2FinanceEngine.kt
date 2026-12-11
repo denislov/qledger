@@ -158,6 +158,18 @@ class Phase2FinanceEngine @Inject constructor(
             }
         }
 
+    fun observeAccountCreditBill(accountId: Long): Flow<CreditCardBillSummary?> =
+        ledgerEngine.observeAccount(accountId).flatMapLatest { account ->
+            if (account == null || account.isArchived || !account.type.hasStatementCycle) {
+                flowOf(null)
+            } else {
+                val sinceMs = System.currentTimeMillis() - CARD_STATEMENT_WINDOW_MS
+                db.transactionDao().observeForAccountsSince(listOf(accountId), sinceMs).map { rows ->
+                    CreditCardBillCalculator.calculate(account, rows.map { it.transaction.toDomain() }, LocalDate.now())
+                }
+            }
+        }
+
     // --- Credit Card Repayment ---
 
     suspend fun repayCreditCard(

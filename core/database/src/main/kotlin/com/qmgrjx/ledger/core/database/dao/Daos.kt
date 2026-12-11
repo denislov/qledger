@@ -63,6 +63,9 @@ interface AccountDao {
     @Query("SELECT * FROM accounts WHERE id = :id")
     suspend fun getById(id: Long): AccountEntity?
 
+    @Query("SELECT * FROM accounts WHERE id = :id")
+    fun observeById(id: Long): Flow<AccountEntity?>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: AccountEntity): Long
 
@@ -166,11 +169,33 @@ interface TransactionDao {
     @Query(
         """
         SELECT * FROM transactions
-        WHERE accountId = :accountId OR targetAccountId = :accountId
+        WHERE (accountId = :accountId OR targetAccountId = :accountId)
+          AND (:ledgerId IS NULL OR ledgerId = :ledgerId)
+          AND occurredAtEpochMs >= :startMs AND occurredAtEpochMs < :endMs
+          AND (occurredAtEpochMs < :beforeMs OR (occurredAtEpochMs = :beforeMs AND id < :beforeId))
         ORDER BY occurredAtEpochMs DESC, id DESC
+        LIMIT :limit
         """,
     )
-    fun observeByAccount(accountId: Long): Flow<List<TransactionWithTags>>
+    suspend fun getAccountPage(
+        accountId: Long,
+        ledgerId: Long?,
+        startMs: Long,
+        endMs: Long,
+        beforeMs: Long,
+        beforeId: Long,
+        limit: Int,
+    ): List<TransactionWithTags>
+
+    @Query(
+        """
+        SELECT * FROM transactions
+        WHERE (accountId = :accountId OR targetAccountId = :accountId)
+          AND (:ledgerId IS NULL OR ledgerId = :ledgerId)
+          AND occurredAtEpochMs >= :startMs AND occurredAtEpochMs < :endMs
+        """,
+    )
+    fun observeAccountStatistics(accountId: Long, ledgerId: Long?, startMs: Long, endMs: Long): Flow<List<TransactionEntity>>
 
     @Transaction
     @Query(

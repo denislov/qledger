@@ -685,7 +685,7 @@ fun AssetsScreen(
         }
     }
 
-    // Archived accounts: the only place a put-away account can be seen or brought back.
+    // Archived accounts can be opened to read their history or restored to the asset list.
     if (showArchivedSheet) {
         ModalBottomSheet(onDismissRequest = { showArchivedSheet = false }) {
             Column(
@@ -728,7 +728,12 @@ fun AssetsScreen(
                                 )
                             }
                             Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier.weight(1f).clickable {
+                                    showArchivedSheet = false
+                                    onOpenAccount(acc.id)
+                                },
+                            ) {
                                 Text(
                                     text = acc.name,
                                     style = MaterialTheme.typography.bodyLarge,

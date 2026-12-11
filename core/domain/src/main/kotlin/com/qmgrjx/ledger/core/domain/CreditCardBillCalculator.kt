@@ -100,6 +100,7 @@ object CreditCardBillCalculator {
             unbilledAmount = unbilledSpend,
             totalDebt = totalDebt,
             availableCredit = availableCredit,
+            billedSpend = billedSpend,
         )
     }
 

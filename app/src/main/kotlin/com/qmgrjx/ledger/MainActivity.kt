@@ -95,7 +95,9 @@ import com.qmgrjx.ledger.core.ui.components.QmgrjxTab
 import com.qmgrjx.ledger.core.ui.theme.QmgrjxTheme
 import com.qmgrjx.ledger.core.ui.theme.resolveDarkTheme
 import com.qmgrjx.ledger.feature.analytics.AnalyticsScreen
-import com.qmgrjx.ledger.feature.assets.AccountDetailScreen
+import com.qmgrjx.ledger.feature.assets.AccountActivitySelection
+import com.qmgrjx.ledger.feature.assets.AccountLedgerScreen
+import com.qmgrjx.ledger.feature.assets.AccountStatisticsScreen
 import com.qmgrjx.ledger.feature.assets.AssetsScreen
 import com.qmgrjx.ledger.feature.automation.AutomationScreen
 import com.qmgrjx.ledger.feature.investment.InvestmentScreen
@@ -114,7 +116,30 @@ private const val ROUTE_EDITOR = "editor?txId={txId}&accountId={accountId}"
 private const val ROUTE_INVESTMENT = "investment"
 private const val ROUTE_AUTOMATION = "automation?tab={tab}&entry={entry}"
 private const val ROUTE_SETTINGS_SUB = "settings_sub/{page}"
-private const val ROUTE_ACCOUNT_DETAIL = "account/{accountId}"
+private const val ACCOUNT_SCOPE_ARGS = "?ledgerId={ledgerId}&startDay={startDay}&endDay={endDay}"
+private const val ROUTE_ACCOUNT_DETAIL = "account/{accountId}$ACCOUNT_SCOPE_ARGS"
+private const val ROUTE_ACCOUNT_STATISTICS = "account/{accountId}/statistics$ACCOUNT_SCOPE_ARGS"
+
+private fun accountRouteArguments() = listOf(
+    navArgument("accountId") { type = NavType.LongType },
+    navArgument("ledgerId") {
+        type = NavType.LongType
+        defaultValue = 0L
+    },
+    navArgument("startDay") {
+        type = NavType.LongType
+        defaultValue = Long.MIN_VALUE
+    },
+    navArgument("endDay") {
+        type = NavType.LongType
+        defaultValue = Long.MIN_VALUE
+    },
+)
+
+private fun scopedAccountRoute(path: String, selection: AccountActivitySelection): String =
+    "$path?ledgerId=${selection.ledgerId ?: 0L}" +
+        "&startDay=${selection.dates?.start?.toEpochDay() ?: Long.MIN_VALUE}" +
+        "&endDay=${selection.dates?.end?.toEpochDay() ?: Long.MIN_VALUE}"
 
 @AndroidEntryPoint
 class MainActivity : FragmentActivity() {
@@ -631,23 +656,36 @@ private fun QmgrjxRoot(
             }
             composable(
                 route = ROUTE_ACCOUNT_DETAIL,
-                arguments = listOf(
-                    navArgument("accountId") {
-                        type = NavType.LongType
-                        defaultValue = 0L
-                    },
-                ),
+                arguments = accountRouteArguments(),
                 enterTransition = { detailEnter() },
                 exitTransition = { detailExit() },
                 popEnterTransition = { detailPopEnter() },
                 popExitTransition = { detailPopExit() },
             ) {
-                AccountDetailScreen(
+                AccountLedgerScreen(
                     onBack = { navController.popBackStack() },
                     onEditTransaction = { txId -> navController.navigate("editor?txId=$txId") },
+                    onOpenStatistics = { accountId, selection ->
+                        navController.navigate(scopedAccountRoute("account/$accountId/statistics", selection))
+                    },
                     // Explicit rather than relying on the parameter's default, which falls
                     // back to onEditTransaction(-1L).
                     onAddTransaction = { accountId -> openEditorFor(accountId) },
+                )
+            }
+            composable(
+                route = ROUTE_ACCOUNT_STATISTICS,
+                arguments = accountRouteArguments(),
+                enterTransition = { detailEnter() },
+                exitTransition = { detailExit() },
+                popEnterTransition = { detailPopEnter() },
+                popExitTransition = { detailPopExit() },
+            ) {
+                AccountStatisticsScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenLedger = { accountId, selection ->
+                        navController.navigate(scopedAccountRoute("account/$accountId", selection))
+                    },
                 )
             }
             composable(

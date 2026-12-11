@@ -1,9 +1,11 @@
 package com.qmgrjx.ledger.feature.assets
 
+import android.os.Bundle
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.qmgrjx.ledger.core.datastore.UserPreferencesRepository
+import com.qmgrjx.ledger.core.domain.AccountTransactionWindow
 import com.qmgrjx.ledger.core.domain.BalanceDeltaCalculator
 import com.qmgrjx.ledger.core.domain.LedgerEngine
 import com.qmgrjx.ledger.core.domain.FxConverter
@@ -14,6 +16,7 @@ import com.qmgrjx.ledger.core.model.AccountType
 import com.qmgrjx.ledger.core.model.CreditCardBillSummary
 import com.qmgrjx.ledger.core.model.DEFAULT_BILLING_DAY
 import com.qmgrjx.ledger.core.model.FxRate
+import com.qmgrjx.ledger.core.model.Ledger
 import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.Transaction
 import com.qmgrjx.ledger.core.model.TransactionDetail
@@ -21,10 +24,16 @@ import com.qmgrjx.ledger.core.model.TransactionType
 import com.qmgrjx.ledger.core.model.hasRevolvingLimit
 import com.qmgrjx.ledger.core.model.hasStatementCycle
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -89,24 +98,26 @@ data class AccountCycleGroup(
 
 enum class FlowFilter(val label: String) {
     ALL("全部"),
-    EXPENSE("支出"),
-    INCOME("收入"),
+    OUTFLOW("流出"),
+    INFLOW("流入"),
 }
 
 data class AccountDetailUiState(
     val accountId: Long = 0L,
     val account: Account? = null,
     val creditBill: CreditCardBillSummary? = null,
-    val yearMonth: YearMonth = YearMonth.now(),
+    val dates: AccountDateRange? = null,
+    val ledgerId: Long? = null,
+    val ledgers: List<Ledger> = emptyList(),
+    val showCycles: Boolean = false,
     val flowFilter: FlowFilter = FlowFilter.ALL,
-    val monthInflow: Money = Money.ZERO,
-    val monthOutflow: Money = Money.ZERO,
-    val monthNet: Money = Money.ZERO,
     val totalRecordCount: Int = 0,
     val dayGroups: List<AccountDayGroup> = emptyList(),
-    /** Non-null only for card accounts, which are grouped by statement cycle instead of by month. */
     val billingCycles: List<AccountCycleGroup>? = null,
-    /** Gross spend booked inside the statement window that is currently being repaid. */
+    val hasMore: Boolean = false,
+    val nextRecordDate: LocalDate? = null,
+    val loaded: Boolean = false,
+    val loadError: String? = null,
     val currentCycleSpend: Money = Money.ZERO,
     /** Accounts the repay / transfer dialogs can pick from (archived ones excluded). */
     val pickerAccounts: List<Account> = emptyList(),
@@ -116,7 +127,6 @@ data class AccountDetailUiState(
 ) {
     val currencyCode: String get() = account?.currencyCode ?: "CNY"
     val isCreditCard: Boolean get() = account?.type?.hasStatementCycle == true
-    val canStepForward: Boolean get() = yearMonth < YearMonth.now()
     /**
      * 还款 only makes sense on a borrowing account (信用卡 / 网贷 / 信用支付), i.e. a liability
      * that has a limit or real debt behind it. Keyed on the liability flag plus an exclusion
@@ -155,9 +165,10 @@ data class AccountDetailUiState(
         get() = account?.let { it.type.hasRevolvingLimit && !it.creditLimit.isPositive } == true
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class AccountDetailViewModel @Inject constructor(
-    savedStateHandle: SavedStateHandle,
+    private val savedStateHandle: SavedStateHandle,
     private val engine: LedgerEngine,
     private val phase2Engine: Phase2FinanceEngine,
     private val prefsRepo: UserPreferencesRepository,
@@ -165,158 +176,114 @@ class AccountDetailViewModel @Inject constructor(
 
     private val accountId: Long = savedStateHandle.get<Long>("accountId") ?: 0L
 
-    private val yearMonth = MutableStateFlow(YearMonth.now())
-    private val flowFilter = MutableStateFlow(FlowFilter.ALL)
+    private val initialSelection = savedStateHandle.accountActivitySelection()
+    private val defaultFilters = Bundle().apply {
+        putLong("ledger", initialSelection.ledgerId ?: 0L)
+        putLong("start", initialSelection.dates?.start?.toEpochDay() ?: NO_ACCOUNT_DATE)
+        putLong("end", initialSelection.dates?.end?.toEpochDay() ?: NO_ACCOUNT_DATE)
+    }
+    private val filters = savedStateHandle.getStateFlow(HISTORY_FILTERS, defaultFilters)
     private val writeError = MutableStateFlow<String?>(null)
     val accountWriteError: StateFlow<String?> = writeError
+    private val reloads = MutableStateFlow(0)
+    private val account = engine.observeAccount(accountId)
 
-    private val recordsFlow = if (accountId <= 0L) {
-        flowOf(emptyList())
-    } else {
-        engine.observeAccountTransactions(accountId)
-    }
-
-    private val billFlow = if (accountId <= 0L) {
-        flowOf(null)
-    } else {
-        phase2Engine.observeCreditCardBills()
-            .map { bills -> bills.firstOrNull { it.account.id == accountId } }
-    }
-
-    /** The four inputs that are not themselves flows: month, chip, bill and FX table. */
-    private data class DetailContext(
-        val yearMonth: YearMonth,
-        val filter: FlowFilter,
-        val bill: CreditCardBillSummary?,
-        val fxRates: List<FxRate>,
+    private data class HistoryQuery(
+        val dates: AccountDateRange?,
+        val ledgerId: Long?,
+        val cycles: Boolean,
+        val direction: FlowFilter,
+        val pageCount: Int,
     )
 
-    val uiState: StateFlow<AccountDetailUiState> = combine(
-        engine.observeAccounts(),
-        recordsFlow,
-        prefsRepo.preferences,
-        combine(yearMonth, flowFilter, billFlow, engine.observeFxRates()) { ym, filter, bill, fx ->
-            DetailContext(ym, filter, bill, fx)
-        },
-    ) { accounts, records, prefs, ctx ->
-        buildState(
-            accounts = accounts,
-            records = records,
-            hideAmounts = prefs.hideAmounts,
-            activeLedgerId = prefs.activeLedgerId,
-            yearMonth = ctx.yearMonth,
-            filter = ctx.filter,
-            bill = ctx.bill,
-            fxRates = ctx.fxRates,
+    private data class HistoryResult(
+        val query: HistoryQuery,
+        val window: AccountTransactionWindow = AccountTransactionWindow(emptyList()),
+        val error: String? = null,
+    )
+
+    private val history = combine(
+        filters,
+        account.map { it?.scopeLedgerId to (it?.type?.hasStatementCycle == true) }.distinctUntilChanged(),
+        reloads,
+    ) { filter, (scope, canUseCycles), _ ->
+        val cycles = canUseCycles && filter.getBoolean("cycles")
+        HistoryQuery(
+            dates = accountDateRange(filter.getLong("start"), filter.getLong("end")).takeUnless { cycles },
+            ledgerId = scope ?: filter.getLong("ledger").takeIf { it > 0L }.takeUnless { cycles },
+            cycles = cycles,
+            direction = FlowFilter.valueOf(filter.getString("direction", FlowFilter.ALL.name)),
+            pageCount = filter.getInt("pages", 1),
         )
-    }.stateIn(
+    }.flatMapLatest { query ->
+        val (startMs, endMs) = query.dates?.epochBounds(ZoneId.systemDefault()) ?: (Long.MIN_VALUE to Long.MAX_VALUE)
+        engine.observeAccountTransactions(
+            accountId = accountId,
+            ledgerId = query.ledgerId,
+            startMs = startMs,
+            endMs = endMs,
+            pageCount = query.pageCount.takeUnless { query.cycles },
+        ).map { HistoryResult(query, it) }
+            .catch { emit(HistoryResult(query, error = it.message ?: "暂时无法读取账户流水")) }
+    }
+
+    private data class AccountContext(
+        val account: Account?,
+        val pickerAccounts: List<Account>,
+        val ledgers: List<Ledger>,
+        val activeLedgerId: Long,
+        val hideAmounts: Boolean,
+    )
+
+    private val context = combine(
+        account, engine.observeAccounts(), engine.observeLedgers(), prefsRepo.preferences,
+    ) { current, available, ledgers, prefs ->
+        AccountContext(
+            current, available.filter { it.scopeLedgerId == current?.scopeLedgerId },
+            ledgers.filterNot { it.isIsolatedAssets }, prefs.activeLedgerId, prefs.hideAmounts,
+        )
+    }
+
+    val uiState: StateFlow<AccountDetailUiState> = combine(
+        context, history, phase2Engine.observeAccountCreditBill(accountId), engine.observeFxRates(),
+    ) { ctx, result, bill, fxRates ->
+        val query = result.query
+        val zone = ZoneId.systemDefault()
+        val allRecords = result.window.records.map { accountRecord(it, accountId, zone) }
+        val visible = when (query.direction) {
+            FlowFilter.ALL -> allRecords
+            FlowFilter.OUTFLOW -> allRecords.filter { it.direction == RecordDirection.OUT }
+            FlowFilter.INFLOW -> allRecords.filter { it.direction == RecordDirection.IN }
+        }
+        val cycles = ctx.account?.takeIf { query.cycles }?.let {
+            buildCycles(it, LocalDate.now(zone), visible, allRecords, bill)
+        }
+        AccountDetailUiState(
+            accountId = accountId,
+            account = ctx.account,
+            creditBill = bill,
+            dates = query.dates,
+            ledgerId = query.ledgerId,
+            ledgers = ctx.ledgers,
+            showCycles = query.cycles,
+            flowFilter = query.direction,
+            totalRecordCount = allRecords.size,
+            dayGroups = if (cycles == null) groupAccountDays(visible) else emptyList(),
+            billingCycles = cycles,
+            hasMore = result.window.hasMore,
+            nextRecordDate = result.window.nextRecordTime?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() },
+            loaded = true,
+            loadError = result.error,
+            currentCycleSpend = bill?.billedSpend ?: Money.ZERO,
+            pickerAccounts = ctx.pickerAccounts,
+            fxRates = fxRates,
+            hideAmounts = ctx.hideAmounts,
+            activeLedgerId = ctx.activeLedgerId,
+        )
+    }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = AccountDetailUiState(accountId = accountId),
-    )
-
-    private fun buildState(
-        accounts: List<Account>,
-        records: List<TransactionDetail>,
-        hideAmounts: Boolean,
-        activeLedgerId: Long,
-        yearMonth: YearMonth,
-        filter: FlowFilter,
-        bill: CreditCardBillSummary?,
-        fxRates: List<FxRate>,
-    ): AccountDetailUiState {
-        val account = accounts.firstOrNull { it.id == accountId }
-        val zone = ZoneId.systemDefault()
-        val today = LocalDate.now(zone)
-
-        // Everything this account ever touched; the month picker is applied further down.
-        val allResolved = records.mapNotNull { detail ->
-            val date = Instant.ofEpochMilli(detail.transaction.occurredAtEpochMs).atZone(zone).toLocalDate()
-            resolveRecord(detail, accountId, date)
-        }
-
-        val resolved = allResolved.filter { YearMonth.from(it.date) == yearMonth }
-
-        val inflow = resolved.map { it.delta }.filter { it.isPositive }.fold(Money.ZERO) { a, b -> a + b }
-        val outflow = resolved.map { it.delta }.filter { it.isNegative }
-            .fold(Money.ZERO) { a, b -> a + b.abs() }
-
-        // A card statement cycle can straddle two months (11.21-12.20), so grouping a card
-        // by month would split one bill into two halves and hide its real total. Cards are
-        // grouped by cycle over the whole history instead; everything else stays by month.
-        // A card with no 账单日 configured counts as day 1, exactly like the bill card above.
-        val card = account?.takeIf { it.type.hasStatementCycle }
-
-        val visible = when (filter) {
-            FlowFilter.ALL -> if (card != null) allResolved else resolved
-            FlowFilter.EXPENSE -> (if (card != null) allResolved else resolved).filter { it.delta.isNegative }
-            FlowFilter.INCOME -> (if (card != null) allResolved else resolved).filter { it.delta.isPositive }
-        }
-
-        val cycles = if (card != null) {
-            buildCycles(
-                account = card,
-                today = today,
-                visible = visible,
-                allRecords = allResolved,
-                bill = bill,
-            )
-        } else {
-            null
-        }
-
-        // Day cards are only used by the month-grouped (non-card) path; the card path builds
-        // its own day list per cycle. Computed anyway so `dayGroups` is never a lie.
-        val groups = visible
-            .groupBy { it.date }
-            .entries
-            .sortedByDescending { it.key }
-            .map { (date, items) -> dayGroupOf(date, items) }
-
-        val statementSpend = if (account != null && bill != null) {
-            allResolved.filter { it.date in bill.cycleStartDate..bill.cycleEndDate }
-                .fold(Money.ZERO) { sum, record -> sum + cardSpendOf(account.id, record) }
-        } else {
-            Money.ZERO
-        }
-
-        // Only accounts in the same ledger scope are offered. A repayment or transfer is one
-        // record with one ledgerId, so picking a counter-account that lives in another
-        // (isolated) ledger would debit an account that book never sees. The card itself is
-        // usually scope-null, which matches how AssetsScreen has always picked 扣款账户.
-        val scopeId = account?.scopeLedgerId
-
-        return AccountDetailUiState(
-            accountId = accountId,
-            account = account,
-            creditBill = bill,
-            yearMonth = yearMonth,
-            flowFilter = filter,
-            monthInflow = inflow,
-            monthOutflow = outflow,
-            monthNet = inflow - outflow,
-            // For a card the list spans the whole history, so "is there anything at all"
-            // has to be answered over that same span - otherwise a card whose records all
-            // sit in an earlier month reports zero and the empty state lies.
-            totalRecordCount = if (card != null) allResolved.size else resolved.size,
-            dayGroups = groups,
-            billingCycles = cycles,
-            currentCycleSpend = statementSpend,
-            // Archived accounts are excluded so a put-away account cannot be picked by
-            // accident; cross-scope accounts are excluded for the reason above.
-            pickerAccounts = accounts.filter { !it.isArchived && it.scopeLedgerId == scopeId },
-            fxRates = fxRates,
-            hideAmounts = hideAmounts,
-            activeLedgerId = activeLedgerId,
-        )
-    }
-
-    private fun dayGroupOf(date: LocalDate, items: List<AccountRecord>) = AccountDayGroup(
-        date = date,
-        inflow = items.map { it.delta }.filter { it.isPositive }.fold(Money.ZERO) { a, b -> a + b },
-        outflow = items.map { it.delta }.filter { it.isNegative }
-            .fold(Money.ZERO) { a, b -> a + b.abs() },
-        records = items.sortedByDescending { it.detail.transaction.occurredAtEpochMs },
     )
 
     /**
@@ -393,11 +360,7 @@ class AccountDetailViewModel @Inject constructor(
                     dueAmount = due,
                     status = status,
                     isCurrentStatement = isLiveStatement,
-                    dayGroups = dayItems
-                        .groupBy { it.date }
-                        .entries
-                        .sortedByDescending { it.key }
-                        .map { (date, items) -> dayGroupOf(date, items) },
+                    dayGroups = groupAccountDays(dayItems),
                 )
             }
     }
@@ -433,83 +396,32 @@ class AccountDetailViewModel @Inject constructor(
 
     private fun pad(value: Int): String = value.toString().padStart(2, '0')
 
-    /**
-     * Converts a transaction into this account's perspective: exact signed balance delta
-     * plus a readable title/subtitle (counterparty-aware for transfers and repayments).
-     */
-    private fun resolveRecord(
-        detail: TransactionDetail,
-        accountId: Long,
-        date: LocalDate,
-    ): AccountRecord? {
-        val tx = detail.transaction
-        val delta = BalanceDeltaCalculator.computeDeltas(tx)
-            .filter { it.accountId == accountId }
-            .fold(Money.ZERO) { a, b -> a + b.delta }
-        val ownSideName = detail.account?.name ?: ""
-        val otherSideName = detail.targetAccount?.name ?: ""
-
-        val title = when (tx.type) {
-            TransactionType.TRANSFER -> if (tx.accountId == accountId) {
-                "转出至 $otherSideName"
-            } else {
-                "来自 $ownSideName 的转入"
-            }
-            TransactionType.REPAYMENT -> if (tx.accountId == accountId) {
-                "信用卡还款 → $otherSideName"
-            } else {
-                "收到还款 ← $ownSideName"
-            }
-            TransactionType.BALANCE_ADJUSTMENT -> "余额校准"
-            TransactionType.REIMBURSE_EXPENSE -> "垫付报销"
-            TransactionType.REIMBURSE_SETTLE -> "报销到账"
-            TransactionType.INSTALLMENT_BUY -> "分期消费"
-            TransactionType.INSTALLMENT_PAY -> "分期还款"
-            TransactionType.LOAN_OUT, TransactionType.LOAN_IN -> tx.type.displayNameZh
-            TransactionType.INVESTMENT_BUY -> "投资买入"
-            TransactionType.INVESTMENT_SELL -> "投资卖出"
-            TransactionType.INVESTMENT_DIVIDEND -> "投资分红"
-            TransactionType.REFUND -> "退款"
-            else -> {
-                val parent = detail.parentCategory?.name
-                val cat = detail.category?.name ?: tx.type.displayNameZh
-                if (parent != null && parent != cat) "$parent · $cat" else cat
-            }
-        }
-
-        val subtitleParts = buildList {
-            if (tx.merchant.isNotBlank()) add(tx.merchant)
-            if (tx.note.isNotBlank()) add(tx.note)
-            if (detail.tags.isNotEmpty()) add(detail.tags.joinToString(" ") { "#${it.name}" })
-        }
-
-        val direction = when {
-            delta.isPositive -> RecordDirection.IN
-            delta.isNegative -> RecordDirection.OUT
-            else -> RecordDirection.NEUTRAL
-        }
-
-        return AccountRecord(
-            detail = detail,
-            date = date,
-            delta = delta,
-            direction = direction,
-            title = title,
-            subtitle = subtitleParts.joinToString(" · "),
-        )
+    fun setDates(dates: AccountDateRange?) = changeFilters {
+        putLong("start", dates?.start?.toEpochDay() ?: NO_ACCOUNT_DATE)
+        putLong("end", dates?.end?.toEpochDay() ?: NO_ACCOUNT_DATE)
     }
 
-    fun previousMonth() {
-        yearMonth.value = yearMonth.value.minusMonths(1)
+    fun setLedger(ledgerId: Long?) = changeFilters { putLong("ledger", ledgerId ?: 0L) }
+
+    fun showCycles(enabled: Boolean) = changeFilters { putBoolean("cycles", enabled) }
+
+    fun setFlowFilter(filter: FlowFilter) = changeFilters { putString("direction", filter.name) }
+
+    fun loadMore() {
+        if (!uiState.value.hasMore) return
+        val current = filters.value
+        savedStateHandle[HISTORY_FILTERS] = Bundle(current).apply { putInt("pages", current.getInt("pages", 1) + 1) }
     }
 
-    fun nextMonth() {
-        val next = yearMonth.value.plusMonths(1)
-        if (next <= YearMonth.now()) yearMonth.value = next
+    fun retryHistory() {
+        reloads.value++
     }
 
-    fun setFlowFilter(filter: FlowFilter) {
-        flowFilter.value = filter
+    private fun changeFilters(update: Bundle.() -> Unit) {
+        savedStateHandle[HISTORY_FILTERS] = Bundle(filters.value).apply {
+            update()
+            putInt("pages", 1)
+        }
     }
 
     fun toggleHideAmounts() {
@@ -611,6 +523,7 @@ class AccountDetailViewModel @Inject constructor(
     }
 
     private companion object {
+        const val HISTORY_FILTERS = "accountHistoryFilters"
         /** Enough history to page through a year of statements without an unbounded list. */
         const val MAX_CYCLES = 12
     }

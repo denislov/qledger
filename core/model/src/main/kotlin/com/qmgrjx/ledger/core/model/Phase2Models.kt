@@ -190,6 +190,7 @@ data class CreditCardBillSummary(
     val unbilledAmount: Money,
     val totalDebt: Money,
     val availableCredit: Money,
+    val billedSpend: Money = Money.ZERO,
 )
 
 data class NetWorthSnapshot(
