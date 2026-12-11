@@ -3,14 +3,19 @@ package com.qmgrjx.ledger
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.qmgrjx.ledger.core.capture.sync.AccountProfileDto
 import com.qmgrjx.ledger.core.capture.sync.BackupPayload
 import com.qmgrjx.ledger.core.capture.sync.WebDavBackupEngine
 import com.qmgrjx.ledger.core.database.DatabaseSeeder
 import com.qmgrjx.ledger.core.database.QLedgerDatabase
+import com.qmgrjx.ledger.core.database.entity.AutoCaptureRuleEntity
+import com.qmgrjx.ledger.core.database.mapper.toDomain
 import com.qmgrjx.ledger.core.datastore.UserPreferencesRepository
 import com.qmgrjx.ledger.core.domain.LedgerEngine
 import com.qmgrjx.ledger.core.domain.Phase2FinanceEngine
 import com.qmgrjx.ledger.core.model.Account
+import com.qmgrjx.ledger.core.model.AccountLoanTerms
+import com.qmgrjx.ledger.core.model.AccountProfile
 import com.qmgrjx.ledger.core.model.AccountType
 import com.qmgrjx.ledger.core.model.FxRate
 import com.qmgrjx.ledger.core.model.Ledger
@@ -36,6 +41,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
+import java.time.LocalDate
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
@@ -144,6 +150,51 @@ class LedgerWriteTest {
     }
 
     @Test
+    fun accountIdentityCanChangeUntilTheFirstReferenceAndIsRecheckedAtWriteTime() = runBlocking {
+        val source = createAccount(Money.fromMajor(100))
+        val account = createAccount(Money.ZERO)
+        val isolatedId = engine.saveLedger(Ledger(name = "Private", isIsolatedAssets = true))
+        assertTrue(engine.inspectAccountIdentity(account.id).canChange)
+        assertTrue(runCatching { engine.saveAccount(account.copy(scopeLedgerId = ledgerId)) }.isFailure)
+        val changed = account.copy(type = AccountType.E_WALLET, currencyCode = "USD", scopeLedgerId = isolatedId)
+        engine.saveAccount(changed)
+        assertEquals(changed, db.accountDao().getById(account.id)?.toDomain())
+        engine.saveAccount(account)
+
+        assertTrue(engine.inspectAccountIdentity(account.id).canChange)
+        val transferId = engine.saveTransaction(expense(source.id).copy(
+            type = TransactionType.TRANSFER, targetAccountId = account.id,
+        ))
+        engine.calibrateAccountBalance(account.id, ledgerId, Money.ZERO)
+        val impact = engine.inspectAccountIdentity(account.id)
+        assertEquals(2, impact.transactions)
+        assertEquals(false, impact.hasBalance)
+        assertEquals(false, impact.canChange)
+        assertTrue(runCatching { engine.saveAccount(changed) }.isFailure)
+
+        val edited = account.copy(profile = AccountProfile(alias = " Savings ", note = "Travel", displayGroup = "Daily"))
+        engine.saveAccount(edited)
+        assertEquals(edited.copy(profile = edited.profile.copy(alias = "Savings")), db.accountDao().getById(account.id)?.toDomain())
+        assertEquals(account.id, db.transactionDao().getById(transferId)?.targetAccountId)
+    }
+
+    @Test
+    fun captureRulesProtectAnAccountWithNoBalanceOrTransactions() = runBlocking {
+        val account = createAccount(Money.ZERO)
+        db.autoCaptureRuleDao().insert(AutoCaptureRuleEntity(
+            name = "Test rule", packageFilter = "", keywordRegex = "coffee", targetFlowType = "EXPENSE",
+            targetCategoryId = null, targetAccountId = account.id, targetLedgerId = ledgerId, priority = 0, isEnabled = true,
+        ))
+
+        val impact = engine.inspectAccountIdentity(account.id)
+        assertEquals(0, impact.transactions)
+        assertEquals(1, impact.otherReferences)
+        assertEquals(false, impact.hasBalance)
+        assertTrue(runCatching { engine.saveAccount(account.copy(currencyCode = "USD")) }.isFailure)
+        assertEquals(account, db.accountDao().getById(account.id)?.toDomain())
+    }
+
+    @Test
     fun isolatedLedgerRejectsSharedAccountAndDuplicatePostingIsIdempotent() = runBlocking {
         val shared = createAccount(Money.fromMajor(100))
         val isolatedId = engine.saveLedger(Ledger(name = "Isolated ledger", isIsolatedAssets = true))
@@ -204,14 +255,49 @@ class LedgerWriteTest {
         val payload = Json.decodeFromString<BackupPayload>(json)
         val badReference = payload.copy(accounts = payload.accounts.map { it.copy(scopeLedgerId = Long.MAX_VALUE) })
         for (invalid in listOf(payload.copy(formatVersion = 99), badReference)) {
-            val compressed = ByteArrayOutputStream().apply {
-                GZIPOutputStream(this).use { it.write(Json.encodeToString(invalid).encodeToByteArray()) }
-            }.toByteArray()
-            val incompatible = CryptoBox.encrypt(compressed, passphrase)
+            val incompatible = encryptBackup(invalid, passphrase)
             assertTrue(runCatching { backup.importEncryptedLocal(incompatible, passphrase) }.isFailure)
             assertEquals(expected.scaled, db.accountDao().getById(account.id)?.balanceScaled)
             assertEquals(manifest.transactionCount, db.transactionDao().getAllOnce().size)
         }
+    }
+
+    @Test
+    fun accountProfilesSurviveNewBackupsAndOlderBackupsRestoreLoanPrincipal() = runBlocking {
+        val terms = AccountLoanTerms(Money(998_765_432L), LocalDate.of(2025, 11, 25), 48, "3.85")
+        val loan = Account(
+            name = "Mortgage", type = AccountType.MORTGAGE, balance = Money(-876_543_219L),
+            loanTerms = terms, profile = AccountProfile("Home", "Fixed rate", "Property", "Test bank"),
+        ).let { it.copy(id = engine.saveAccount(it)) }
+        val card = Account(
+            name = "Credit card", type = AccountType.CREDIT_CARD, creditLimit = Money(222_222_223L),
+            profile = AccountProfile(institution = "Test bank", cardLastFour = "0042"),
+        ).let { it.copy(id = engine.saveAccount(it)) }
+        val backup = WebDavBackupEngine(db, OkHttpClient(), Json)
+        val passphrase = "test fixture"
+        val (data, _) = backup.exportEncryptedLocal(passphrase)
+        backup.importEncryptedLocal(data, passphrase)
+        assertEquals(loan, db.accountDao().getById(loan.id)?.toDomain())
+        assertEquals(card, db.accountDao().getById(card.id)?.toDomain())
+
+        val json = GZIPInputStream(CryptoBox.decrypt(data, passphrase).inputStream())
+            .bufferedReader().use { it.readText() }
+        val payload = Json.decodeFromString<BackupPayload>(json)
+        assertEquals(terms.principal.scaled, payload.accounts.single { it.id == loan.id }.creditLimitScaled)
+        val legacy = payload.copy(accounts = payload.accounts.map { it.copy(profile = AccountProfileDto(), loan = null) })
+        backup.importEncryptedLocal(encryptBackup(legacy, passphrase), passphrase)
+        assertEquals(
+            loan.copy(loanTerms = AccountLoanTerms(principal = terms.principal), profile = AccountProfile()),
+            db.accountDao().getById(loan.id)?.toDomain(),
+        )
+        assertEquals(card.copy(profile = AccountProfile()), db.accountDao().getById(card.id)?.toDomain())
+    }
+
+    private fun encryptBackup(payload: BackupPayload, passphrase: String): ByteArray {
+        val compressed = ByteArrayOutputStream().apply {
+            GZIPOutputStream(this).use { it.write(Json.encodeToString(payload).encodeToByteArray()) }
+        }.toByteArray()
+        return CryptoBox.encrypt(compressed, passphrase)
     }
 
     private suspend fun createAccount(balance: Money): Account {

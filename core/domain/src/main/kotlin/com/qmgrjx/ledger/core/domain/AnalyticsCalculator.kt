@@ -166,7 +166,7 @@ object AnalyticsCalculator {
             }
         }
 
-        val grouped = visibleAccounts.groupBy { it.type.groupNameZh }
+        val grouped = visibleAccounts.groupBy { it.displayGroup }
         return AssetOverview(
             baseCurrency = baseCurrency,
             totalAssets = totalAssets,

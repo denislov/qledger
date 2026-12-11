@@ -55,7 +55,7 @@ fun guessAccountTypeForImportedName(name: String): AccountType {
 /**
  * Resolves one account hint to an id, or null when nothing genuinely matches.
  *
- * Order: explicit user mapping, exact name, contained name, then the built-in wallet keywords
+ * Order: explicit user mapping, exact name, unique exact alias, contained name, then wallet keywords
  * (WeChat / Alipay / credit card / bank).
  *
  * The keyword step is a guess, and [allowKeywordFallback] is what tells it apart from a match. It
@@ -82,6 +82,8 @@ internal fun resolveAccountId(
     val globalAccounts = ctx.accounts.filter { it.scopeLedgerId == null }
     if (trimmed.isNotEmpty()) {
         globalAccounts.firstOrNull { it.name.equals(trimmed, ignoreCase = true) }?.let { return it.id }
+        val aliases = globalAccounts.filter { it.profile.alias.equals(trimmed, ignoreCase = true) }
+        if (aliases.isNotEmpty()) return aliases.singleOrNull()?.id
         globalAccounts.firstOrNull { it.name.contains(trimmed, ignoreCase = true) }?.let { return it.id }
     }
 

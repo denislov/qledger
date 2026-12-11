@@ -66,6 +66,22 @@ interface AccountDao {
     @Query("SELECT * FROM accounts WHERE id = :id")
     fun observeById(id: Long): Flow<AccountEntity?>
 
+    @Query("SELECT COUNT(*) FROM transactions WHERE accountId = :id OR targetAccountId = :id")
+    suspend fun countTransactions(id: Long): Int
+
+    @Query(
+        """
+        SELECT
+          (SELECT COUNT(*) FROM holdings WHERE accountId = :id) +
+          (SELECT COUNT(*) FROM recurring_rules WHERE accountId = :id OR targetAccountId = :id) +
+          (SELECT COUNT(*) FROM debt_records WHERE accountId = :id) +
+          (SELECT COUNT(*) FROM installment_plans WHERE accountId = :id) +
+          (SELECT COUNT(*) FROM auto_capture_rules WHERE targetAccountId = :id) +
+          (SELECT COUNT(*) FROM pending_drafts WHERE suggestedAccountId = :id)
+        """,
+    )
+    suspend fun countOtherReferences(id: Long): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: AccountEntity): Long
 

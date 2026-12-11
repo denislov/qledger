@@ -3,6 +3,7 @@ package com.qmgrjx.ledger.core.capture
 import com.qmgrjx.ledger.core.domain.BalanceDeltaCalculator
 import com.qmgrjx.ledger.core.domain.FxRateTable
 import com.qmgrjx.ledger.core.model.Account
+import com.qmgrjx.ledger.core.model.AccountProfile
 import com.qmgrjx.ledger.core.model.AccountType
 import com.qmgrjx.ledger.core.model.Category
 import com.qmgrjx.ledger.core.model.FlowType
@@ -63,6 +64,22 @@ class CaptureMappingTest {
         feeScaled = fee,
         confidence = 0.95f,
     )
+
+    @Test
+    fun exactNamesTakePriorityAndOnlyUniqueAliasesAreMatched() {
+        val alias = AccountProfile(alias = "工资卡")
+        val bank = accounts[0].copy(profile = alias)
+        val card = accounts[1].copy(profile = alias)
+        val withAlias = ctx().copy(accounts = listOf(bank, accounts[1]))
+        assertEquals(bank.id, resolveAccountId(" 工资卡 ", "", withAlias))
+
+        val ambiguous = withAlias.copy(accounts = listOf(bank, card))
+        assertNull(resolveAccountId("工资卡", "", ambiguous))
+        val named = withAlias.copy(accounts = listOf(bank, card.copy(name = alias.alias)))
+        assertEquals(card.id, resolveAccountId("工资卡", "", named))
+        val isolated = withAlias.copy(accounts = listOf(bank.copy(scopeLedgerId = 8L), accounts[1]))
+        assertNull(resolveAccountId("工资卡", "", isolated))
+    }
 
     @Test
     fun transferDraftIsStoredAsTwoSidedTransaction() {

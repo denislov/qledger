@@ -5,12 +5,15 @@ import com.qmgrjx.ledger.core.database.DatabaseSeeder
 import com.qmgrjx.ledger.core.database.QLedgerDatabase
 import com.qmgrjx.ledger.core.database.dao.TransactionDao
 import com.qmgrjx.ledger.core.database.entity.FxRateEntity
+import com.qmgrjx.ledger.core.database.entity.AccountEntity
 import com.qmgrjx.ledger.core.database.entity.TagEntity
 import com.qmgrjx.ledger.core.database.entity.TransactionTagCrossRef
 import com.qmgrjx.ledger.core.database.entity.TransactionWithTags
 import com.qmgrjx.ledger.core.database.mapper.toDomain
 import com.qmgrjx.ledger.core.database.mapper.toEntity
 import com.qmgrjx.ledger.core.model.Account
+import com.qmgrjx.ledger.core.model.AccountIdentityImpact
+import com.qmgrjx.ledger.core.model.AccountLoanTerms
 import com.qmgrjx.ledger.core.model.Category
 import com.qmgrjx.ledger.core.model.FxRate
 import com.qmgrjx.ledger.core.model.Ledger
@@ -19,6 +22,7 @@ import com.qmgrjx.ledger.core.model.Tag
 import com.qmgrjx.ledger.core.model.Transaction
 import com.qmgrjx.ledger.core.model.TransactionDetail
 import com.qmgrjx.ledger.core.model.TransactionType
+import com.qmgrjx.ledger.core.model.editingFields
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
@@ -394,21 +398,87 @@ class LedgerEngine @Inject constructor(
         saveTransaction(adjustment)
     }
 
+    suspend fun inspectAccountIdentity(accountId: Long): AccountIdentityImpact = db.withTransaction {
+        val account = checkNotNull(db.accountDao().getById(accountId)) { "账户已不存在" }
+        accountIdentityImpact(account)
+    }
+
+    private suspend fun accountIdentityImpact(account: AccountEntity): AccountIdentityImpact = AccountIdentityImpact(
+        transactions = db.accountDao().countTransactions(account.id),
+        otherReferences = db.accountDao().countOtherReferences(account.id),
+        hasBalance = account.balanceScaled != 0L,
+    )
+
     /** Saves opening balances for new accounts and profile details for existing accounts. */
     suspend fun saveAccount(account: Account): Long = db.withTransaction {
         val dao = db.accountDao()
-        if (account.id > 0L) {
-            val current = checkNotNull(dao.getById(account.id)) { "账户已不存在" }
+        val current = if (account.id > 0L) checkNotNull(dao.getById(account.id)) { "账户已不存在" } else null
+        val candidate = normalizeAccount(account, current)
+        if (current != null) {
+            val unchanged = current.type == candidate.type.name && current.currencyCode.equals(candidate.currencyCode, true) &&
+                current.scopeLedgerId == candidate.scopeLedgerId
+            if (!unchanged) {
+                require(accountIdentityImpact(current).canChange) { "账户已有余额或关联记录，无法变更类型、币种或归属账本" }
+                validateAccountScope(candidate.scopeLedgerId)
+            }
             dao.update(
-                account.toEntity().copy(
+                candidate.toEntity().copy(
                     balanceScaled = current.balanceScaled,
                     isArchived = current.isArchived,
                 ),
             )
             account.id
         } else {
-            dao.insert(account.toEntity())
+            validateAccountScope(candidate.scopeLedgerId)
+            dao.insert(candidate.toEntity())
         }
+    }
+
+    private fun normalizeAccount(account: Account, current: AccountEntity?): Account {
+        val fields = account.type.editingFields
+        val terms = account.loanTerms.takeIf { fields.loan } ?: AccountLoanTerms()
+        val profile = account.profile
+        val lastFour = profile.cardLastFour.trim().takeIf { fields.cardLastFour }.orEmpty()
+        require(lastFour.isEmpty() || lastFour.matches(Regex("[0-9]{4}"))) { "卡号末四位须为四位数字" }
+        require(terms.termMonths?.let { it > 0 } != false) { "贷款期数须为正整数" }
+        val annualInterest = terms.annualInterestPercent?.trim()?.takeIf { it.isNotEmpty() }
+        require(annualInterest == null || (annualInterest.toBigDecimalOrNull()?.signum() ?: -1) >= 0) {
+            "年利率须为非负数字"
+        }
+        val acquisitionCost = profile.acquisitionCost.takeIf { fields.acquisition }
+        require(acquisitionCost?.isNegative != true) { "购置成本不能小于 0" }
+        require(!terms.principal.isNegative || terms.principal.scaled == current?.loanTerms?.loanPrincipalScaled) {
+            "贷款本金不能小于 0"
+        }
+        require(!account.creditLimit.isNegative || account.creditLimit.scaled == current?.creditLimitScaled) {
+            "信用额度不能小于 0"
+        }
+        return account.copy(
+            name = account.name.trim(),
+            currencyCode = account.currencyCode.trim().uppercase(),
+            creditLimit = when {
+                fields.revolvingCredit -> account.creditLimit
+                !fields.loan && current?.type == account.type.name -> Money(current.creditLimitScaled)
+                else -> Money.ZERO
+            },
+            loanTerms = terms.copy(annualInterestPercent = annualInterest),
+            profile = profile.copy(
+                alias = profile.alias.trim(),
+                note = profile.note.trim(),
+                displayGroup = profile.displayGroup.trim(),
+                institution = profile.institution.trim().takeIf { fields.institutionLabel != null }.orEmpty(),
+                cardLastFour = lastFour,
+                expiresOn = profile.expiresOn.takeIf { fields.expiration },
+                acquiredOn = profile.acquiredOn.takeIf { fields.acquisition },
+                acquisitionCost = acquisitionCost,
+            ),
+        )
+    }
+
+    private suspend fun validateAccountScope(scopeLedgerId: Long?) {
+        if (scopeLedgerId == null) return
+        val ledger = db.ledgerDao().getById(scopeLedgerId)
+        require(ledger != null && ledger.isIsolatedAssets && !ledger.isArchived) { "账户需要归属有效的独立账本" }
     }
 
     suspend fun archiveAccount(accountId: Long) {

@@ -5,6 +5,7 @@ import com.qmgrjx.ledger.core.model.CreditCardBillSummary
 import com.qmgrjx.ledger.core.model.DEFAULT_BILLING_DAY
 import com.qmgrjx.ledger.core.model.DEFAULT_REPAYMENT_DAY
 import com.qmgrjx.ledger.core.model.Money
+import com.qmgrjx.ledger.core.model.hasRevolvingLimit
 import com.qmgrjx.ledger.core.model.Transaction
 import com.qmgrjx.ledger.core.model.TransactionType
 import java.time.Instant
@@ -88,7 +89,11 @@ object CreditCardBillCalculator {
         val totalDebt = if (account.balance.isNegative) account.balance.abs() else Money.ZERO
         val rawBilledDue = (billedSpend - paymentsAfterCycleStart).let { if (it.isNegative) Money.ZERO else it }
         val billedDue = if (rawBilledDue > totalDebt) totalDebt else rawBilledDue
-        val availableCredit = (account.creditLimit - totalDebt).let { if (it.isNegative) Money.ZERO else it }
+        val availableCredit = if (account.type.hasRevolvingLimit && account.creditLimit > totalDebt) {
+            account.creditLimit - totalDebt
+        } else {
+            Money.ZERO
+        }
 
         return CreditCardBillSummary(
             account = account,

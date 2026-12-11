@@ -99,6 +99,7 @@ import java.util.Locale
 fun AccountLedgerScreen(
     onBack: () -> Unit,
     onEditTransaction: (Long) -> Unit,
+    onEditAccount: (Long) -> Unit,
     onOpenStatistics: (Long, AccountActivitySelection) -> Unit,
     // Optional and trailing so the default keeps working for any caller that has no account in
     // hand. Passing the id here is what makes 记账 open the editor already on this account.
@@ -171,6 +172,13 @@ fun AccountLedgerScreen(
                         Icon(Icons.Rounded.MoreVert, contentDescription = "更多")
                     }
                     DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("编辑账户") },
+                            onClick = {
+                                showMenu = false
+                                onEditAccount(account.id)
+                            },
+                        )
                         DropdownMenuItem(
                             text = { Text("余额校准") },
                             leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(20.dp)) },

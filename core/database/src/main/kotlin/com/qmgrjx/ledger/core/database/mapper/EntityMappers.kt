@@ -1,12 +1,16 @@
 package com.qmgrjx.ledger.core.database.mapper
 
 import com.qmgrjx.ledger.core.database.entity.AccountEntity
+import com.qmgrjx.ledger.core.database.entity.AccountLoanTermsEntity
+import com.qmgrjx.ledger.core.database.entity.AccountProfileEntity
 import com.qmgrjx.ledger.core.database.entity.CategoryEntity
 import com.qmgrjx.ledger.core.database.entity.FxRateEntity
 import com.qmgrjx.ledger.core.database.entity.LedgerEntity
 import com.qmgrjx.ledger.core.database.entity.TagEntity
 import com.qmgrjx.ledger.core.database.entity.TransactionEntity
 import com.qmgrjx.ledger.core.model.Account
+import com.qmgrjx.ledger.core.model.AccountLoanTerms
+import com.qmgrjx.ledger.core.model.AccountProfile
 import com.qmgrjx.ledger.core.model.AccountType
 import com.qmgrjx.ledger.core.model.Category
 import com.qmgrjx.ledger.core.model.FlowType
@@ -18,6 +22,7 @@ import com.qmgrjx.ledger.core.model.Tag
 import com.qmgrjx.ledger.core.model.Transaction
 import com.qmgrjx.ledger.core.model.TransactionSource
 import com.qmgrjx.ledger.core.model.TransactionType
+import java.time.LocalDate
 
 fun LedgerEntity.toDomain() = Ledger(
     id = id,
@@ -54,6 +59,22 @@ fun AccountEntity.toDomain() = Account(
     colorArgb = colorArgb,
     isArchived = isArchived,
     sortOrder = sortOrder,
+    profile = AccountProfile(
+        alias = profile.alias,
+        note = profile.note,
+        displayGroup = profile.displayGroup,
+        institution = profile.institution,
+        cardLastFour = profile.cardLastFour,
+        expiresOn = profile.expirationEpochDay?.let(LocalDate::ofEpochDay),
+        acquiredOn = profile.acquisitionEpochDay?.let(LocalDate::ofEpochDay),
+        acquisitionCost = profile.acquisitionCostScaled?.let(::Money),
+    ),
+    loanTerms = AccountLoanTerms(
+        principal = Money(loanTerms.loanPrincipalScaled),
+        startsOn = loanTerms.loanStartEpochDay?.let(LocalDate::ofEpochDay),
+        termMonths = loanTerms.loanTermMonths,
+        annualInterestPercent = loanTerms.loanAnnualInterestPercent,
+    ),
 )
 
 fun Account.toEntity() = AccountEntity(
@@ -71,6 +92,22 @@ fun Account.toEntity() = AccountEntity(
     colorArgb = colorArgb,
     isArchived = isArchived,
     sortOrder = sortOrder,
+    profile = AccountProfileEntity(
+        alias = profile.alias,
+        note = profile.note,
+        displayGroup = profile.displayGroup,
+        institution = profile.institution,
+        cardLastFour = profile.cardLastFour,
+        expirationEpochDay = profile.expiresOn?.toEpochDay(),
+        acquisitionEpochDay = profile.acquiredOn?.toEpochDay(),
+        acquisitionCostScaled = profile.acquisitionCost?.scaled,
+    ),
+    loanTerms = AccountLoanTermsEntity(
+        loanPrincipalScaled = loanTerms.principal.scaled,
+        loanStartEpochDay = loanTerms.startsOn?.toEpochDay(),
+        loanTermMonths = loanTerms.termMonths,
+        loanAnnualInterestPercent = loanTerms.annualInterestPercent,
+    ),
 )
 
 fun CategoryEntity.toDomain() = Category(

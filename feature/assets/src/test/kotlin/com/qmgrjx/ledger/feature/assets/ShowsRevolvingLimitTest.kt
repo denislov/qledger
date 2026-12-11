@@ -1,8 +1,11 @@
 package com.qmgrjx.ledger.feature.assets
 
 import com.qmgrjx.ledger.core.model.Account
+import com.qmgrjx.ledger.core.model.AccountLoanTerms
 import com.qmgrjx.ledger.core.model.AccountType
 import com.qmgrjx.ledger.core.model.Money
+import com.qmgrjx.ledger.core.model.editingFields
+import com.qmgrjx.ledger.core.model.hasRevolvingLimit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -26,7 +29,8 @@ class ShowsRevolvingLimitTest {
         type = type,
         currencyCode = "CNY",
         balance = Money(balanceScaled),
-        creditLimit = Money(limitScaled),
+        creditLimit = if (type.hasRevolvingLimit) Money(limitScaled) else Money.ZERO,
+        loanTerms = if (type.editingFields.loan) AccountLoanTerms(principal = Money(limitScaled)) else AccountLoanTerms(),
         billingDay = 5,
         repaymentDay = 20,
     )

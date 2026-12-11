@@ -96,6 +96,7 @@ import com.qmgrjx.ledger.core.ui.theme.QmgrjxTheme
 import com.qmgrjx.ledger.core.ui.theme.resolveDarkTheme
 import com.qmgrjx.ledger.feature.analytics.AnalyticsScreen
 import com.qmgrjx.ledger.feature.assets.AccountActivitySelection
+import com.qmgrjx.ledger.feature.assets.AccountEditorScreen
 import com.qmgrjx.ledger.feature.assets.AccountLedgerScreen
 import com.qmgrjx.ledger.feature.assets.AccountStatisticsScreen
 import com.qmgrjx.ledger.feature.assets.AssetsScreen
@@ -119,6 +120,9 @@ private const val ROUTE_SETTINGS_SUB = "settings_sub/{page}"
 private const val ACCOUNT_SCOPE_ARGS = "?ledgerId={ledgerId}&startDay={startDay}&endDay={endDay}"
 private const val ROUTE_ACCOUNT_DETAIL = "account/{accountId}$ACCOUNT_SCOPE_ARGS"
 private const val ROUTE_ACCOUNT_STATISTICS = "account/{accountId}/statistics$ACCOUNT_SCOPE_ARGS"
+private const val ROUTE_ACCOUNT_EDITOR = "account/{accountId}/edit?scopeId={scopeId}"
+
+private fun accountEditorRoute(id: Long, scopeId: Long?): String = "account/$id/edit?scopeId=${scopeId ?: 0L}"
 
 private fun accountRouteArguments() = listOf(
     navArgument("accountId") { type = NavType.LongType },
@@ -648,6 +652,7 @@ private fun QmgrjxRoot(
                 AssetsScreen(
                     onOpenInvestments = { navController.navigate(ROUTE_INVESTMENT) },
                     onOpenAccount = { accountId -> navController.navigate("account/$accountId") },
+                    onEditAccount = { accountId, scopeId -> navController.navigate(accountEditorRoute(accountId, scopeId)) },
                     // Wires the 报销 card and the whole-screen empty state to the editor; without
                     // it those two primary buttons render but do nothing.
                     onAddTransaction = openEditor,
@@ -665,6 +670,7 @@ private fun QmgrjxRoot(
                 AccountLedgerScreen(
                     onBack = { navController.popBackStack() },
                     onEditTransaction = { txId -> navController.navigate("editor?txId=$txId") },
+                    onEditAccount = { accountId -> navController.navigate(accountEditorRoute(accountId, null)) },
                     onOpenStatistics = { accountId, selection ->
                         navController.navigate(scopedAccountRoute("account/$accountId/statistics", selection))
                     },
@@ -672,6 +678,22 @@ private fun QmgrjxRoot(
                     // back to onEditTransaction(-1L).
                     onAddTransaction = { accountId -> openEditorFor(accountId) },
                 )
+            }
+            composable(
+                route = ROUTE_ACCOUNT_EDITOR,
+                arguments = listOf(
+                    navArgument("accountId") { type = NavType.LongType },
+                    navArgument("scopeId") {
+                        type = NavType.LongType
+                        defaultValue = 0L
+                    },
+                ),
+                enterTransition = { detailEnter() },
+                exitTransition = { detailExit() },
+                popEnterTransition = { detailPopEnter() },
+                popExitTransition = { detailPopExit() },
+            ) {
+                AccountEditorScreen(onBack = { navController.popBackStack() })
             }
             composable(
                 route = ROUTE_ACCOUNT_STATISTICS,

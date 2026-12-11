@@ -157,63 +157,6 @@ class AssetsViewModel @Inject constructor(
         viewModelScope.launch { prefsRepo.toggleHideAmounts() }
     }
 
-    fun saveAccount(
-        id: Long,
-        name: String,
-        type: AccountType,
-        currencyCode: String,
-        initialBalance: Money,
-        creditLimit: Money,
-        billingDay: Int?,
-        repaymentDay: Int?,
-        scopeLedgerId: Long?,
-        includeInNetWorth: Boolean,
-        /** What the user picked. null / blank means "not chosen", and the type decides. */
-        icon: String? = null,
-        colorArgb: Long? = null,
-        /** Puts the account above the others in its group. */
-        isPinned: Boolean = false,
-    ) {
-        val resolvedIcon = icon?.takeIf { it.isNotBlank() } ?: defaultIconFor(type)
-        val resolvedColor = colorArgb?.takeIf { it != 0L } ?: defaultColorFor(type)
-        val resolvedSortOrder = resolveSortOrder(id, isPinned)
-        launchAccountWrite {
-            engine.saveAccount(
-                Account(
-                    id = id,
-                    name = name.trim(),
-                    type = type,
-                    currencyCode = currencyCode.uppercase(),
-                    balance = initialBalance,
-                    creditLimit = creditLimit,
-                    billingDay = billingDay,
-                    repaymentDay = repaymentDay,
-                    scopeLedgerId = scopeLedgerId,
-                    includeInNetWorth = includeInNetWorth,
-                    icon = resolvedIcon,
-                    colorArgb = resolvedColor,
-                    sortOrder = resolvedSortOrder,
-                ),
-            )
-            phase2Engine.captureTodayNetWorthSnapshot()
-        }
-    }
-
-    /**
-     * Pinned accounts sort to the very top (-1). Everything else keeps the slot it already had,
-     * or lands at the end of the list when it is new, so the user's order never gets reshuffled
-     * behind their back.
-     */
-    private fun resolveSortOrder(id: Long, isPinned: Boolean): Int {
-        val all = uiState.value.overview.groupedAccounts.values.flatten()
-        if (isPinned) return PINNED_SORT_ORDER
-        val existing = all.firstOrNull { it.id == id }
-        if (existing != null && existing.sortOrder >= 0) return existing.sortOrder
-        val maxOrder = all.maxOfOrNull { it.sortOrder } ?: 0
-        return if (maxOrder < 0) 0 else maxOrder + 1
-    }
-
-
     fun calibrateBalance(accountId: Long, targetBalance: Money) {
         val ledgerId = uiState.value.selectedIsolatedLedgerId ?: uiState.value.activeLedgerId
         launchAccountWrite {

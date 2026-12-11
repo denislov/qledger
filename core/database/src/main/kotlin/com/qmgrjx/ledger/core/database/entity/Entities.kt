@@ -1,5 +1,6 @@
 package com.qmgrjx.ledger.core.database.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
@@ -38,6 +39,26 @@ data class AccountEntity(
     val colorArgb: Long,
     val isArchived: Boolean,
     val sortOrder: Int,
+    @Embedded val profile: AccountProfileEntity = AccountProfileEntity(),
+    @Embedded val loanTerms: AccountLoanTermsEntity = AccountLoanTermsEntity(),
+)
+
+data class AccountProfileEntity(
+    @ColumnInfo(defaultValue = "''") val alias: String = "",
+    @ColumnInfo(defaultValue = "''") val note: String = "",
+    @ColumnInfo(defaultValue = "''") val displayGroup: String = "",
+    @ColumnInfo(defaultValue = "''") val institution: String = "",
+    @ColumnInfo(defaultValue = "''") val cardLastFour: String = "",
+    val expirationEpochDay: Long? = null,
+    val acquisitionEpochDay: Long? = null,
+    val acquisitionCostScaled: Long? = null,
+)
+
+data class AccountLoanTermsEntity(
+    @ColumnInfo(defaultValue = "0") val loanPrincipalScaled: Long = 0L,
+    val loanStartEpochDay: Long? = null,
+    val loanTermMonths: Int? = null,
+    val loanAnnualInterestPercent: String? = null,
 )
 
 @Entity(

@@ -137,7 +137,7 @@ data class AccountDetailUiState(
         get() = account?.let { acc ->
             acc.type.isLiability &&
                 acc.type != AccountType.PAYABLE &&
-                (acc.creditLimit.isPositive || acc.balance.isNegative)
+                (acc.principalOrLimit.isPositive || acc.balance.isNegative)
         } == true
     /** For credit cards a negative balance means outstanding debt. */
     val outstandingDebt: Money
@@ -147,10 +147,8 @@ data class AccountDetailUiState(
      * Whether 可用额度 can be stated at all: a limit you spend down and top back up
      * (信用卡 / 花呗 / 白条 / 分付), and one that was actually filled in.
      *
-     * A 网贷 and a 房贷 store an amount in the same [Account.creditLimit] field, but it is the
-     * borrowed total, not a limit to spend against — saying "可用 ¥50,000" next to "欠款 ¥0.00"
-     * claims money the owner does not have. [hasRevolvingLimit] is the discriminator; the asset
-     * list already reads it, and this keeps both pages on the same answer.
+     * Loan accounts track a separate principal. Only a revolving-credit account can show an
+     * available balance to spend.
      */
     val showsRevolvingLimit: Boolean
         get() = account?.let { it.type.hasRevolvingLimit && it.creditLimit.isPositive } == true

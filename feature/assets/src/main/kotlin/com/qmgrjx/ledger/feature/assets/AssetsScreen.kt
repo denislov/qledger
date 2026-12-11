@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,23 +23,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -55,7 +48,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -68,10 +60,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -84,11 +74,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.qmgrjx.ledger.core.model.Account
-import com.qmgrjx.ledger.core.model.AccountType
 import com.qmgrjx.ledger.core.model.CreditCardBillSummary
-import com.qmgrjx.ledger.core.model.CurrencyCatalog
-import com.qmgrjx.ledger.core.model.DEFAULT_BILLING_DAY
-import com.qmgrjx.ledger.core.model.DEFAULT_REPAYMENT_DAY
 import com.qmgrjx.ledger.core.model.DebtDirection
 import com.qmgrjx.ledger.core.model.DebtRecord
 import com.qmgrjx.ledger.core.model.DebtStatus
@@ -96,8 +82,6 @@ import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.TransactionDetail
 import com.qmgrjx.ledger.core.model.hasStatementCycle
 import com.qmgrjx.ledger.core.model.limitUsage
-import com.qmgrjx.ledger.core.model.suggestedBillingDay
-import com.qmgrjx.ledger.core.model.suggestedRepaymentDay
 import com.qmgrjx.ledger.core.ui.components.IconRegistry
 import com.qmgrjx.ledger.core.ui.components.NeuCard
 import com.qmgrjx.ledger.core.ui.components.NeuHeroCard
@@ -118,6 +102,7 @@ import com.qmgrjx.ledger.core.ui.theme.QmgrjxTokens
 fun AssetsScreen(
     onOpenInvestments: () -> Unit = {},
     onOpenAccount: (Long) -> Unit = {},
+    onEditAccount: (Long, Long?) -> Unit,
     onAddTransaction: () -> Unit = {},
     onFabVisibilityChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -132,8 +117,6 @@ fun AssetsScreen(
     SyncFabVisibilityWithList(listState, onFabVisibilityChange)
 
     var showScopeMenu by remember { mutableStateOf(false) }
-    var showAccountDialog by remember { mutableStateOf(false) }
-    var editingAccount by remember { mutableStateOf<Account?>(null) }
     var actionSheetAccount by remember { mutableStateOf<Account?>(null) }
     var calibratingAccount by remember { mutableStateOf<Account?>(null) }
     var repayingBill by remember { mutableStateOf<CreditCardBillSummary?>(null) }
@@ -212,8 +195,7 @@ fun AssetsScreen(
             },
             actions = {
                 IconButton(onClick = {
-                    editingAccount = null
-                    showAccountDialog = true
+                    onEditAccount(0L, state.selectedIsolatedLedgerId)
                 }) {
                     Icon(Icons.Rounded.Add, contentDescription = "新增账户")
                 }
@@ -449,8 +431,7 @@ fun AssetsScreen(
                                 "在下面的「已归档账户」里恢复，或者新建一个账户。",
                             actionLabel = "添加账户",
                             onAction = {
-                                editingAccount = null
-                                showAccountDialog = true
+                                onEditAccount(0L, state.selectedIsolatedLedgerId)
                             },
                         )
                     } else {
@@ -459,8 +440,7 @@ fun AssetsScreen(
                             body = "把常用的银行卡、现金、电子钱包和信用卡加进来，资产和收支才会开始统计。",
                             actionLabel = "添加第一个账户",
                             onAction = {
-                                editingAccount = null
-                                showAccountDialog = true
+                                onEditAccount(0L, state.selectedIsolatedLedgerId)
                             },
                         )
                     }
@@ -675,8 +655,7 @@ fun AssetsScreen(
                     OutlinedButton(
                         onClick = {
                             actionSheetAccount = null
-                            editingAccount = acc
-                            showAccountDialog = true
+                            onEditAccount(acc.id, acc.scopeLedgerId)
                         },
                     ) { Text("编辑账户") }
                 }
@@ -902,38 +881,6 @@ fun AssetsScreen(
     }
 
     AccountWriteErrorDialog(accountWriteError, viewModel::dismissWriteError)
-
-    if (showAccountDialog) {
-        AccountEditorDialog(
-            initial = editingAccount,
-            defaultScopeLedgerId = state.selectedIsolatedLedgerId,
-            onDismiss = { showAccountDialog = false },
-            onArchive = editingAccount?.let { acc ->
-                {
-                    viewModel.archiveAccount(acc.id)
-                    showAccountDialog = false
-                }
-            },
-            onSave = { draft ->
-                viewModel.saveAccount(
-                    id = editingAccount?.id ?: 0L,
-                    name = draft.name,
-                    type = draft.type,
-                    currencyCode = draft.currencyCode,
-                    initialBalance = draft.openingBalance ?: Money.ZERO,
-                    creditLimit = draft.creditLimit,
-                    billingDay = draft.billingDay,
-                    repaymentDay = draft.repaymentDay,
-                    scopeLedgerId = if (editingAccount == null) state.selectedIsolatedLedgerId else editingAccount?.scopeLedgerId,
-                    includeInNetWorth = draft.includeInNetWorth,
-                    icon = draft.icon,
-                    colorArgb = draft.colorArgb,
-                    isPinned = draft.isPinned,
-                )
-                showAccountDialog = false
-            },
-        )
-    }
 
     calibratingAccount?.let { acc ->
         CalibrateBalanceDialog(
@@ -1357,7 +1304,7 @@ private fun AccountRowCompact(
         // A loan has the same two stored numbers but they mean something else: there is no limit
         // left to spend, only 借了多少 and 还了多少. Drawing 可用 ¥50,000 for a 网贷 that owes
         // nothing states money that does not exist, so the two cases are built apart.
-        val usage = account.type.limitUsage(account.balance, account.creditLimit)
+        val usage = account.type.limitUsage(account.balance, account.principalOrLimit)
         if (usage != null) {
             Spacer(Modifier.height(8.dp))
             LinearProgressIndicator(
@@ -1445,897 +1392,12 @@ internal fun AccountWriteErrorDialog(message: String?, onDismiss: () -> Unit) {
     )
 }
 
-/** What the form hands back. One object instead of eleven positional arguments. */
-private data class AccountDraft(
-    val name: String,
-    val type: AccountType,
-    val currencyCode: String,
-    val openingBalance: Money?,
-    val creditLimit: Money,
-    val billingDay: Int?,
-    val repaymentDay: Int?,
-    val includeInNetWorth: Boolean,
-    val icon: String,
-    val colorArgb: Long,
-    val isPinned: Boolean,
-)
-
-/**
- * One chip per *distinct picture*: `wallet`/`cash`/`pay_wallet` all draw the same wallet, so only
- * one is offered. Labels are distinct too — two chips that look and read the same are not a choice.
- */
-private val ACCOUNT_ICON_KEYS = listOf(
-    "bank", "credit_card", "credit_pay", "loan", "mortgage", "prepaid",
-    "wallet", "trending_up", "savings", "payments", "home", "valuable",
-    "favorite", "work", "transfer", "chat_wallet",
-)
-
-private val ACCOUNT_COLORS = listOf(
-    0xFF0E7C66L, 0xFF1565C0L, 0xFF07C160L, 0xFF6B4EFFL,
-    0xFFEF6C00L, 0xFFC62828L, 0xFF00838FL, 0xFF546E7AL,
-)
-
-/** What the limit field is called for each kind of debt. */
-private fun limitLabelFor(type: AccountType): String = when (type) {
-    AccountType.CREDIT_CARD -> "总额度（这张卡最多能刷多少）"
-    AccountType.CREDIT_PAY -> "总额度（白条 / 分付给的额度）"
-    AccountType.LOAN -> "借款总额（一共借了多少）"
-    AccountType.MORTGAGE -> "贷款总额（房贷车贷一共贷了多少）"
-    else -> "总额度"
-}
-
-/**
- * The same label without the parenthetical, for the one-line read-back. A loan the editor called
- * 借款总额 must not be read back as 总额度: one field with two names is how the user stops
- * trusting the number.
- */
-private fun limitLabelShortFor(type: AccountType): String =
-    limitLabelFor(type).substringBefore('（')
-
-/** Whether the balance field means "how much is left" or "how much is still owed". */
-private fun balanceInput(balance: Money, owed: Boolean): String =
-    (if (owed) -balance else balance).formatPlain(2)
-
-private fun balanceFromInput(raw: String, owed: Boolean): Money {
-    val typed = Money.parseOrZero(raw)
-    return if (owed) -typed else typed
-}
-
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
-@Composable
-private fun AccountEditorDialog(
-    initial: Account?,
-    defaultScopeLedgerId: Long?,
-    onDismiss: () -> Unit,
-    onArchive: (() -> Unit)?,
-    onSave: (AccountDraft) -> Unit,
-) {
-    var name by remember { mutableStateOf(initial?.name ?: "") }
-    var type by remember { mutableStateOf(initial?.type ?: AccountType.BANK) }
-    var currency by remember { mutableStateOf(initial?.currencyCode ?: "CNY") }
-    var balanceStr by remember { mutableStateOf("0") }
-    var limitStr by remember {
-        mutableStateOf(initial?.creditLimit?.takeUnless { it.isZero }
-            ?.toBigDecimal()?.stripTrailingZeros()?.toPlainString().orEmpty())
-    }
-    // Empty when the account has no day stored. A placeholder that reads "5" looks like a value
-    // the user already entered, and saving it would quietly move the card's cycle from the 1st
-    // (what the detail page and the calculator both use) to the 5th.
-    var billDayStr by remember { mutableStateOf(initial?.billingDay?.toString().orEmpty()) }
-    var repayDayStr by remember { mutableStateOf(initial?.repaymentDay?.toString().orEmpty()) }
-    var includeNetWorth by remember {
-        mutableStateOf(initial?.includeInNetWorth ?: (defaultScopeLedgerId == null))
-    }
-    var iconKey by remember { mutableStateOf(initial?.icon?.takeIf { it.isNotBlank() } ?: "") }
-    var colorArgb by remember {
-        mutableStateOf(initial?.colorArgb?.takeIf { it != 0L } ?: AssetsViewModel.defaultColorFor(type))
-    }
-    /** Once the user picks a colour (or already had one), switching type must not repaint it. */
-    var colorPicked by remember { mutableStateOf(initial != null) }
-    var pinned by remember { mutableStateOf(initial?.sortOrder == AssetsViewModel.PINNED_SORT_ORDER) }
-
-    val owed = type.isLiability
-    // The set of "has a monthly statement" types lives in core:model as hasStatementCycle, so the
-    // form, the calculator and the detail page can never disagree about which accounts have a bill.
-    val hasStatement = type.hasStatementCycle
-    val parsedBillDay = billDayStr.trim().toIntOrNull()
-    val parsedRepayDay = repayDayStr.trim().toIntOrNull()
-    // Anything outside 1..28 is refused at the field instead of quietly being turned into
-    // the 28th on save: a number the user typed must never come back different.
-    val billDayBad = billDayStr.isNotBlank() && (parsedBillDay == null || parsedBillDay !in 1..28)
-    val repayDayBad = repayDayStr.isNotBlank() && (parsedRepayDay == null || parsedRepayDay !in 1..28)
-    val billDaySaved = parsedBillDay?.takeIf { it in 1..28 }
-    val repayDaySaved = parsedRepayDay?.takeIf { it in 1..28 }
-    val dayFieldsOk = !billDayBad && !repayDayBad
-
-    val effectiveIcon = iconKey.ifBlank { AssetsViewModel.defaultIconFor(type) }
-    var showTypePicker by remember { mutableStateOf(false) }
-    var showIconPicker by remember { mutableStateOf(false) }
-    var showColorPicker by remember { mutableStateOf(false) }
-    var showCurrencyPicker by remember { mutableStateOf(false) }
-    /** Which row is currently open for typing. Null means no number dialog is up. */
-    var typing by remember { mutableStateOf<TypingField?>(null) }
-
-    val openingBalance = if (initial == null) balanceFromInput(balanceStr, owed) else null
-    val summary = draftSummary(
-        name = name,
-        type = type,
-        currency = currency,
-        balance = openingBalance,
-        limit = Money.parseOrZero(limitStr),
-        billDay = billDaySaved,
-        repayDay = repayDaySaved,
-        hasStatement = hasStatement,
-        pinned = pinned,
-    )
-
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            // × / ✓ instead of two buttons at the bottom: the answer to this form is one of two
-            // things, and neither should need a scroll to reach.
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (initial == null) "新增账户" else "编辑账户",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    // What this will be saved as, on one line, instead of a block at the bottom:
-                    // it answers "did I get it right" without adding a screen of height.
-                    Text(
-                        text = summary,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                IconButton(
-                    enabled = name.isNotBlank() && dayFieldsOk,
-                    onClick = {
-                        onSave(
-                            AccountDraft(
-                                name = name,
-                                type = type,
-                                currencyCode = currency,
-                                openingBalance = openingBalance,
-                                creditLimit = if (hasStatement) {
-                                    Money.parseOrZero(limitStr)
-                                } else {
-                                    // Hidden, not deleted: keeping the old figure means switching
-                                    // the type back does not silently wipe the user's limit.
-                                    initial?.creditLimit ?: Money.ZERO
-                                },
-                                billingDay = if (hasStatement) billDaySaved else initial?.billingDay,
-                                repaymentDay = if (hasStatement) repayDaySaved else initial?.repaymentDay,
-                                includeInNetWorth = includeNetWorth,
-                                icon = effectiveIcon,
-                                colorArgb = colorArgb,
-                                isPinned = pinned,
-                            ),
-                        )
-                    },
-                ) {
-                    Icon(
-                        Icons.Rounded.Check,
-                        contentDescription = "保存",
-                        tint = if (name.isNotBlank() && dayFieldsOk) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.outlineVariant
-                        },
-                    )
-                }
-            }
-
-            EditorCard {
-                EditorTextRow(
-                    label = "名称",
-                    value = name,
-                    onValueChange = { name = it },
-                    placeholder = "招商银行储蓄卡",
-                )
-                if (initial == null) {
-                    EditorDivider()
-                    EditorTextRow(
-                        label = if (owed) "期初欠款" else "期初余额",
-                        value = balanceStr,
-                        onValueChange = { balanceStr = it },
-                        placeholder = if (owed) "还欠多少，还清了填 0" else "现在有多少",
-                    )
-                }
-                EditorDivider()
-                EditorValueRow(
-                    label = "类型",
-                    value = type.displayNameZh,
-                    onClick = { showTypePicker = true },
-                )
-            }
-
-            if (hasStatement) {
-                EditorCard {
-                    EditorValueRow(
-                        label = limitLabelShortFor(type),
-                        value = limitStr,
-                        placeholder = "不填",
-                        onClick = { typing = TypingField.Limit },
-                    )
-                    EditorDivider()
-                    EditorValueRow(
-                        label = "账单日",
-                        value = billDayStr,
-                        placeholder = "不填按 $DEFAULT_BILLING_DAY 号",
-                        isError = billDayBad,
-                        onClick = { typing = TypingField.BillDay },
-                    )
-                    EditorDivider()
-                    EditorValueRow(
-                        label = "还款日",
-                        value = repayDayStr,
-                        placeholder = "不填按 $DEFAULT_REPAYMENT_DAY 号",
-                        isError = repayDayBad,
-                        onClick = { typing = TypingField.RepayDay },
-                    )
-                }
-            }
-
-            EditorCard {
-                EditorValueRow(
-                    label = "图标",
-                    value = iconLabelFor(effectiveIcon),
-                    onClick = { showIconPicker = true },
-                    leading = {
-                        Icon(
-                            imageVector = IconRegistry.resolve(effectiveIcon),
-                            contentDescription = null,
-                            modifier = Modifier.size(22.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    },
-                )
-                EditorDivider()
-                EditorValueRow(
-                    label = "颜色",
-                    value = "",
-                    onClick = { showColorPicker = true },
-                    leading = {
-                        Box(
-                            modifier = Modifier
-                                .size(22.dp)
-                                .clip(CircleShape)
-                                .background(Color(colorArgb)),
-                        )
-                    },
-                )
-                EditorDivider()
-                EditorValueRow(
-                    label = "币种",
-                    value = currency,
-                    onClick = { showCurrencyPicker = true },
-                )
-            }
-
-            EditorCard {
-                EditorSwitchRow(title = "置顶", checked = pinned, onCheckedChange = { pinned = it })
-                EditorDivider()
-                EditorSwitchRow(
-                    title = "计入净资产",
-                    checked = includeNetWorth,
-                    onCheckedChange = { includeNetWorth = it },
-                )
-            }
-
-            if (onArchive != null) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                    TextButton(onClick = onArchive) {
-                        Text("归档这个账户", color = MaterialTheme.colorScheme.error)
-                    }
-                }
-            }
-        }
-    }
-
-    if (showTypePicker) {
-        AccountTypePickerDialog(
-            selected = type,
-            onDismiss = { showTypePicker = false },
-            onPick = { option ->
-                type = option
-                // Follow the new type's colour until the user chooses one.
-                if (!colorPicked) colorArgb = AssetsViewModel.defaultColorFor(option)
-                // Only into an empty box, and only for a type that actually has a statement: the
-                // suggestion is a starting point, not a stored value.
-                option.suggestedBillingDay?.let { if (billDayStr.isBlank()) billDayStr = it.toString() }
-                option.suggestedRepaymentDay?.let { if (repayDayStr.isBlank()) repayDayStr = it.toString() }
-                showTypePicker = false
-            },
-        )
-    }
-
-    if (showIconPicker) {
-        IconPickerDialog(
-            selected = effectiveIcon,
-            onDismiss = { showIconPicker = false },
-            onPick = { key ->
-                iconKey = if (key == effectiveIcon) "" else key
-                showIconPicker = false
-            },
-        )
-    }
-
-    if (showColorPicker) {
-        ColorPickerDialog(
-            selected = colorArgb,
-            onDismiss = { showColorPicker = false },
-            onPick = { color ->
-                colorArgb = color
-                colorPicked = true
-                showColorPicker = false
-            },
-        )
-    }
-
-    if (showCurrencyPicker) {
-        CurrencyPickerDialog(
-            selected = currency,
-            onDismiss = { showCurrencyPicker = false },
-            onPick = { code ->
-                currency = code
-                showCurrencyPicker = false
-            },
-        )
-    }
-
-    typing?.let { field ->
-        NumberEntryDialog(
-            field = field,
-            initial = when (field) {
-                TypingField.Limit -> limitStr
-                TypingField.BillDay -> billDayStr
-                TypingField.RepayDay -> repayDayStr
-            },
-            currency = currency,
-            limitLabel = limitLabelFor(type),
-            onDismiss = { typing = null },
-            onConfirm = { raw ->
-                when (field) {
-                    TypingField.Limit -> limitStr = raw
-                    TypingField.BillDay -> billDayStr = raw
-                    TypingField.RepayDay -> repayDayStr = raw
-                }
-                typing = null
-            },
-        )
-    }
-}
-
-/** The three rows that open the number keypad. One enum keeps their state in one place. */
-private enum class TypingField { Limit, BillDay, RepayDay }
-
-@Composable
-private fun EditorCard(content: @Composable () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-    ) {
-        content()
-    }
-}
-
-@Composable
-private fun EditorDivider() {
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-}
-
-/**
- * A label on the left and an editable value on the right, in one line.
- *
- * The label is not a floating caption above a box: the value is where the user is looking, and a
- * box drawn around every field turns six settings into six form controls.
- */
-@Composable
-private fun EditorTextRow(
-    label: String,
-    value: String,
-    onValueChange: (String) -> Unit,
-    placeholder: String,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(end = 16.dp),
-        )
-        Box(modifier = Modifier.weight(1f)) {
-            if (value.isEmpty()) {
-                Text(
-                    text = placeholder,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(
-                    color = MaterialTheme.colorScheme.onSurface,
-                ),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-    }
-}
-
-/** A label on the left, the current value and an arrow on the right. Tapping opens a picker. */
-@Composable
-private fun EditorValueRow(
-    label: String,
-    value: String,
-    onClick: () -> Unit,
-    placeholder: String? = null,
-    isError: Boolean = false,
-    leading: (@Composable () -> Unit)? = null,
-) {
-    val shown = value.ifBlank { placeholder.orEmpty() }
-    val focus = LocalFocusManager.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClickLabel = "修改$label") {
-                // The name row is an inline text field and keeps focus until something takes it.
-                // Without this the keyboard stays up under a picker the user just opened.
-                focus.clearFocus()
-                onClick()
-            }
-            .padding(vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(end = 16.dp),
-        )
-        Spacer(Modifier.weight(1f))
-        if (leading != null) {
-            leading()
-            Spacer(Modifier.width(8.dp))
-        }
-        Text(
-            text = shown,
-            style = MaterialTheme.typography.bodyMedium,
-            color = when {
-                isError -> MaterialTheme.colorScheme.error
-                value.isBlank() -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-        )
-        Icon(
-            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.outline,
-            modifier = Modifier.size(18.dp),
-        )
-    }
-}
-
-@Composable
-private fun EditorSwitchRow(title: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
-}
-
-/**
- * One number at a time, in a box that holds nothing else.
- *
- * A day is refused here rather than on the row: 29–31 cannot be stored (the cycle is calculated
- * with 1..28), and a number the user typed must never come back different, so the only place to
- * say so is before it is accepted.
- */
-@Composable
-private fun NumberEntryDialog(
-    field: TypingField,
-    initial: String,
-    currency: String,
-    limitLabel: String,
-    onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit,
-) {
-    var input by remember { mutableStateOf(initial) }
-    val trimmed = input.trim()
-    val asDay = trimmed.toIntOrNull()
-    val bad = when (field) {
-        TypingField.Limit -> false
-        TypingField.BillDay, TypingField.RepayDay ->
-            trimmed.isNotEmpty() && (asDay == null || asDay !in 1..28)
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                when (field) {
-                    TypingField.Limit -> limitLabel
-                    TypingField.BillDay -> "账单日"
-                    TypingField.RepayDay -> "还款日"
-                },
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    singleLine = true,
-                    isError = bad,
-                    placeholder = {
-                        Text(
-                            when (field) {
-                                TypingField.Limit -> "不填就只看余额"
-                                TypingField.BillDay -> "不填按 $DEFAULT_BILLING_DAY 号"
-                                TypingField.RepayDay -> "不填按 $DEFAULT_REPAYMENT_DAY 号"
-                            },
-                        )
-                    },
-                    suffix = if (field == TypingField.Limit) ({ Text(currency) }) else null,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (bad) {
-                    Text(
-                        text = "只能填 1 到 28 号",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = !bad,
-                onClick = {
-                    onConfirm(if (field == TypingField.Limit) trimmed else asDay?.toString() ?: "")
-                },
-            ) { Text("确定") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    )
-}
-
-/** The 13 account types, one list, each row showing what the type is for. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun AccountTypePickerDialog(
-    selected: AccountType,
-    onDismiss: () -> Unit,
-    onPick: (AccountType) -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("账户类型") },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 420.dp)
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                AccountType.entries.forEach { option ->
-                    val isSelected = option == selected
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(onClickLabel = "选${option.displayNameZh}") { onPick(option) }
-                            .padding(vertical = 10.dp, horizontal = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = option.displayNameZh,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = typeHintFor(option),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            // Two lines, not one: at font_scale 1.3 one line cuts the hint to
-                            // "银行信用卡，能填额度和每…", which is the half of the sentence that
-                            // says what the type is for. One line is enough at the default scale,
-                            // so this only ever wraps when the reader asked for bigger text.
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (isSelected) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    )
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun IconPickerDialog(
-    selected: String,
-    onDismiss: () -> Unit,
-    onPick: (String) -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("图标") },
-        text = {
-            FlowRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 420.dp)
-                    .verticalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                ACCOUNT_ICON_KEYS.forEach { key ->
-                    val isSelected = selected == key
-                    FilterChip(
-                        selected = isSelected,
-                        onClick = { onPick(key) },
-                        label = { Text(iconLabelFor(key)) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = IconRegistry.resolve(key),
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        },
-                    )
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    )
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ColorPickerDialog(
-    selected: Long,
-    onDismiss: () -> Unit,
-    onPick: (Long) -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("颜色") },
-        text = {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                ACCOUNT_COLORS.forEach { color ->
-                    val isSelected = selected == color
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(Color(color))
-                            .clickable(onClickLabel = if (isSelected) "已选中" else "用这个颜色") { onPick(color) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (isSelected) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    )
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun CurrencyPickerDialog(
-    selected: String,
-    onDismiss: () -> Unit,
-    onPick: (String) -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("币种") },
-        text = {
-            FlowRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 420.dp)
-                    .verticalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                CurrencyCatalog.supported.forEach { cur ->
-                    FilterChip(
-                        selected = selected == cur.code,
-                        onClick = { onPick(cur.code) },
-                        label = { Text("${cur.nameZh} ${cur.code}") },
-                    )
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    )
-}
-
-/** The one-line read-back the user confirms before saving. */
-/**
- * Puts the group whose accounts owe money above the ones that hold it.
- *
- * The overview groups accounts by type family and hands them over in account order, so which
- * group lands first depends on when each account was created. The reference app always draws
- * the credit group first: it is the only group with a due date attached and an amount to pay,
- * and the cash total below it is what is left afterwards. Order within the same kind is kept,
- * and an empty group is not promoted just because its title mentions credit.
- */
 internal fun orderedAssetGroups(
     groups: Map<String, List<Account>>,
 ): List<Pair<String, List<Account>>> = groups.entries
     .sortedBy { (_, accounts) -> if (accounts.any { it.type.isLiability }) 0 else 1 }
     .map { it.key to it.value }
 
-internal fun draftSummary(
-    name: String,
-    type: AccountType,
-    currency: String,
-    balance: Money?,
-    limit: Money,
-    billDay: Int?,
-    repayDay: Int?,
-    hasStatement: Boolean,
-    pinned: Boolean,
-): String {
-    val parts = buildList {
-        add(name.trim().ifBlank { "未命名账户" })
-        add(type.displayNameZh)
-        add(currency)
-        if (hasStatement && limit.isPositive) add("${limitLabelShortFor(type)} ${limit.format(currency)}")
-        if (hasStatement && billDay != null && repayDay != null) {
-            add("每月 $billDay 号出账 / $repayDay 号还款")
-        }
-        if (balance != null && type.isLiability) {
-            add(
-                when {
-                    balance.isNegative -> "还欠 ${balance.abs().format(currency)}"
-                    balance.isPositive -> "多还了 ${balance.format(currency)}"
-                    else -> "已经还清"
-                },
-            )
-        } else if (balance != null) {
-            add(if (balance.isNegative) "透支 ${balance.abs().format(currency)}" else "余额 ${balance.format(currency)}")
-        }
-        if (pinned) add("置顶")
-        if (!type.isLiability && balance?.isNegative == true) add("这笔算负债")
-    }
-    return parts.joinToString(" · ")
-}
-
-/**
- * What the chosen type actually means for this form, in the smallest number of words that still
- * lets the user tell it apart from its neighbours.
- *
- * The sentence has one job: say where the money is. An earlier version ended nine of the thirteen
- * with 「只有余额」, which is a fact about a field that is not on screen yet — the user has filled
- * nothing in, so "there is no 额度 here" answers a question he has not asked, and the nine hints
- * that shared it were indistinguishable from each other. The absence of the limit card is said by
- * the form itself: pick 储蓄卡 and the second card does not appear.
- *
- * 额度 is now named only on the two types that really have a revolving limit. Naming it elsewhere
- * would promise a field the user will not get.
- *
- * Why a list and not the grouped icon grid the reference app uses: 一木 fills a grid because it
- * ships forty-odd brand icons (支付宝 / 微信 / 京东 / 抖音月付 …) that tell the cells apart. We have
- * no brand icons, so thirteen types in a grid would share one set of generic marks and read as a
- * wall of identical shapes. A list has the horizontal room for the sentence above, and that
- * sentence is doing the job the icons do there.
- */
-internal fun typeHintFor(type: AccountType): String = when (type) {
-    AccountType.CASH -> "手上有多少现金"
-    AccountType.BANK -> "银行卡、存折"
-    AccountType.E_WALLET -> "微信、支付宝、云闪付"
-    AccountType.PREPAID -> "饭卡、公交卡，先充后用"
-    AccountType.CREDIT_CARD -> "能填额度和每月账单日"
-    AccountType.CREDIT_PAY -> "花呗、白条、分付，有额度"
-    AccountType.LOAN -> "借呗、微粒贷，填借款总额"
-    AccountType.MORTGAGE -> "房贷、车贷这类长期贷款"
-    AccountType.INVESTMENT -> "股票、基金、理财"
-    AccountType.RECEIVABLE -> "别人欠你的钱"
-    AccountType.PAYABLE -> "你欠别人的钱"
-    AccountType.FIXED_ASSET -> "房子、车子这类"
-    AccountType.VALUABLE -> "转手能卖的旧东西"
-}
-
-internal fun iconLabelFor(key: String): String = when (key) {
-    "wallet" -> "钱包"
-    "bank" -> "银行"
-    "credit_card" -> "信用卡"
-    "credit_pay" -> "信用支付"
-    "loan" -> "网贷"
-    "mortgage" -> "房贷车贷"
-    "prepaid" -> "储值卡"
-    "trending_up" -> "投资"
-    "savings" -> "储蓄"
-    "payments" -> "债务"
-    "home" -> "房"
-    "valuable" -> "数码"
-    "favorite" -> "常用"
-    "work" -> "工作"
-    "transfer" -> "转账"
-    "chat_wallet" -> "聊天钱包"
-    else -> "其他"
-}
-
-/**
- * What is left to say about this cycle. There are three different situations behind a zero
- * bill, and calling all of them 本期已还清 is wrong:
- *
- * - money was spent inside this cycle (未出账)     -> it is spent, just not billed yet
- * - the card carries a debt from before this app  -> nothing here was billed to this cycle
- * - genuinely nothing owed and nothing spent      -> 已还清
- *
- * The middle one is the normal state right after importing from another app, where a balance
- * is written straight onto the account and no cycle is ever produced. Telling nine of those
- * "已还清" next to 已用 ¥12,500 is a contradiction on one line.
- */
 private enum class BillPhase { Due, NotYetBilled, NoBill, Settled }
 
 private fun phaseOf(bill: CreditCardBillSummary): BillPhase = when {
@@ -2366,25 +1428,4 @@ private fun billStatusText(
         BillPhase.NoBill -> "本期无账单"
         BillPhase.Settled -> "本期已还清"
     }
-}
-
-@Composable
-private fun CalibrateBalanceDialog(
-    account: Account,
-    onDismiss: () -> Unit,
-    onConfirm: (Money) -> Unit,
-) {
-    var input by remember { mutableStateOf(account.balance.formatPlain(2)) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("余额校准 · ${account.name}") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("系统将自动生成一笔「余额校准」差额流水，保证历史账务可追溯。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedTextField(value = input, onValueChange = { input = it }, label = { Text("实际余额 (${account.currencyCode})") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            }
-        },
-        confirmButton = { TextButton(onClick = { Money.parse(input)?.let(onConfirm) }) { Text("确认校准") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    )
 }

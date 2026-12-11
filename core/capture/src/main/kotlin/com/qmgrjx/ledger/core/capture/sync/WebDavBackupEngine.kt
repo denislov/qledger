@@ -4,6 +4,8 @@ import android.os.Build
 import androidx.room.withTransaction
 import com.qmgrjx.ledger.core.database.QLedgerDatabase
 import com.qmgrjx.ledger.core.database.entity.AccountEntity
+import com.qmgrjx.ledger.core.database.entity.AccountLoanTermsEntity
+import com.qmgrjx.ledger.core.database.entity.AccountProfileEntity
 import com.qmgrjx.ledger.core.database.entity.AutoCaptureRuleEntity
 import com.qmgrjx.ledger.core.database.entity.BudgetEntity
 import com.qmgrjx.ledger.core.database.entity.CategoryEntity
@@ -17,7 +19,9 @@ import com.qmgrjx.ledger.core.database.entity.TagEntity
 import com.qmgrjx.ledger.core.database.entity.TransactionEntity
 import com.qmgrjx.ledger.core.database.entity.TransactionTagCrossRef
 import com.qmgrjx.ledger.core.model.BackupManifest
+import com.qmgrjx.ledger.core.model.AccountType
 import com.qmgrjx.ledger.core.model.WebDavConfig
+import com.qmgrjx.ledger.core.model.editingFields
 import com.qmgrjx.ledger.core.security.CryptoBox
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -31,6 +35,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.time.LocalDate
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 import javax.inject.Inject
@@ -55,7 +60,33 @@ data class BackupPayload(
 )
 
 @Serializable data class LedgerDto(val id: Long, val name: String, val icon: String, val defaultCurrency: String, val isIsolatedAssets: Boolean, val isArchived: Boolean, val sortOrder: Int)
-@Serializable data class AccountDto(val id: Long, val name: String, val type: String, val currencyCode: String, val balanceScaled: Long, val creditLimitScaled: Long, val billingDay: Int?, val repaymentDay: Int?, val scopeLedgerId: Long?, val includeInNetWorth: Boolean, val icon: String, val colorArgb: Long, val isArchived: Boolean, val sortOrder: Int)
+@Serializable
+data class AccountDto(
+    val id: Long, val name: String, val type: String, val currencyCode: String, val balanceScaled: Long,
+    val creditLimitScaled: Long, val billingDay: Int?, val repaymentDay: Int?, val scopeLedgerId: Long?,
+    val includeInNetWorth: Boolean, val icon: String, val colorArgb: Long, val isArchived: Boolean,
+    val sortOrder: Int, val profile: AccountProfileDto = AccountProfileDto(), val loan: AccountLoanDto? = null,
+)
+
+@Serializable
+data class AccountProfileDto(
+    val alias: String = "",
+    val note: String = "",
+    val displayGroup: String = "",
+    val institution: String = "",
+    val cardLastFour: String = "",
+    val expirationEpochDay: Long? = null,
+    val acquisitionEpochDay: Long? = null,
+    val acquisitionCostScaled: Long? = null,
+)
+
+@Serializable
+data class AccountLoanDto(
+    val principalScaled: Long,
+    val startEpochDay: Long? = null,
+    val termMonths: Int? = null,
+    val annualInterestPercent: String? = null,
+)
 @Serializable data class CategoryDto(val id: Long, val parentId: Long?, val name: String, val flowType: String, val icon: String, val colorArgb: Long, val sortOrder: Int, val isArchived: Boolean)
 @Serializable data class TagDto(val id: Long, val name: String, val colorArgb: Long)
 @Serializable data class TransactionDto(val id: Long, val ledgerId: Long, val type: String, val accountId: Long, val targetAccountId: Long?, val categoryId: Long?, val originalAmountScaled: Long, val originalCurrency: String, val exchangeRate: String, val accountAmountScaled: Long, val targetAmountScaled: Long?, val feeAmountScaled: Long, val occurredAtEpochMs: Long, val linkedTransactionId: Long?, val reimbursementStatus: String, val merchant: String, val member: String, val project: String, val note: String, val receiptUri: String?, val source: String, val dedupHash: String?)
@@ -175,7 +206,7 @@ class WebDavBackupEngine @Inject constructor(
     private suspend fun readBackupPayload(): BackupPayload = db.withTransaction {
         BackupPayload(
             ledgers = db.ledgerDao().getAllOnce().map { LedgerDto(it.id, it.name, it.icon, it.defaultCurrency, it.isIsolatedAssets, it.isArchived, it.sortOrder) },
-            accounts = db.accountDao().getAllOnce().map { AccountDto(it.id, it.name, it.type, it.currencyCode, it.balanceScaled, it.creditLimitScaled, it.billingDay, it.repaymentDay, it.scopeLedgerId, it.includeInNetWorth, it.icon, it.colorArgb, it.isArchived, it.sortOrder) },
+            accounts = db.accountDao().getAllOnce().map { it.toBackupAccount() },
             categories = db.categoryDao().getAllOnce().map { CategoryDto(it.id, it.parentId, it.name, it.flowType, it.icon, it.colorArgb, it.sortOrder, it.isArchived) },
             tags = db.tagDao().getAllOnce().map { TagDto(it.id, it.name, it.colorArgb) },
             transactions = db.transactionDao().getAllOnce().map { TransactionDto(it.id, it.ledgerId, it.type, it.accountId, it.targetAccountId, it.categoryId, it.originalAmountScaled, it.originalCurrency, it.exchangeRate, it.accountAmountScaled, it.targetAmountScaled, it.feeAmountScaled, it.occurredAtEpochMs, it.linkedTransactionId, it.reimbursementStatus, it.merchant, it.member, it.project, it.note, it.receiptUri, it.source, it.dedupHash) },
@@ -228,7 +259,7 @@ class WebDavBackupEngine @Inject constructor(
             db.ledgerDao().deleteAll()
 
             db.ledgerDao().insertAll(payload.ledgers.map { LedgerEntity(it.id, it.name, it.icon, it.defaultCurrency, it.isIsolatedAssets, it.isArchived, it.sortOrder) })
-            db.accountDao().insertAll(payload.accounts.map { AccountEntity(it.id, it.name, it.type, it.currencyCode, it.balanceScaled, it.creditLimitScaled, it.billingDay, it.repaymentDay, it.scopeLedgerId, it.includeInNetWorth, it.icon, it.colorArgb, it.isArchived, it.sortOrder) })
+            db.accountDao().insertAll(payload.accounts.map { it.toAccountEntity() })
             db.categoryDao().insertAll(payload.categories.map { CategoryEntity(it.id, it.parentId, it.name, it.flowType, it.icon, it.colorArgb, it.sortOrder, it.isArchived) })
             db.tagDao().insertAll(payload.tags.map { TagEntity(it.id, it.name, it.colorArgb) })
             db.transactionDao().insertAll(payload.transactions.map { TransactionEntity(it.id, it.ledgerId, it.type, it.accountId, it.targetAccountId, it.categoryId, it.originalAmountScaled, it.originalCurrency, it.exchangeRate, it.accountAmountScaled, it.targetAmountScaled, it.feeAmountScaled, it.occurredAtEpochMs, it.linkedTransactionId, it.reimbursementStatus, it.merchant, it.member, it.project, it.note, it.receiptUri, it.source, it.dedupHash) })
@@ -268,6 +299,22 @@ class WebDavBackupEngine @Inject constructor(
         require(payload.accounts.all { it.scopeLedgerId == null || it.scopeLedgerId in ledgerIds }) {
             "备份中有账户缺少所属账本"
         }
+        for (account in payload.accounts) {
+            val profile = account.profile
+            require(profile.cardLastFour.isEmpty() || profile.cardLastFour.matches(Regex("[0-9]{4}"))) {
+                "备份中有无效的卡号末四位"
+            }
+            require(profile.acquisitionCostScaled == null || profile.acquisitionCostScaled >= 0L) { "备份中有无效的购置成本" }
+            listOfNotNull(profile.expirationEpochDay, profile.acquisitionEpochDay, account.loan?.startEpochDay).forEach {
+                require(runCatching { LocalDate.ofEpochDay(it) }.isSuccess) { "备份中有无效的账户日期" }
+            }
+            account.loan?.let { loan ->
+                require(loan.termMonths == null || loan.termMonths > 0) { "备份中有无效的贷款期数" }
+                require(loan.annualInterestPercent == null || (loan.annualInterestPercent.toBigDecimalOrNull()?.signum() ?: -1) >= 0) {
+                    "备份中有无效的贷款利率"
+                }
+            }
+        }
         require(payload.transactions.all { transaction ->
             transaction.ledgerId in ledgerIds && transaction.accountId in accountIds &&
                 (transaction.targetAccountId == null || transaction.targetAccountId in accountIds)
@@ -278,6 +325,38 @@ class WebDavBackupEngine @Inject constructor(
         val hashes = payload.transactions.mapNotNull { it.dedupHash }
         require(hashes.size == hashes.toSet().size) { "备份中有重复的导入记录" }
     }
+
+    private fun AccountEntity.toBackupAccount(): AccountDto {
+        val loan = loanTerms.takeIf { isLoanAccountType(type) }
+        return AccountDto(
+            id, name, type, currencyCode, balanceScaled,
+            // Keep this amount readable by format-v1 clients that stored it under creditLimitScaled.
+            loan?.loanPrincipalScaled ?: creditLimitScaled, billingDay, repaymentDay, scopeLedgerId,
+            includeInNetWorth, icon, colorArgb, isArchived, sortOrder,
+            AccountProfileDto(
+                profile.alias, profile.note, profile.displayGroup, profile.institution, profile.cardLastFour,
+                profile.expirationEpochDay, profile.acquisitionEpochDay, profile.acquisitionCostScaled,
+            ),
+            loan?.let { AccountLoanDto(it.loanPrincipalScaled, it.loanStartEpochDay, it.loanTermMonths, it.loanAnnualInterestPercent) },
+        )
+    }
+
+    private fun AccountDto.toAccountEntity(): AccountEntity {
+        val isLoan = isLoanAccountType(type)
+        return AccountEntity(
+            id, name, type, currencyCode, balanceScaled, if (isLoan) 0L else creditLimitScaled,
+            billingDay, repaymentDay, scopeLedgerId, includeInNetWorth, icon, colorArgb, isArchived, sortOrder,
+            AccountProfileEntity(
+                profile.alias, profile.note, profile.displayGroup, profile.institution, profile.cardLastFour,
+                profile.expirationEpochDay, profile.acquisitionEpochDay, profile.acquisitionCostScaled,
+            ),
+            if (isLoan) AccountLoanTermsEntity(
+                loan?.principalScaled ?: creditLimitScaled, loan?.startEpochDay, loan?.termMonths, loan?.annualInterestPercent,
+            ) else AccountLoanTermsEntity(),
+        )
+    }
+
+    private fun isLoanAccountType(type: String): Boolean = AccountType.entries.any { it.name == type && it.editingFields.loan }
 
     private fun buildFolderUrl(config: WebDavConfig): String {
         val base = config.serverUrl.trim().trimEnd('/')

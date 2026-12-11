@@ -66,7 +66,7 @@ annotation class SeedDemoData
         PendingDraftEntity::class,
         TransactionFtsEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = true,
 )
 abstract class QLedgerDatabase : RoomDatabase() {
@@ -86,6 +86,23 @@ abstract class QLedgerDatabase : RoomDatabase() {
     abstract fun pendingDraftDao(): PendingDraftDao
 
     companion object {
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                for (column in listOf("alias", "note", "displayGroup", "institution", "cardLastFour")) {
+                    db.execSQL("ALTER TABLE accounts ADD COLUMN $column TEXT NOT NULL DEFAULT ''")
+                }
+                for (column in listOf("expirationEpochDay", "acquisitionEpochDay", "acquisitionCostScaled", "loanStartEpochDay", "loanTermMonths")) {
+                    db.execSQL("ALTER TABLE accounts ADD COLUMN $column INTEGER")
+                }
+                db.execSQL("ALTER TABLE accounts ADD COLUMN loanAnnualInterestPercent TEXT")
+                db.execSQL("ALTER TABLE accounts ADD COLUMN loanPrincipalScaled INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    "UPDATE accounts SET loanPrincipalScaled = creditLimitScaled, creditLimitScaled = 0 " +
+                        "WHERE type IN ('LOAN', 'MORTGAGE')",
+                )
+            }
+        }
+
         /**
          * Gives budgets an explicit currency and a start month.
          *

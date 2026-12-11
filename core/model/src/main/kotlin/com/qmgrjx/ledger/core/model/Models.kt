@@ -27,7 +27,12 @@ data class Account(
     val colorArgb: Long = 0xFF0E7C66L,
     val isArchived: Boolean = false,
     val sortOrder: Int = 0,
-)
+    val profile: AccountProfile = AccountProfile(),
+    val loanTerms: AccountLoanTerms = AccountLoanTerms(),
+) {
+    val displayGroup: String get() = profile.displayGroup.ifBlank { type.groupNameZh }
+    val principalOrLimit: Money get() = if (type.editingFields.loan) loanTerms.principal else creditLimit
+}
 
 data class Category(
     val id: Long = 0L,
