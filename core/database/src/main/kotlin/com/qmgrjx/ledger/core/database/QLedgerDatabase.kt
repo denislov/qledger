@@ -20,6 +20,7 @@ import com.qmgrjx.ledger.core.database.dao.RecurringRuleDao
 import com.qmgrjx.ledger.core.database.dao.TagDao
 import com.qmgrjx.ledger.core.database.dao.TransactionDao
 import com.qmgrjx.ledger.core.database.entity.AccountEntity
+import com.qmgrjx.ledger.core.database.entity.AccountStatementRuleEntity
 import com.qmgrjx.ledger.core.database.entity.AutoCaptureRuleEntity
 import com.qmgrjx.ledger.core.database.entity.BudgetEntity
 import com.qmgrjx.ledger.core.database.entity.CategoryEntity
@@ -39,6 +40,7 @@ import com.qmgrjx.ledger.core.model.AccountType
 import com.qmgrjx.ledger.core.model.CurrencyCatalog
 import com.qmgrjx.ledger.core.model.FlowType
 import com.qmgrjx.ledger.core.model.Money
+import java.time.LocalDate
 import javax.inject.Inject
 import javax.inject.Qualifier
 import javax.inject.Singleton
@@ -51,6 +53,7 @@ annotation class SeedDemoData
     entities = [
         LedgerEntity::class,
         AccountEntity::class,
+        AccountStatementRuleEntity::class,
         CategoryEntity::class,
         TagEntity::class,
         TransactionEntity::class,
@@ -66,7 +69,7 @@ annotation class SeedDemoData
         PendingDraftEntity::class,
         TransactionFtsEntity::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = true,
 )
 abstract class QLedgerDatabase : RoomDatabase() {
@@ -86,6 +89,35 @@ abstract class QLedgerDatabase : RoomDatabase() {
     abstract fun pendingDraftDao(): PendingDraftDao
 
     companion object {
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS account_statement_rules (
+                        accountId INTEGER NOT NULL, startsEpochDay INTEGER NOT NULL,
+                        billingDay INTEGER NOT NULL, repaymentDay INTEGER NOT NULL,
+                        PRIMARY KEY(accountId, startsEpochDay),
+                        FOREIGN KEY(accountId) REFERENCES accounts(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO account_statement_rules
+                    SELECT id, ${LocalDate.MIN.toEpochDay()}, MIN(MAX(COALESCE(billingDay, 1), 1), 28),
+                        MIN(MAX(COALESCE(repaymentDay, 20), 1), 28)
+                    FROM accounts WHERE type IN ('CREDIT_CARD', 'CREDIT_PAY', 'LOAN', 'MORTGAGE')
+                    """.trimIndent(),
+                )
+                db.execSQL("ALTER TABLE installment_plans ADD COLUMN postedPrincipalScaled INTEGER")
+                db.execSQL("ALTER TABLE installment_plans ADD COLUMN originalTransactionId INTEGER")
+                db.execSQL("CREATE UNIQUE INDEX index_installment_plans_originalTransactionId ON installment_plans(originalTransactionId)")
+                db.execSQL("ALTER TABLE pending_drafts ADD COLUMN suggestedTargetAccountId INTEGER")
+                db.execSQL("ALTER TABLE pending_drafts ADD COLUMN suggestedTargetAccountName TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE pending_drafts ADD COLUMN feeScaled INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         val MIGRATION_7_8 = object : Migration(7, 8) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 for (column in listOf("alias", "note", "displayGroup", "institution", "cardLastFour")) {

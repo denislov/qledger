@@ -23,15 +23,15 @@ class AccountMigrationTest {
 
     @Test
     fun everyReleasedSchemaRetainsAccountsAndTransfers() {
-        for (version in 1..7) {
+        for (version in 1..8) {
             val databaseName = "account-migration-$version.db"
             try {
                 helper.createDatabase(databaseName, version).use(::writeOldAccounts)
                 helper.runMigrationsAndValidate(
-                    databaseName, 8, true,
+                    databaseName, 9, true,
                     QLedgerDatabase.MIGRATION_1_2, QLedgerDatabase.MIGRATION_2_3, QLedgerDatabase.MIGRATION_3_4,
                     QLedgerDatabase.MIGRATION_4_5, QLedgerDatabase.MIGRATION_5_6, QLedgerDatabase.MIGRATION_6_7,
-                    QLedgerDatabase.MIGRATION_7_8,
+                    QLedgerDatabase.MIGRATION_7_8, QLedgerDatabase.MIGRATION_8_9,
                 ).use { migrated -> verifyMigratedAccounts(migrated, version) }
             } finally {
                 instrumentation.targetContext.deleteDatabase(databaseName)
@@ -40,6 +40,7 @@ class AccountMigrationTest {
     }
 
     private fun writeOldAccounts(db: SupportSQLiteDatabase) {
+        val hasSeparatePrincipal = db.version >= 8
         db.execSQL("INSERT INTO ledgers VALUES (4, 'Test ledger', '', 'CNY', 1, 0, 0)")
         db.execSQL(
             """
@@ -51,6 +52,9 @@ class AccountMigrationTest {
                    (13, 'Bank', 'BANK', 'CNY', 880005, 0, NULL, NULL, 4, 1, '', 0, 0, 3)
             """.trimIndent(),
         )
+        if (hasSeparatePrincipal) {
+            db.execSQL("UPDATE accounts SET loanPrincipalScaled = creditLimitScaled, creditLimitScaled = 0 WHERE type IN ('LOAN', 'MORTGAGE')")
+        }
         db.execSQL(
             """
             INSERT INTO transactions (id, ledgerId, type, accountId, targetAccountId, originalAmountScaled,
@@ -103,6 +107,15 @@ class AccountMigrationTest {
             assertTrue(rows.moveToFirst())
             assertEquals(listOf(4L, 13L, 10L, 12345L), (0..3).map(rows::getLong))
             assertEquals("Old tag", rows.getString(4))
+        }
+        db.query("SELECT accountId, billingDay, repaymentDay FROM account_statement_rules ORDER BY accountId").use { rows ->
+            assertEquals(3, rows.count)
+            assertTrue(rows.moveToFirst())
+            assertEquals(listOf(10L, 5L, 25L), (0..2).map(rows::getLong))
+            assertTrue(rows.moveToNext())
+            assertEquals(listOf(11L, 1L, 12L), (0..2).map(rows::getLong))
+            assertTrue(rows.moveToNext())
+            assertEquals(listOf(12L, 1L, 20L), (0..2).map(rows::getLong))
         }
     }
 }

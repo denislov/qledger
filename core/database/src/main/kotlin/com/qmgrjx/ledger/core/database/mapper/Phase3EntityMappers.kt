@@ -52,6 +52,9 @@ fun PendingDraftEntity.toDomain() = PendingDraft(
     dedupHash = dedupHash,
     confidence = confidence,
     createdAtMs = createdAtMs,
+    suggestedTargetAccountId = suggestedTargetAccountId,
+    suggestedTargetAccountName = suggestedTargetAccountName,
+    fee = Money(feeScaled),
 )
 
 fun PendingDraft.toEntity() = PendingDraftEntity(
@@ -71,4 +74,7 @@ fun PendingDraft.toEntity() = PendingDraftEntity(
     dedupHash = dedupHash,
     confidence = confidence,
     createdAtMs = createdAtMs,
+    suggestedTargetAccountId = suggestedTargetAccountId,
+    suggestedTargetAccountName = suggestedTargetAccountName,
+    feeScaled = fee.scaled,
 )

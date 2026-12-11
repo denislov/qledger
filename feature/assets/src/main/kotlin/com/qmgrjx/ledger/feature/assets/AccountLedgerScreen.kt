@@ -76,9 +76,12 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.qmgrjx.ledger.core.domain.FxConverter
 import com.qmgrjx.ledger.core.model.Account
+import com.qmgrjx.ledger.core.model.BillCycleStatus
 import com.qmgrjx.ledger.core.model.Ledger
 import com.qmgrjx.ledger.core.model.billTitleZh
 import com.qmgrjx.ledger.core.model.Money
+import com.qmgrjx.ledger.core.model.RepaymentAmounts
+import com.qmgrjx.ledger.core.model.editingFields
 import com.qmgrjx.ledger.core.model.TransactionType
 import com.qmgrjx.ledger.core.ui.components.IconRegistry
 import com.qmgrjx.ledger.core.ui.components.NeuCard
@@ -88,6 +91,7 @@ import com.qmgrjx.ledger.core.ui.theme.LocalNeuPalette
 import java.time.format.TextStyle
 import java.time.Instant
 import java.time.LocalDate
+import java.util.UUID
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -370,14 +374,9 @@ fun AccountLedgerScreen(
                                     // an imported account carries its debt in the balance and
                                     // never produces a cycle, so claiming a payment is a lie.
                                     text = when {
-                                        bill.billedDueAmount.isPositive && bill.daysUntilDue > 0 ->
-                                            "${bill.daysUntilDue} 天后待还 " +
-                                                bill.billedDueAmount.format(state.currencyCode, hideAmount = state.hideAmounts)
-                                        bill.billedDueAmount.isPositive && bill.daysUntilDue == 0L ->
-                                            "今天待还 " + bill.billedDueAmount.format(state.currencyCode, hideAmount = state.hideAmounts)
-                                        bill.billedDueAmount.isPositive ->
-                                            "还款日已过 ${-bill.daysUntilDue} 天，待还 " +
-                                                bill.billedDueAmount.format(state.currencyCode, hideAmount = state.hideAmounts)
+                                        bill.billedDueAmount.isPositive && bill.daysUntilDue > 0 -> "最早 ${bill.daysUntilDue} 天后到期"
+                                        bill.billedDueAmount.isPositive && bill.daysUntilDue == 0L -> "最早今天到期"
+                                        bill.billedDueAmount.isPositive -> "最早已逾期 ${-bill.daysUntilDue} 天"
                                         bill.unbilledAmount.isPositive -> "本期未出账"
                                         bill.totalDebt.isPositive -> "本期无账单"
                                         else -> "本期已还清"
@@ -394,20 +393,33 @@ fun AccountLedgerScreen(
                                 )
                             }
                             BillRow(
-                                "本期已出账单",
+                                "已出账待还",
                                 bill.billedDueAmount.format(state.currencyCode, hideAmount = state.hideAmounts),
                             )
                             BillRow(
                                 "未出账消费",
                                 bill.unbilledAmount.format(state.currencyCode, hideAmount = state.hideAmounts),
                             )
+                            if (bill.unassignedDebt.isPositive) {
+                                BillRow("未归期欠款", bill.unassignedDebt.format(state.currencyCode, hideAmount = state.hideAmounts))
+                            }
+                            if (bill.overpayment.isPositive) {
+                                BillRow("溢缴金额", bill.overpayment.format(state.currencyCode, hideAmount = state.hideAmounts))
+                            }
+                            bill.loanRepayments?.let { totals ->
+                                BillRow("已入账本金还款", totals.principal.format(state.currencyCode, hideAmount = state.hideAmounts))
+                                for ((currency, costs) in totals.costsByCurrency) {
+                                    if (costs.interest.isPositive) BillRow("已付利息 · $currency", costs.interest.format(currency, hideAmount = state.hideAmounts))
+                                    if (costs.fee.isPositive) BillRow("已付手续费 · $currency", costs.fee.format(currency, hideAmount = state.hideAmounts))
+                                }
+                            }
                             if (state.showsRevolvingLimit) {
                                 BillRow(
                                     "可用额度",
                                     bill.availableCredit.format(state.currencyCode, hideAmount = state.hideAmounts),
                                 )
                             }
-                            BillRow("最后还款日", bill.nextRepaymentDate.toString())
+                            if (bill.billedDueAmount.isPositive) BillRow("最早还款日", bill.nextRepaymentDate.toString())
                             if (state.showsMissingLimitHint) {
                                 Text(
                                     text = "还没填这张卡的额度，填上就能看到可用额度还剩多少。",
@@ -506,8 +518,8 @@ fun AccountLedgerScreen(
             account = account,
             state = state,
             onDismiss = { showRepayDialog = false },
-            onConfirm = { fromAccountId, amount ->
-                viewModel.repay(fromAccountId, amount)
+            onConfirm = { fromAccountId, amounts, requestId ->
+                viewModel.repay(fromAccountId, amounts, requestId)
                 showRepayDialog = false
             },
         )
@@ -724,7 +736,7 @@ private fun CycleHeader(cycle: AccountCycleGroup, currencyCode: String, hideAmou
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
             )
-            if (cycle.status == BillCycleStatus.PENDING) {
+            if (cycle.dueAmount.isPositive && cycle.status != BillCycleStatus.UNBILLED) {
                 Text(
                     text = "待还 ${cycle.dueAmount.format(currencyCode, hideAmount = hideAmounts)}",
                     style = MaterialTheme.typography.labelMedium,
@@ -743,7 +755,7 @@ private fun CycleBadge(status: BillCycleStatus, isCurrent: Boolean) {
     val container: Color
     val content: Color
     when (status) {
-        BillCycleStatus.PENDING -> {
+        BillCycleStatus.PENDING, BillCycleStatus.PARTIAL, BillCycleStatus.OVERDUE -> {
             container = MaterialTheme.colorScheme.errorContainer
             content = MaterialTheme.colorScheme.onErrorContainer
         }
@@ -844,13 +856,15 @@ private fun LedgerScopeMenu(
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun RepayDialog(
+internal fun RepayDialog(
     account: Account,
     state: AccountDetailUiState,
     onDismiss: () -> Unit,
-    onConfirm: (fromAccountId: Long, amount: Money) -> Unit,
+    onConfirm: (fromAccountId: Long, amounts: RepaymentAmounts, requestId: String) -> Unit,
 ) {
     val bill = state.creditBill
+    val loan = account.type.editingFields.loan
+    val requestId = rememberSaveable(account.id) { UUID.randomUUID().toString() }
     val payableFrom = remember(state.pickerAccounts) {
         state.pickerAccounts.filter { it.id != account.id && !it.type.isLiability }
     }
@@ -860,25 +874,25 @@ private fun RepayDialog(
         ?: Money.ZERO
     // With 隐藏金额 on, pre-filling the real figure would leak it straight back through the
     // text field, so the user types it themselves; the row figures above stay masked.
-    var amountInput by remember(account.id) {
-        mutableStateOf(if (state.hideAmounts) "" else suggested.formatPlain(2))
-    }
-
     val from = payableFrom.firstOrNull { it.id == fromId }
+    var amountInput by rememberSaveable(account.id) {
+        mutableStateOf(if (!state.hideAmounts && from?.currencyCode == account.currencyCode && suggested.isPositive) suggested.formatPlain(4) else "")
+    }
+    var interestInput by rememberSaveable(account.id) { mutableStateOf("") }
+    var feeInput by rememberSaveable(account.id) { mutableStateOf("") }
     val amount = Money.parse(amountInput)?.takeIf { it.isPositive }
+    val interest = if (interestInput.isBlank()) Money.ZERO else Money.parse(interestInput)?.takeUnless { it.isNegative }
+    val fee = if (feeInput.isBlank()) Money.ZERO else Money.parse(feeInput)?.takeUnless { it.isNegative }
+    val amounts = if (amount != null && interest != null && fee != null) RepaymentAmounts(amount, interest, fee) else null
+    val total = amounts?.let { runCatching { it.total }.getOrNull() }
     val crossCurrency = from != null && !from.currencyCode.equals(account.currencyCode, ignoreCase = true)
     val converted = amount?.let {
         if (crossCurrency) FxConverter.convert(it, from.currencyCode, account.currencyCode, state.fxRates) else it
     }
-    // A closed statement that is already settled leaves 待还 at 0 while real debt remains
-    // (unbilled spend, or a balance carried over). In that case the money still owed lives
-    // in 欠款, so the preview has to talk about 欠款 instead of a ¥0.00 statement.
     val billedDue = bill?.billedDueAmount ?: Money.ZERO
-    val targetLabel = if (billedDue.isPositive) "账单" else "欠款"
-    val targetBefore = if (billedDue.isPositive) billedDue else state.outstandingDebt
     val remaining = converted?.let { paid ->
-        (targetBefore - paid).let { if (it.isNegative) Money.ZERO else it }
-    } ?: targetBefore
+        maxOf(state.outstandingDebt - paid, Money.ZERO)
+    } ?: state.outstandingDebt
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -940,7 +954,14 @@ private fun RepayDialog(
                         payableFrom.forEach { acc ->
                             FilterChip(
                                 selected = fromId == acc.id,
-                                onClick = { fromId = acc.id },
+                                onClick = {
+                                    if (from?.currencyCode != acc.currencyCode) {
+                                        amountInput = ""
+                                        interestInput = ""
+                                        feeInput = ""
+                                    }
+                                    fromId = acc.id
+                                },
                                 label = { Text(text = acc.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             )
                         }
@@ -950,15 +971,19 @@ private fun RepayDialog(
                 OutlinedTextField(
                     value = amountInput,
                     onValueChange = { amountInput = it },
-                    label = { Text("还款金额（${from?.currencyCode ?: account.currencyCode}）") },
+                    label = { Text("${if (loan) "偿还本金" else "还款金额"}（${from?.currencyCode ?: account.currencyCode}）") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                if (from != null && amount != null) {
+                if (loan) {
+                    OutlinedTextField(interestInput, { interestInput = it }, label = { Text("利息（选填）") }, singleLine = true)
+                    OutlinedTextField(feeInput, { feeInput = it }, label = { Text("手续费（选填）") }, singleLine = true)
+                }
+                if (from != null && total != null) {
                     Text(
-                        text = "从「${from.name}」扣 ${amount.format(from.currencyCode, hideAmount = state.hideAmounts)}，" +
-                            "${account.name}${targetLabel}将变为 " +
+                        text = "从「${from.name}」扣 ${total.format(from.currencyCode, hideAmount = state.hideAmounts)}，" +
+                            "${account.name}剩余欠款 " +
                             remaining.format(account.currencyCode, hideAmount = state.hideAmounts),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -978,8 +1003,9 @@ private fun RepayDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = from != null && amount != null,
-                onClick = { if (from != null && amount != null) onConfirm(from.id, amount) },
+                enabled = from != null && amounts != null && total != null && converted?.isPositive == true &&
+                    (!loan || converted <= state.outstandingDebt),
+                onClick = { if (from != null && amounts != null) onConfirm(from.id, amounts, requestId) },
             ) { Text("确认还款") }
         },
         dismissButton = {

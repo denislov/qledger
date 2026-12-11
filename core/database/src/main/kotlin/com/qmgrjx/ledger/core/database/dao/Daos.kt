@@ -7,6 +7,7 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
 import com.qmgrjx.ledger.core.database.entity.AccountEntity
+import com.qmgrjx.ledger.core.database.entity.AccountStatementRuleEntity
 import com.qmgrjx.ledger.core.database.entity.CategoryEntity
 import com.qmgrjx.ledger.core.database.entity.FxRateEntity
 import com.qmgrjx.ledger.core.database.entity.LedgerEntity
@@ -66,6 +67,18 @@ interface AccountDao {
     @Query("SELECT * FROM accounts WHERE id = :id")
     fun observeById(id: Long): Flow<AccountEntity?>
 
+    @Query("SELECT * FROM account_statement_rules WHERE accountId = :id ORDER BY startsEpochDay")
+    suspend fun getStatementRules(id: Long): List<AccountStatementRuleEntity>
+
+    @Query("SELECT * FROM account_statement_rules ORDER BY accountId, startsEpochDay")
+    suspend fun getAllStatementRules(): List<AccountStatementRuleEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putStatementRules(rules: List<AccountStatementRuleEntity>)
+
+    @Query("DELETE FROM account_statement_rules WHERE accountId = :id")
+    suspend fun clearStatementRules(id: Long)
+
     @Query("SELECT COUNT(*) FROM transactions WHERE accountId = :id OR targetAccountId = :id")
     suspend fun countTransactions(id: Long): Int
 
@@ -77,7 +90,7 @@ interface AccountDao {
           (SELECT COUNT(*) FROM debt_records WHERE accountId = :id) +
           (SELECT COUNT(*) FROM installment_plans WHERE accountId = :id) +
           (SELECT COUNT(*) FROM auto_capture_rules WHERE targetAccountId = :id) +
-          (SELECT COUNT(*) FROM pending_drafts WHERE suggestedAccountId = :id)
+          (SELECT COUNT(*) FROM pending_drafts WHERE suggestedAccountId = :id OR suggestedTargetAccountId = :id)
         """,
     )
     suspend fun countOtherReferences(id: Long): Int
@@ -265,6 +278,9 @@ interface TransactionDao {
     @Query("SELECT COUNT(*) FROM transactions WHERE dedupHash = :hash")
     suspend fun countByDedupHash(hash: String): Int
 
+    @Query("SELECT * FROM transactions WHERE dedupHash LIKE 'debt:' || :debtId || ':%' ORDER BY occurredAtEpochMs, id")
+    fun observeDebtPostings(debtId: Long): Flow<List<TransactionEntity>>
+
     /**
      * Cheap totals for the profile banner. Aggregating in SQL avoids materialising every
      * transaction plus its ledger/account/category/tag joins just to show two numbers.
@@ -279,20 +295,22 @@ interface TransactionDao {
     )
     fun observeLifetimeStats(): Flow<TransactionLifetimeStats>
 
-    /**
-     * Card statement input: only records touching the given accounts, newest first.
-     * Replaces observeAll() so the statement no longer scans the whole ledger.
-     */
-    @Transaction
     @Query(
         """
         SELECT * FROM transactions
-        WHERE (accountId IN (:accountIds) OR targetAccountId IN (:accountIds))
-          AND occurredAtEpochMs >= :sinceMs
-        ORDER BY occurredAtEpochMs DESC, id DESC
+        WHERE (accountId = :accountId OR targetAccountId = :accountId)
+        UNION ALL
+        SELECT * FROM transactions
+        WHERE :includeLoanCosts = 1 AND dedupHash GLOB 'credit-repayment:*:interest'
+          AND accountId != :accountId AND targetAccountId IS NULL
+          AND linkedTransactionId IN (SELECT id FROM transactions WHERE targetAccountId = :accountId AND type = 'REPAYMENT')
+        ORDER BY occurredAtEpochMs, id
         """,
     )
-    fun observeForAccountsSince(accountIds: List<Long>, sinceMs: Long): Flow<List<TransactionWithTags>>
+    suspend fun getStatementTransactions(accountId: Long, includeLoanCosts: Boolean): List<TransactionEntity>
+
+    @Query("SELECT * FROM transactions WHERE type = 'INSTALLMENT_BUY' ORDER BY occurredAtEpochMs DESC, id DESC")
+    fun observeInstallmentPurchases(): Flow<List<TransactionEntity>>
 
     @Query(
         """

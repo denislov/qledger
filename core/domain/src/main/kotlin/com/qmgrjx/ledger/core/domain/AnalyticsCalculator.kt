@@ -38,7 +38,7 @@ object AnalyticsCalculator {
                     if (TransactionClassifier.isExpenseOffset(tx.type)) {
                         expense -= amountInTarget
                     } else {
-                        expense += amountInTarget
+                        expense += table.convert(TransactionClassifier.bookedExpense(tx), accountCurrency, targetCurrency)
                     }
                 TransactionClassifier.Flow.INCOME -> income += amountInTarget
                 // Transfers, cards, loans and adjustments only move balances, but any fee
@@ -92,7 +92,8 @@ object AnalyticsCalculator {
             }
             val catId = category?.id ?: -1L
             val accountCurrency = detail.account?.currencyCode ?: tx.originalCurrency
-            val converted = table.convert(tx.accountAmount, accountCurrency, targetCurrency)
+            val amount = if (flowType == FlowType.EXPENSE) TransactionClassifier.bookedExpense(tx) else tx.accountAmount
+            val converted = table.convert(amount, accountCurrency, targetCurrency)
 
             val acc = buckets.getOrPut(catId) {
                 Acc(

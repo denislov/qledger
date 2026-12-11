@@ -73,6 +73,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.saveable.rememberSaveable
+import java.time.LocalDate
+import java.time.Instant
+import java.time.ZoneId
+import java.util.UUID
 import com.qmgrjx.ledger.core.model.Account
 import com.qmgrjx.ledger.core.model.CreditCardBillSummary
 import com.qmgrjx.ledger.core.model.DebtDirection
@@ -126,6 +131,7 @@ fun AssetsScreen(
     var settlingReimbursement by remember { mutableStateOf<TransactionDetail?>(null) }
     var showNewDebtDialog by remember { mutableStateOf(false) }
     var repayingDebt by remember { mutableStateOf<DebtRecord?>(null) }
+    var debtDetails by remember { mutableStateOf<DebtRecord?>(null) }
     var showNewInstallmentDialog by remember { mutableStateOf(false) }
     var showArchivedSheet by remember { mutableStateOf(false) }
     val collapsedGroups = remember { mutableStateMapOf<String, Boolean>() }
@@ -618,7 +624,7 @@ fun AssetsScreen(
                 if (bill != null) {
                     val phase = phaseOf(bill)
                     Text(
-                        text = "本期已出账单 ${bill.billedDueAmount.format(acc.currencyCode, hideAmount = state.hideAmounts)} · " +
+                        text = "已出账待还 ${bill.billedDueAmount.format(acc.currencyCode, hideAmount = state.hideAmounts)} · " +
                             "未出 ${bill.unbilledAmount.format(acc.currencyCode, hideAmount = state.hideAmounts)}" +
                             // "已还清" would claim a payment happened on a card that was never
                             // billed here at all, which is what an imported balance looks like.
@@ -817,7 +823,10 @@ fun AssetsScreen(
                 } else {
                     state.debts.forEach { debt ->
                         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(modifier = Modifier.weight(1f).clickable {
+                                showDebtInstallmentSheet = false
+                                debtDetails = debt
+                            }) {
                                 Text("${debt.counterparty} · ${debt.direction.displayNameZh}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                                 Text(
                                     text = "剩余 ${debt.remainingAmount.format(debt.currencyCode, hideAmount = state.hideAmounts)}" +
@@ -862,13 +871,14 @@ fun AssetsScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("${plan.title} (${plan.completedPeriods}/${plan.totalPeriods}期)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                                 Text(
-                                    text = "每期本息 ${plan.perPeriodTotal.format(plan.currencyCode, hideAmount = state.hideAmounts)}",
+                                    text = if (plan.isCompleted) "本金 ${plan.totalPrincipal.format(plan.currencyCode, hideAmount = state.hideAmounts)}"
+                                    else "下期本金及费用 ${plan.perPeriodTotal.format(plan.currencyCode, hideAmount = state.hideAmounts)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                             if (!plan.isCompleted) {
-                                FilledTonalButton(onClick = { viewModel.postNextInstallment(plan.id) }) { Text("入账下期") }
+                                FilledTonalButton(onClick = { viewModel.postNextInstallment(plan) }) { Text("入账下期") }
                             } else {
                                 Text("已完成", style = MaterialTheme.typography.labelMedium, color = financeColors.income)
                             }
@@ -893,37 +903,17 @@ fun AssetsScreen(
         )
     }
 
-    repayingBill?.let { bill ->
-        var amountInput by remember(bill) {
-            val suggested = if (bill.billedDueAmount.isPositive) bill.billedDueAmount else bill.totalDebt
-            mutableStateOf(suggested.formatPlain(2))
-        }
-        var fromAccId by remember(bill) { mutableStateOf(state.cashAccounts.firstOrNull()?.id) }
-        AlertDialog(
-            onDismissRequest = { repayingBill = null },
-            title = { Text("还款 · ${bill.account.name}") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(value = amountInput, onValueChange = { amountInput = it }, label = { Text("还款金额") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Text("扣款账户", style = MaterialTheme.typography.labelMedium)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        state.cashAccounts.forEach { acc ->
-                            FilterChip(selected = fromAccId == acc.id, onClick = { fromAccId = acc.id }, label = { Text(acc.name) })
-                        }
-                    }
-                }
+    repayingBill?.let { original ->
+        val bill = state.creditCardBills[original.account.id] ?: original
+        RepayDialog(
+            account = bill.account,
+            state = AccountDetailUiState(account = bill.account, creditBill = bill, currentCycleSpend = bill.billedSpend,
+                pickerAccounts = state.cashAccounts, fxRates = state.fxRates, hideAmounts = state.hideAmounts),
+            onDismiss = { repayingBill = null },
+            onConfirm = { from, amounts, requestId ->
+                viewModel.repayCreditCard(from, bill.account.id, amounts, requestId)
+                repayingBill = null
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    val amt = Money.parse(amountInput)
-                    val from = fromAccId
-                    if (amt != null && amt.isPositive && from != null) {
-                        viewModel.repayCreditCard(from, bill.account.id, amt)
-                        repayingBill = null
-                    }
-                }) { Text("确认还款") }
-            },
-            dismissButton = { TextButton(onClick = { repayingBill = null }) { Text("取消") } },
         )
     }
 
@@ -962,13 +952,15 @@ fun AssetsScreen(
         var counterparty by remember { mutableStateOf("") }
         var principalStr by remember { mutableStateOf("") }
         var note by remember { mutableStateOf("") }
+        var dueInput by remember { mutableStateOf("") }
+        val dueDate = runCatching { LocalDate.parse(dueInput.trim()) }.getOrNull()
         var accountId by remember { mutableStateOf(state.cashAccounts.firstOrNull()?.id) }
 
         AlertDialog(
             onDismissRequest = { showNewDebtDialog = false },
             title = { Text("记录借贷往来") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         DebtDirection.entries.forEach { d ->
                             FilterChip(selected = direction == d, onClick = { direction = d }, label = { Text(d.displayNameZh) })
@@ -981,15 +973,17 @@ fun AssetsScreen(
                             FilterChip(selected = accountId == acc.id, onClick = { accountId = acc.id }, label = { Text(acc.name) })
                         }
                     }
+                    OutlinedTextField(dueInput, { dueInput = it }, label = { Text("到期日（YYYY-MM-DD，可选）") },
+                        isError = dueInput.isNotBlank() && dueDate == null, singleLine = true)
                     OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("备注（可选）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(enabled = dueInput.isBlank() || dueDate != null, onClick = {
                     val amt = Money.parse(principalStr)
                     val accId = accountId
                     if (counterparty.isNotBlank() && amt != null && amt.isPositive && accId != null) {
-                        viewModel.createDebt(direction, counterparty, accId, amt, note)
+                        viewModel.createDebt(direction, counterparty, accId, amt, dueDate, note)
                         showNewDebtDialog = false
                     }
                 }) { Text("保存") }
@@ -999,27 +993,30 @@ fun AssetsScreen(
     }
 
     repayingDebt?.let { debt ->
-        var amountInput by remember(debt) { mutableStateOf(debt.remainingAmount.formatPlain(2)) }
-        var accId by remember(debt) { mutableStateOf(state.cashAccounts.firstOrNull()?.id) }
+        val requestId = rememberSaveable(debt.id) { UUID.randomUUID().toString() }
+        val candidates = state.cashAccounts.filter { it.currencyCode == debt.currencyCode }
+        var amountInput by remember(debt) { mutableStateOf(if (state.hideAmounts) "" else debt.remainingAmount.formatPlain(4)) }
+        var accId by remember(debt) { mutableStateOf(candidates.firstOrNull()?.id) }
+        val amount = Money.parse(amountInput)?.takeIf { it.isPositive && it <= debt.remainingAmount }
         AlertDialog(
             onDismissRequest = { repayingDebt = null },
             title = { Text("${if (debt.direction == DebtDirection.LENT_OUT) "收回借款" else "归还借款"} · ${debt.counterparty}") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(value = amountInput, onValueChange = { amountInput = it }, label = { Text("本次金额") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(value = amountInput, onValueChange = { amountInput = it }, label = { Text("本次本金（${debt.currencyCode}）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    if (candidates.isEmpty()) Text("请选择与债务币种一致的资金账户")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        state.cashAccounts.forEach { acc ->
+                        candidates.forEach { acc ->
                             FilterChip(selected = accId == acc.id, onClick = { accId = acc.id }, label = { Text(acc.name) })
                         }
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    val amt = Money.parse(amountInput)
+                TextButton(enabled = amount != null && accId != null, onClick = {
                     val targetAcc = accId
-                    if (amt != null && amt.isPositive && targetAcc != null) {
-                        viewModel.recordDebtRepayment(debt.id, amt, targetAcc)
+                    if (amount != null && targetAcc != null) {
+                        viewModel.recordDebtRepayment(debt.id, amount, targetAcc, requestId)
                         repayingDebt = null
                     }
                 }) { Text("确认") }
@@ -1028,25 +1025,66 @@ fun AssetsScreen(
         )
     }
 
+    debtDetails?.let { debt ->
+        val postings by remember(debt.id) { viewModel.observeDebtTransactions(debt.id) }.collectAsStateWithLifecycle(emptyList())
+        val zone = ZoneId.systemDefault()
+        AlertDialog(
+            onDismissRequest = { debtDetails = null },
+            title = { Text("${debt.counterparty} · ${debt.direction.displayNameZh}") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("本金 ${debt.principal.format(debt.currencyCode, hideAmount = state.hideAmounts)}")
+                    Text("已结算 ${debt.repaidAmount.format(debt.currencyCode, hideAmount = state.hideAmounts)}")
+                    Text("剩余 ${debt.remainingAmount.format(debt.currencyCode, hideAmount = state.hideAmounts)}")
+                    debt.dueEpochDay?.let { Text("到期日 ${LocalDate.ofEpochDay(it)}") }
+                    if (debt.note.isNotBlank()) Text(debt.note)
+                    postings.forEach { tx ->
+                        val day = Instant.ofEpochMilli(tx.occurredAtEpochMs).atZone(zone).toLocalDate()
+                        Text("$day · ${tx.type.displayNameZh} · ${tx.accountAmount.format(debt.currencyCode, hideAmount = state.hideAmounts)}")
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { debtDetails = null }) { Text("关闭") } },
+        )
+    }
+
     if (showNewInstallmentDialog) {
         var title by remember { mutableStateOf("") }
         var totalStr by remember { mutableStateOf("") }
         var feeStr by remember { mutableStateOf("0") }
         var periodsStr by remember { mutableStateOf("12") }
+        var originalId by remember { mutableStateOf<Long?>(null) }
+        val purchases by viewModel.installmentPurchases.collectAsStateWithLifecycle(emptyList())
         var cardId by remember { mutableStateOf((state.creditAccounts + state.cashAccounts).firstOrNull()?.id) }
 
         AlertDialog(
             onDismissRequest = { showNewInstallmentDialog = false },
             title = { Text("新建分期计划") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("分期项目") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = totalStr, onValueChange = { totalStr = it }, label = { Text("总本金") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = periodsStr, onValueChange = { periodsStr = it }, label = { Text("分几期还") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = feeStr, onValueChange = { feeStr = it }, label = { Text("每期手续费") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         (state.creditAccounts + state.cashAccounts).forEach { acc ->
-                            FilterChip(selected = cardId == acc.id, onClick = { cardId = acc.id }, label = { Text(acc.name) })
+                            FilterChip(selected = cardId == acc.id, onClick = { cardId = acc.id; originalId = null }, label = { Text(acc.name) })
+                        }
+                    }
+                    val payer = (state.creditAccounts + state.cashAccounts).firstOrNull { it.id == cardId }
+                    val eligible = purchases.filter { tx ->
+                        tx.ledgerId == state.activeLedgerId && tx.accountId != payer?.id &&
+                            state.creditAccounts.any { it.id == tx.accountId && it.currencyCode == payer?.currencyCode }
+                    }
+                    if (eligible.isNotEmpty()) {
+                        Text("关联已有分期消费（选填）")
+                        FilterChip(selected = originalId == null, onClick = { originalId = null }, label = { Text("独立计划") })
+                        eligible.forEach { tx ->
+                            val label = tx.merchant.ifBlank { tx.note.ifBlank { "分期消费 #${tx.id}" } }
+                            FilterChip(selected = originalId == tx.id, onClick = {
+                                originalId = tx.id
+                                if (!state.hideAmounts) totalStr = tx.accountAmount.formatPlain(4)
+                            }, label = { Text(label) })
                         }
                     }
                 }
@@ -1057,7 +1095,7 @@ fun AssetsScreen(
                     val periods = periodsStr.toIntOrNull() ?: 12
                     val acc = cardId
                     if (title.isNotBlank() && principal != null && principal.isPositive && acc != null) {
-                        viewModel.createInstallmentPlan(title, acc, principal, Money.parseOrZero(feeStr), periods)
+                        viewModel.createInstallmentPlan(title, acc, principal, Money.parseOrZero(feeStr), periods, originalId)
                         showNewInstallmentDialog = false
                     }
                 }) { Text("创建") }

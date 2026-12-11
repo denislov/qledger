@@ -49,15 +49,8 @@ internal fun SavedStateHandle.accountActivitySelection(): AccountActivitySelecti
 internal fun accountRecord(detail: TransactionDetail, accountId: Long, zone: ZoneId): AccountRecord {
     val tx = detail.transaction
     val date = Instant.ofEpochMilli(tx.occurredAtEpochMs).atZone(zone).toLocalDate()
-    val delta = when {
-        // Historical one-sided debt and holding operations posted directly to the cash account.
-        tx.accountId == accountId && tx.targetAccountId == null &&
-            (tx.type == TransactionType.LOAN_IN || tx.type == TransactionType.INVESTMENT_SELL) -> tx.accountAmount
-        tx.targetAccountId == accountId && tx.type == TransactionType.INVESTMENT_BUY &&
-            tx.targetAmount == null -> Money.ZERO
-        else -> BalanceDeltaCalculator.computeDeltas(tx)
-            .filter { it.accountId == accountId }.fold(Money.ZERO) { total, leg -> total + leg.delta }
-    }
+    val delta = BalanceDeltaCalculator.computeDeltas(tx)
+        .filter { it.accountId == accountId }.fold(Money.ZERO) { total, leg -> total + leg.delta }
     val from = detail.account?.name ?: "原账户"
     val to = detail.targetAccount?.name ?: "对方账户"
     val title = when (tx.type) {
@@ -133,7 +126,7 @@ internal fun summarizeAccountActivity(
             TransactionClassifier.Flow.EXPENSE, TransactionClassifier.Flow.NONE -> {
                 val cost = when {
                     TransactionClassifier.isExpenseOffset(tx.type) -> -tx.accountAmount
-                    TransactionClassifier.isExpense(tx.type) -> tx.accountAmount
+                    TransactionClassifier.isExpense(tx.type) -> TransactionClassifier.bookedExpense(tx)
                     tx.feeAmount.isPositive -> tx.feeAmount
                     else -> Money.ZERO
                 }

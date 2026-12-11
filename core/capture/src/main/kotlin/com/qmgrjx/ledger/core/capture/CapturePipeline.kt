@@ -266,7 +266,9 @@ class CapturePipeline @Inject constructor(
                 ),
             )
         }
-        if (txType.isTwoSided() && enriched.targetAccountId == null) {
+        if (forceAutoCommit && txType.isTwoSided() &&
+            (enriched.targetAccountId == null || enriched.targetAccountId == enriched.accountId)
+        ) {
             return CaptureAttempt(
                 CaptureResult.INVALID,
                 CaptureFailure(
@@ -296,7 +298,8 @@ class CapturePipeline @Inject constructor(
             return CaptureAttempt(CaptureResult.SKIPPED_DUPLICATE)
         }
 
-        val silentAuto = forceAutoCommit || (ctx.autoCaptureSilent && raw.confidence >= 0.85f)
+        val ready = !txType.isTwoSided() || enriched.targetAccountId != null && enriched.targetAccountId != enriched.accountId
+        val silentAuto = ready && (forceAutoCommit || (ctx.autoCaptureSilent && raw.confidence >= 0.85f))
         val accountId = enriched.accountId
 
         return if (silentAuto && accountId != null) {
@@ -350,6 +353,9 @@ class CapturePipeline @Inject constructor(
                     dedupHash = dedupHash,
                     confidence = raw.confidence,
                     createdAtMs = System.currentTimeMillis(),
+                    suggestedTargetAccountId = enriched.targetAccountId,
+                    suggestedTargetAccountName = enriched.targetAccountName.ifBlank { raw.targetAccountHint.trim() },
+                    feeScaled = raw.feeScaled,
                 ),
             )
             if (draftId <= 0L) CaptureAttempt(CaptureResult.SKIPPED_DUPLICATE) else CaptureAttempt(CaptureResult.SAVED_AS_DRAFT)
@@ -361,13 +367,17 @@ class CapturePipeline @Inject constructor(
         overrideAccountId: Long? = null,
         overrideCategoryId: Long? = null,
         skipSnapshot: Boolean = false,
+        overrideTargetAccountId: Long? = null,
     ): Boolean {
         val ctx = buildContext()
         val confirmed = try {
             db.withTransaction {
                 val draft = db.pendingDraftDao().getById(draftId)?.toDomain() ?: return@withTransaction false
+                val twoSided = draft.type.isTwoSided()
                 val accountId = overrideAccountId ?: draft.suggestedAccountId
-                    ?: ctx.accounts.firstOrNull()?.id ?: return@withTransaction false
+                    ?: ctx.accounts.firstOrNull()?.id?.takeUnless { twoSided } ?: return@withTransaction false
+                val target = overrideTargetAccountId ?: draft.suggestedTargetAccountId
+                if (twoSided && (target == null || target == accountId)) return@withTransaction false
                 commitResolved(
                     type = draft.type,
                     amount = draft.amount,
@@ -376,8 +386,8 @@ class CapturePipeline @Inject constructor(
                     merchant = draft.merchant,
                     note = draft.note,
                     accountId = accountId,
-                    targetAccountId = null,
-                    feeAmount = Money.ZERO,
+                    targetAccountId = target,
+                    feeAmount = draft.fee,
                     categoryId = overrideCategoryId ?: draft.suggestedCategoryId,
                     ledgerId = draft.suggestedLedgerId,
                     source = draft.source,
@@ -560,7 +570,7 @@ class CapturePipeline @Inject constructor(
  * another. Storing one of these without a destination silently unbalances the ledger, which is
  * exactly what a migrated 转账/还款 row would do.
  */
-internal fun TransactionType.isTwoSided(): Boolean = when (this) {
+fun TransactionType.isTwoSided(): Boolean = when (this) {
     TransactionType.TRANSFER,
     TransactionType.REPAYMENT,
     TransactionType.LOAN_OUT,

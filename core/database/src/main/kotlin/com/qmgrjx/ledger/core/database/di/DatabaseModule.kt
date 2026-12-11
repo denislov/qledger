@@ -46,6 +46,7 @@ object DatabaseModule {
                 QLedgerDatabase.MIGRATION_5_6,
                 QLedgerDatabase.MIGRATION_6_7,
                 QLedgerDatabase.MIGRATION_7_8,
+                QLedgerDatabase.MIGRATION_8_9,
             )
             .build()
 

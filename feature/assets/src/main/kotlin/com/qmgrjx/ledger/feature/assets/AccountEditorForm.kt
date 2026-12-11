@@ -170,12 +170,10 @@ internal fun AccountEditorForm(
     val hasStatement = type.hasStatementCycle
     val parsedBillDay = billDayStr.trim().toIntOrNull()
     val parsedRepayDay = repayDayStr.trim().toIntOrNull()
-    // Anything outside 1..28 is refused at the field instead of quietly being turned into
-    // the 28th on save: a number the user typed must never come back different.
-    val billDayBad = billDayStr.isNotBlank() && (parsedBillDay == null || parsedBillDay !in 1..28)
-    val repayDayBad = repayDayStr.isNotBlank() && (parsedRepayDay == null || parsedRepayDay !in 1..28)
-    val billDaySaved = parsedBillDay?.takeIf { it in 1..28 }
-    val repayDaySaved = parsedRepayDay?.takeIf { it in 1..28 }
+    val billDayBad = billDayStr.isNotBlank() && (parsedBillDay == null || parsedBillDay !in 1..31)
+    val repayDayBad = repayDayStr.isNotBlank() && (parsedRepayDay == null || parsedRepayDay !in 1..31)
+    val billDaySaved = parsedBillDay?.takeIf { it in 1..31 }
+    val repayDaySaved = parsedRepayDay?.takeIf { it in 1..31 }
     val dayFieldsOk = !hasStatement || (!billDayBad && !repayDayBad)
 
     val effectiveIcon = iconKey.ifBlank { AssetsViewModel.defaultIconFor(type) }
@@ -372,6 +370,9 @@ internal fun AccountEditorForm(
                             isError = repayDayBad,
                             onClick = { typing = TypingField.RepayDay },
                         )
+                        if (initial?.type == type && (initial.billingDay != billDaySaved || initial.repaymentDay != repayDaySaved)) {
+                            Text("新日期从下一账期生效，短月按月底计算。", style = MaterialTheme.typography.bodySmall)
+                        }
                         if (fields.loan) {
                             EditorDivider()
                             EditorTextRow("放款日期", loanStart, { loanStart = it }, "YYYY-MM-DD")
@@ -699,13 +700,6 @@ private fun EditorSwitchRow(title: String, checked: Boolean, onCheckedChange: (B
     }
 }
 
-/**
- * One number at a time, in a box that holds nothing else.
- *
- * A day is refused here rather than on the row: 29–31 cannot be stored (the cycle is calculated
- * with 1..28), and a number the user typed must never come back different, so the only place to
- * say so is before it is accepted.
- */
 @Composable
 private fun NumberEntryDialog(
     field: TypingField,
@@ -721,7 +715,7 @@ private fun NumberEntryDialog(
     val bad = when (field) {
         TypingField.Limit -> false
         TypingField.BillDay, TypingField.RepayDay ->
-            trimmed.isNotEmpty() && (asDay == null || asDay !in 1..28)
+            trimmed.isNotEmpty() && (asDay == null || asDay !in 1..31)
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -755,7 +749,7 @@ private fun NumberEntryDialog(
                 )
                 if (bad) {
                     Text(
-                        text = "只能填 1 到 28 号",
+                        text = "填写 1 到 31 号，短月按月底",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.error,
                     )

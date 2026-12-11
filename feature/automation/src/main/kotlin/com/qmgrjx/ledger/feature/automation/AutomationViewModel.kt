@@ -321,13 +321,13 @@ class AutomationViewModel @Inject constructor(
 
     // --- Drafts ---
 
-    fun confirmDraft(draftId: Long) {
+    fun confirmDraft(draftId: Long, fromId: Long? = null, toId: Long? = null) {
         viewModelScope.launch {
-            val ok = runCatching { capturePipeline.confirmDraft(draftId) }.getOrDefault(false)
+            val ok = capturePipeline.confirmDraft(draftId, overrideAccountId = fromId, overrideTargetAccountId = toId)
             statusMessage.value = if (ok) {
                 "已经记进账本，账户余额也一起更新了"
             } else {
-                "这条没能入账，可能它对应的账目已经被删掉了"
+                "草稿已保留。请核对转出和转入账户是否属于这笔账单的账本。"
             }
         }
     }

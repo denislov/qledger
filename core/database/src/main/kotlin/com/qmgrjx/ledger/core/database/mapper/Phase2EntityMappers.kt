@@ -150,6 +150,8 @@ fun InstallmentPlanEntity.toDomain() = InstallmentPlan(
     startEpochDay = startEpochDay,
     nextDueEpochDay = nextDueEpochDay,
     note = note,
+    postedPrincipal = postedPrincipalScaled?.let(::Money),
+    originalTransactionId = originalTransactionId,
 )
 
 fun InstallmentPlan.toEntity() = InstallmentPlanEntity(
@@ -166,6 +168,8 @@ fun InstallmentPlan.toEntity() = InstallmentPlanEntity(
     startEpochDay = startEpochDay,
     nextDueEpochDay = nextDueEpochDay,
     note = note,
+    postedPrincipalScaled = postedPrincipal?.scaled,
+    originalTransactionId = originalTransactionId,
 )
 
 fun NetWorthSnapshotEntity.toDomain() = NetWorthSnapshot(

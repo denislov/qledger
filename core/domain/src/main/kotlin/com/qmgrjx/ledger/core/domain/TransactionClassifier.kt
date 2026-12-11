@@ -1,5 +1,7 @@
 package com.qmgrjx.ledger.core.domain
 
+import com.qmgrjx.ledger.core.model.Money
+import com.qmgrjx.ledger.core.model.Transaction
 import com.qmgrjx.ledger.core.model.TransactionType
 
 /**
@@ -88,6 +90,10 @@ object TransactionClassifier {
     }
 
     fun isExpense(type: TransactionType): Boolean = type in expenseTypes
+
+    fun bookedExpense(transaction: Transaction): Money = if (
+        transaction.type == TransactionType.INSTALLMENT_PAY && transaction.linkedTransactionId != null
+    ) transaction.feeAmount else transaction.accountAmount
 
     fun isExpenseOffset(type: TransactionType): Boolean = type in expenseOffsetTypes
 

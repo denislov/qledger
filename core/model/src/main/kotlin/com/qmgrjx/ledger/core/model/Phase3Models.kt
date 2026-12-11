@@ -32,6 +32,9 @@ data class PendingDraft(
     val dedupHash: String? = null,
     val confidence: Float = 1.0f,
     val createdAtMs: Long = System.currentTimeMillis(),
+    val suggestedTargetAccountId: Long? = null,
+    val suggestedTargetAccountName: String = "",
+    val fee: Money = Money.ZERO,
 )
 
 data class AiConfig(

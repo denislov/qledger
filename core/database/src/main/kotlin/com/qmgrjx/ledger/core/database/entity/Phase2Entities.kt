@@ -1,8 +1,23 @@
 package com.qmgrjx.ledger.core.database.entity
 
 import androidx.room.Entity
+import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+
+@Entity(
+    tableName = "account_statement_rules",
+    primaryKeys = ["accountId", "startsEpochDay"],
+    foreignKeys = [ForeignKey(
+        entity = AccountEntity::class, parentColumns = ["id"], childColumns = ["accountId"], onDelete = ForeignKey.CASCADE,
+    )],
+)
+data class AccountStatementRuleEntity(
+    val accountId: Long,
+    val startsEpochDay: Long,
+    val billingDay: Int,
+    val repaymentDay: Int,
+)
 
 @Entity(
     tableName = "holdings",
@@ -80,7 +95,7 @@ data class DebtRecordEntity(
 
 @Entity(
     tableName = "installment_plans",
-    indices = [Index("ledgerId"), Index("accountId")],
+    indices = [Index("ledgerId"), Index("accountId"), Index(value = ["originalTransactionId"], unique = true)],
 )
 data class InstallmentPlanEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
@@ -96,4 +111,6 @@ data class InstallmentPlanEntity(
     val startEpochDay: Long,
     val nextDueEpochDay: Long,
     val note: String,
+    val postedPrincipalScaled: Long? = null,
+    val originalTransactionId: Long? = null,
 )

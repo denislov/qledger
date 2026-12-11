@@ -50,29 +50,20 @@ object BalanceDeltaCalculator {
             ),
         )
 
+        TransactionType.LOAN_IN,
+        TransactionType.INVESTMENT_SELL,
+        -> if (transaction.targetAccountId == null) {
+            listOf(AccountDelta(transaction.accountId, transaction.accountAmount - transaction.feeAmount))
+        } else {
+            transferDeltas(transaction)
+        }
+
         TransactionType.TRANSFER,
         TransactionType.REPAYMENT,
         TransactionType.LOAN_OUT,
-        TransactionType.LOAN_IN,
         TransactionType.INSTALLMENT_PAY,
         TransactionType.INVESTMENT_BUY,
-        TransactionType.INVESTMENT_SELL,
-        -> buildList {
-            add(
-                AccountDelta(
-                    accountId = transaction.accountId,
-                    delta = -(transaction.accountAmount + transaction.feeAmount),
-                ),
-            )
-            transaction.targetAccountId?.let { targetId ->
-                add(
-                    AccountDelta(
-                        accountId = targetId,
-                        delta = transaction.targetAmount ?: transaction.accountAmount,
-                    ),
-                )
-            }
-        }
+        -> transferDeltas(transaction)
 
         TransactionType.BALANCE_ADJUSTMENT -> listOf(
             AccountDelta(
@@ -80,6 +71,22 @@ object BalanceDeltaCalculator {
                 delta = transaction.accountAmount,
             ),
         )
+    }
+
+    private fun transferDeltas(transaction: Transaction): List<AccountDelta> = buildList {
+        add(
+            AccountDelta(
+                accountId = transaction.accountId,
+                delta = -(transaction.accountAmount + transaction.feeAmount),
+            ),
+        )
+        transaction.targetAccountId?.let { targetId ->
+            // A holding already carries the value of the purchase. Older buys only debited the cash account.
+            val credited = transaction.targetAmount ?: transaction.accountAmount.takeUnless {
+                transaction.type == TransactionType.INVESTMENT_BUY
+            }
+            if (credited != null) add(AccountDelta(targetId, credited))
+        }
     }
 
     fun invert(deltas: List<AccountDelta>): List<AccountDelta> =

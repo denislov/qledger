@@ -1,6 +1,7 @@
 package com.qmgrjx.ledger.core.database.entity
 
 import androidx.room.Entity
+import androidx.room.ColumnInfo
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
@@ -42,4 +43,7 @@ data class PendingDraftEntity(
     val dedupHash: String?,
     val confidence: Float,
     val createdAtMs: Long,
+    val suggestedTargetAccountId: Long? = null,
+    @ColumnInfo(defaultValue = "''") val suggestedTargetAccountName: String = "",
+    @ColumnInfo(defaultValue = "0") val feeScaled: Long = 0L,
 )

@@ -21,11 +21,14 @@ import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.Tag
 import com.qmgrjx.ledger.core.model.Transaction
 import com.qmgrjx.ledger.core.model.TransactionDetail
+import com.qmgrjx.ledger.core.model.TransactionSource
 import com.qmgrjx.ledger.core.model.TransactionType
 import com.qmgrjx.ledger.core.model.editingFields
+import com.qmgrjx.ledger.core.model.hasStatementCycle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import java.time.LocalDate
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -259,8 +262,14 @@ class LedgerEngine @Inject constructor(
             null
         }
         val postingChanged = previous == null || !transaction.hasSamePostingAs(previous)
+        if (previous?.isManagedFinancePosting() == true) {
+            require(!postingChanged && previous.occurredAtEpochMs == transaction.occurredAtEpochMs &&
+                previous.dedupHash == transaction.dedupHash && previous.source == transaction.source
+            ) { "专项记录的金额、账户和日期须在对应业务中处理" }
+        }
         if (previous != null && postingChanged) {
             require(!txDao.hasLinkedTransactions(previous.id)) { "这笔账单已有退款或关联记录，无法修改入账信息" }
+            require(!db.installmentPlanDao().hasOriginalTransaction(previous.id)) { "这笔账单已经关联分期计划" }
             require(previous.linkedTransactionId == null) { "请先撤销这笔关联记录，再重新入账" }
         }
 
@@ -366,9 +375,19 @@ class LedgerEngine @Inject constructor(
     suspend fun deleteTransaction(transactionId: Long) = db.withTransaction {
         val txDao = db.transactionDao()
         val existing = txDao.getById(transactionId)?.toDomain() ?: return@withTransaction
+        require(!existing.isManagedFinancePosting()) { "请在债务、分期或投资功能中处理这笔专项记录" }
         require(!txDao.hasLinkedTransactions(transactionId)) { "请先处理关联账单，再删除这笔账单" }
+        require(!db.installmentPlanDao().hasOriginalTransaction(transactionId)) { "这笔账单已经关联分期计划" }
         reverseBalance(existing)
         txDao.deleteById(transactionId)
+    }
+
+    private fun Transaction.isManagedFinancePosting(): Boolean = when (type) {
+        TransactionType.LOAN_IN, TransactionType.LOAN_OUT, TransactionType.LOAN_COLLECT, TransactionType.LOAN_REPAY,
+        TransactionType.INVESTMENT_BUY, TransactionType.INVESTMENT_SELL, TransactionType.INVESTMENT_DIVIDEND ->
+            source == TransactionSource.MANUAL
+        TransactionType.INSTALLMENT_PAY -> source == TransactionSource.RECURRING
+        else -> dedupHash?.startsWith("credit-repayment:") == true
     }
 
     /**
@@ -427,15 +446,41 @@ class LedgerEngine @Inject constructor(
                     isArchived = current.isArchived,
                 ),
             )
+            saveStatementRules(current.toDomain(), candidate)
             account.id
         } else {
             validateAccountScope(candidate.scopeLedgerId)
-            dao.insert(candidate.toEntity())
+            val id = dao.insert(candidate.toEntity())
+            saveStatementRules(null, candidate.copy(id = id))
+            id
         }
+    }
+
+    private suspend fun saveStatementRules(previous: Account?, candidate: Account, today: LocalDate = LocalDate.now()) {
+        val dao = db.accountDao()
+        if (previous == null || previous.type != candidate.type) {
+            if (previous?.type?.hasStatementCycle == true) dao.clearStatementRules(candidate.id)
+            if (candidate.type.hasStatementCycle) {
+                dao.putStatementRules(listOf(candidate.statementRule(LocalDate.MIN).toEntity(candidate.id)))
+            }
+            return
+        }
+        if (!candidate.type.hasStatementCycle || previous.billingDay == candidate.billingDay &&
+            previous.repaymentDay == candidate.repaymentDay
+        ) return
+        val history = dao.getStatementRules(candidate.id).map { it.toDomain() }
+            .ifEmpty { listOf(previous.statementRule(LocalDate.MIN)) }
+        val pending = history.lastOrNull { it.startsOn > today }
+        val start = pending?.startsOn ?: CreditStatementSchedule(previous, history).windowFor(today).end.plusDays(1)
+        dao.putStatementRules(listOf(history.first(), candidate.statementRule(start)).map { it.toEntity(candidate.id) })
     }
 
     private fun normalizeAccount(account: Account, current: AccountEntity?): Account {
         val fields = account.type.editingFields
+        val billingDay = account.billingDay
+        val repaymentDay = account.repaymentDay
+        require(billingDay == null || billingDay in 1..31 || billingDay == current?.billingDay) { "账单日须为 1 至 31 日" }
+        require(repaymentDay == null || repaymentDay in 1..31 || repaymentDay == current?.repaymentDay) { "还款日须为 1 至 31 日" }
         val terms = account.loanTerms.takeIf { fields.loan } ?: AccountLoanTerms()
         val profile = account.profile
         val lastFour = profile.cardLastFour.trim().takeIf { fields.cardLastFour }.orEmpty()

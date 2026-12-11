@@ -143,8 +143,11 @@ interface InstallmentPlanDao {
     @Query("SELECT * FROM installment_plans WHERE id = :id")
     suspend fun getById(id: Long): InstallmentPlanEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert
     suspend fun insert(entity: InstallmentPlanEntity): Long
+
+    @Query("SELECT EXISTS(SELECT 1 FROM installment_plans WHERE originalTransactionId = :transactionId)")
+    suspend fun hasOriginalTransaction(transactionId: Long): Boolean
 
     @Update
     suspend fun update(entity: InstallmentPlanEntity)

@@ -93,6 +93,7 @@ import com.qmgrjx.ledger.core.capture.accessibility.PaymentAccessibilityService
 import com.qmgrjx.ledger.core.capture.CaptureFailureReason
 import com.qmgrjx.ledger.core.capture.bill.BillImportCommitSummary
 import com.qmgrjx.ledger.core.capture.bill.BillImportUnmatchedAccount
+import com.qmgrjx.ledger.core.capture.isTwoSided
 import com.qmgrjx.ledger.core.capture.bill.payerlessCost
 import com.qmgrjx.ledger.core.capture.bill.payerlessGroups
 import com.qmgrjx.ledger.core.capture.privileged.PrivilegedMode
@@ -503,10 +504,13 @@ fun AutomationScreen(
                             }
                         } else {
                             items(state.pendingDrafts, key = { it.id }) { draft ->
+                                val scope = draft.suggestedLedgerId.takeIf { id -> state.accounts.any { it.scopeLedgerId == id } }
                                 DraftCard(
                                     draft = draft,
                                     enabled = !state.isBusy,
-                                    onConfirm = { viewModel.confirmDraft(draft.id) },
+                                    accounts = state.accounts.filter { it.scopeLedgerId == scope },
+                                    hideAmounts = state.hideAmounts,
+                                    onConfirm = { from, to -> viewModel.confirmDraft(draft.id, from, to) },
                                     onDismiss = { viewModel.dismissDraft(draft.id) },
                                 )
                             }
@@ -2077,11 +2081,14 @@ private fun DiagnosticsDisclosure(detail: String?) {
 private fun DraftCard(
     draft: PendingDraft,
     enabled: Boolean,
-    onConfirm: () -> Unit,
+    accounts: List<Account>,
+    hideAmounts: Boolean,
+    onConfirm: (Long?, Long?) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val financeColors = LocalFinanceColors.current
     val outgoing = isOutgoing(draft.type)
+    var selectAccounts by remember { mutableStateOf(false) }
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -2107,7 +2114,7 @@ private fun DraftCard(
                     )
                 }
                 Text(
-                    text = (if (outgoing) "-" else "+") + draft.amount.format(draft.currencyCode),
+                    text = (if (outgoing) "-" else "+") + draft.amount.format(draft.currencyCode, hideAmount = hideAmounts),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = if (outgoing) financeColors.expense else financeColors.income,
@@ -2118,11 +2125,58 @@ private fun DraftCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(0.dp),
             ) {
-                Button(enabled = enabled, onClick = onConfirm) { Text("确认入账") }
+                Button(enabled = enabled, onClick = {
+                    if (draft.type.isTwoSided()) selectAccounts = true else onConfirm(null, null)
+                }) { Text(if (draft.type.isTwoSided()) "核对账户" else "确认入账") }
                 OutlinedButton(enabled = enabled, onClick = onDismiss) { Text("忽略这笔") }
             }
         }
     }
+    if (selectAccounts) {
+        DraftAccountsDialog(draft, accounts, onDismiss = { selectAccounts = false }) { from, to ->
+            selectAccounts = false
+            onConfirm(from, to)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DraftAccountsDialog(draft: PendingDraft, accounts: List<Account>, onDismiss: () -> Unit, onConfirm: (Long, Long) -> Unit) {
+    var from by remember { mutableStateOf(draft.suggestedAccountId) }
+    var to by remember { mutableStateOf(draft.suggestedTargetAccountId) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("核对转账账户") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("转出账户")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    accounts.forEach { account ->
+                        FilterChip(selected = from == account.id, onClick = {
+                            from = account.id
+                            if (to == from || accounts.firstOrNull { it.id == to }?.scopeLedgerId != account.scopeLedgerId) to = null
+                        }, label = { Text(account.name) })
+                    }
+                }
+                val scope = accounts.firstOrNull { it.id == from }?.scopeLedgerId
+                Text(draft.suggestedTargetAccountName.takeIf { it.isNotBlank() }?.let { "转入账户 · $it" } ?: "转入账户")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    accounts.filter { it.id != from && it.scopeLedgerId == scope }.forEach { account ->
+                        FilterChip(selected = to == account.id, onClick = { to = account.id }, label = { Text(account.name) })
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            val source = accounts.firstOrNull { it.id == from }
+            val target = accounts.firstOrNull { it.id == to }
+            TextButton(enabled = source != null && target != null && source.id != target.id && source.scopeLedgerId == target.scopeLedgerId,
+                onClick = { if (source != null && target != null) onConfirm(source.id, target.id) },
+            ) { Text("确认入账") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)

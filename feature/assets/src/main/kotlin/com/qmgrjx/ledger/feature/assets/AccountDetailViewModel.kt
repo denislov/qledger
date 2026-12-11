@@ -6,18 +6,19 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.qmgrjx.ledger.core.datastore.UserPreferencesRepository
 import com.qmgrjx.ledger.core.domain.AccountTransactionWindow
+import com.qmgrjx.ledger.core.domain.CreditStatementHistory
 import com.qmgrjx.ledger.core.domain.BalanceDeltaCalculator
 import com.qmgrjx.ledger.core.domain.LedgerEngine
 import com.qmgrjx.ledger.core.domain.FxConverter
 import com.qmgrjx.ledger.core.domain.Phase2FinanceEngine
-import com.qmgrjx.ledger.core.domain.TransactionClassifier
 import com.qmgrjx.ledger.core.model.Account
 import com.qmgrjx.ledger.core.model.AccountType
 import com.qmgrjx.ledger.core.model.CreditCardBillSummary
-import com.qmgrjx.ledger.core.model.DEFAULT_BILLING_DAY
+import com.qmgrjx.ledger.core.model.BillCycleStatus
 import com.qmgrjx.ledger.core.model.FxRate
 import com.qmgrjx.ledger.core.model.Ledger
 import com.qmgrjx.ledger.core.model.Money
+import com.qmgrjx.ledger.core.model.RepaymentAmounts
 import com.qmgrjx.ledger.core.model.Transaction
 import com.qmgrjx.ledger.core.model.TransactionDetail
 import com.qmgrjx.ledger.core.model.TransactionType
@@ -40,7 +41,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
-import java.time.YearMonth
 import java.time.ZoneId
 import javax.inject.Inject
 
@@ -65,25 +65,6 @@ data class AccountDayGroup(
     val records: List<AccountRecord>,
 )
 
-/** Where one card statement cycle stands with respect to the money still owed on it. */
-enum class BillCycleStatus(val label: String) {
-    /** Closed, and part of the statement is still unpaid. */
-    PENDING("待还"),
-
-    /** Closed, and everything billed in this cycle has been paid off. */
-    PAID("已还清"),
-
-    /** The cycle has not closed yet, so these purchases are not on a statement. */
-    UNBILLED("未出账"),
-}
-
-/**
- * One card statement cycle (e.g. 2026.11.01-2026.11.30) with its own total and status.
- *
- * The cycle boundaries come from the card's own `billingDay`, and the amount is derived
- * with the same [TransactionClassifier] rules that [com.qmgrjx.ledger.core.domain.CreditCardBillCalculator]
- * uses, so a cycle header can never disagree with the bill card above it.
- */
 data class AccountCycleGroup(
     val label: String,
     val dateRange: String,
@@ -243,8 +224,8 @@ class AccountDetailViewModel @Inject constructor(
     }
 
     val uiState: StateFlow<AccountDetailUiState> = combine(
-        context, history, phase2Engine.observeAccountCreditBill(accountId), engine.observeFxRates(),
-    ) { ctx, result, bill, fxRates ->
+        context, history, phase2Engine.observeAccountStatement(accountId), engine.observeFxRates(),
+    ) { ctx, result, statement, fxRates ->
         val query = result.query
         val zone = ZoneId.systemDefault()
         val allRecords = result.window.records.map { accountRecord(it, accountId, zone) }
@@ -253,9 +234,8 @@ class AccountDetailViewModel @Inject constructor(
             FlowFilter.OUTFLOW -> allRecords.filter { it.direction == RecordDirection.OUT }
             FlowFilter.INFLOW -> allRecords.filter { it.direction == RecordDirection.IN }
         }
-        val cycles = ctx.account?.takeIf { query.cycles }?.let {
-            buildCycles(it, LocalDate.now(zone), visible, allRecords, bill)
-        }
+        val bill = statement?.summary
+        val cycles = statement?.takeIf { query.cycles }?.let { buildCycles(visible, it) }
         AccountDetailUiState(
             accountId = accountId,
             account = ctx.account,
@@ -284,115 +264,19 @@ class AccountDetailViewModel @Inject constructor(
         initialValue = AccountDetailUiState(accountId = accountId),
     )
 
-    /**
-     * Latest statement cycles first, capped so a long-lived card cannot build an endless list.
-     *
-     * Money is assigned the way a card issuer does it: the oldest unpaid statement is
-     * settled first, and a repayment lands on the earliest bill still open rather than on
-     * the month it physically happened. Without that, paying a bill in the following month
-     * would leave the old cycle flagged 待还 forever while the new cycle looked overpaid.
-     *
-     * The live statement always reads its remaining figure straight from
-     * CreditCardBillCalculator, so this header and the bill card can never disagree.
-     */
-    private fun buildCycles(
-        account: Account,
-        today: LocalDate,
-        visible: List<AccountRecord>,
-        allRecords: List<AccountRecord>,
-        bill: CreditCardBillSummary?,
-    ): List<AccountCycleGroup> {
-        val billDay = (account.billingDay ?: DEFAULT_BILLING_DAY).coerceIn(1, 28)
-        val allByCycle = allRecords.groupBy { cycleEndFor(it.date, billDay) }
-        val visibleByCycle = visible.groupBy { cycleEndFor(it.date, billDay) }
-        val liveEnd = bill?.cycleEndDate
-
-        // Oldest first, so each repayment can be walked onto the oldest open bill. Every
-        // credit counts, not just the ones dated before the live cut: a payment made on
-        // 10-25 settles the bill that closed on 10-20 even though it is booked into the
-        // next cycle. Whatever is left over is ignored here because the live statement
-        // takes its remaining figure from the calculator, which already counts payments
-        // from the start of that cycle onwards.
-        val ordered = allByCycle.keys.sorted()
-        val dueByCycle = mutableMapOf<LocalDate, Money>()
-        var credit = allRecords.fold(Money.ZERO) { sum, record -> sum + cardCreditOf(account.id, record) }
-
-        for (end in ordered) {
-            if (liveEnd != null && end >= liveEnd) break
-            val gross = allByCycle[end].orEmpty()
-                .fold(Money.ZERO) { sum, record -> sum + cardSpendOf(account.id, record) }
-            val applied = if (credit < gross) credit else gross
-            val due = gross - applied
-            credit -= applied
-            dueByCycle[end] = due
+    private fun buildCycles(records: List<AccountRecord>, statement: CreditStatementHistory): List<AccountCycleGroup> =
+        records.groupBy { statement.schedule.windowFor(it.date).end }.toSortedMap(reverseOrder()).mapNotNull { (end, items) ->
+            val period = statement.periods[end] ?: return@mapNotNull null
+            AccountCycleGroup(
+                label = "${end.year}年${end.monthValue}月账单",
+                dateRange = "${period.start} 至 ${period.end}",
+                billAmount = period.purchases,
+                dueAmount = period.remaining,
+                status = period.status,
+                isCurrentStatement = statement.summary.cycleEndDate == end,
+                dayGroups = groupAccountDays(items),
+            )
         }
-
-        return ordered
-            .asReversed()
-            .take(MAX_CYCLES)
-            .mapNotNull { end ->
-                // A cycle with nothing matching the current chip is dropped, but its header
-                // figures still come from the full history above.
-                val dayItems = visibleByCycle[end].orEmpty()
-                if (dayItems.isEmpty()) return@mapNotNull null
-
-                val start = cycleStartFor(end, billDay)
-                val gross = allByCycle[end].orEmpty()
-                    .fold(Money.ZERO) { sum, record -> sum + cardSpendOf(account.id, record) }
-                val isLiveStatement = liveEnd == end
-                val due = when {
-                    isLiveStatement -> bill?.billedDueAmount ?: Money.ZERO
-                    end.isAfter(today) -> gross
-                    else -> dueByCycle[end] ?: gross
-                }
-                val status = when {
-                    end.isAfter(today) -> BillCycleStatus.UNBILLED
-                    !due.isPositive -> BillCycleStatus.PAID
-                    else -> BillCycleStatus.PENDING
-                }
-                AccountCycleGroup(
-                    label = "${end.year}年${end.monthValue}月账单",
-                    dateRange = "${start.year}.${pad(start.monthValue)}.${pad(start.dayOfMonth)}" +
-                        "-${end.year}.${pad(end.monthValue)}.${pad(end.dayOfMonth)}",
-                    billAmount = gross,
-                    dueAmount = due,
-                    status = status,
-                    isCurrentStatement = isLiveStatement,
-                    dayGroups = groupAccountDays(dayItems),
-                )
-            }
-    }
-
-    /** Statement day of the cycle a single record falls into (spend after the cut belongs to the next bill). */
-    private fun cycleEndFor(date: LocalDate, billDay: Int): LocalDate =
-        if (date.dayOfMonth <= billDay) {
-            date.withDayOfMonth(billDay)
-        } else {
-            YearMonth.from(date).plusMonths(1).atDay(billDay)
-        }
-
-    private fun cycleStartFor(cycleEnd: LocalDate, billDay: Int): LocalDate =
-        YearMonth.from(cycleEnd).minusMonths(1).atDay(billDay).plusDays(1)
-
-    /** Purchases minus money paid back, exactly as the bill calculator splits them. */
-    private fun cardSpendOf(cardId: Long, record: AccountRecord): Money {
-        val tx = record.detail.transaction
-        return if (tx.accountId == cardId && TransactionClassifier.countsInCardSpend(tx.type)) {
-            tx.accountAmount + tx.feeAmount
-        } else {
-            Money.ZERO
-        }
-    }
-
-    private fun cardCreditOf(cardId: Long, record: AccountRecord): Money {
-        val tx = record.detail.transaction
-        val isCredit = TransactionClassifier.countsInCardCredit(tx.type) &&
-            (tx.targetAccountId == cardId || (tx.accountId == cardId && tx.type != TransactionType.TRANSFER))
-        if (!isCredit) return Money.ZERO
-        return if (tx.targetAccountId == cardId) tx.targetAmount ?: tx.accountAmount else tx.accountAmount
-    }
-
-    private fun pad(value: Int): String = value.toString().padStart(2, '0')
 
     fun setDates(dates: AccountDateRange?) = changeFilters {
         putLong("start", dates?.start?.toEpochDay() ?: NO_ACCOUNT_DATE)
@@ -431,15 +315,16 @@ class AccountDetailViewModel @Inject constructor(
      * in [Phase2FinanceEngine.repayCreditCard]; this only resolves the ledger and keeps the
      * net-worth snapshot in step.
      */
-    fun repay(fromAccountId: Long, amount: Money) {
+    fun repay(fromAccountId: Long, amounts: RepaymentAmounts, requestId: String) {
         val card = uiState.value.account ?: return
-        if (!amount.isPositive || fromAccountId == card.id) return
+        if (!amounts.principal.isPositive || fromAccountId == card.id) return
         val ledgerId = card.scopeLedgerId ?: uiState.value.activeLedgerId
         launchAccountWrite {
             phase2Engine.repayCreditCard(
                 fromAccountId = fromAccountId,
                 creditCardAccountId = card.id,
-                amount = amount,
+                amounts = amounts,
+                requestId = requestId,
                 ledgerId = ledgerId,
             )
         }
@@ -523,6 +408,5 @@ class AccountDetailViewModel @Inject constructor(
     private companion object {
         const val HISTORY_FILTERS = "accountHistoryFilters"
         /** Enough history to page through a year of statements without an unbounded list. */
-        const val MAX_CYCLES = 12
     }
 }

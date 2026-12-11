@@ -72,7 +72,7 @@ object BudgetCalculator {
             if (txMonth.isBefore(earliestMonth) || txMonth.isAfter(yearMonth)) continue
 
             val accountCurrency = detail.account?.currencyCode ?: tx.originalCurrency
-            val converted = table.convert(tx.accountAmount, accountCurrency, currencyCode)
+            val converted = table.convert(TransactionClassifier.bookedExpense(tx), accountCurrency, currencyCode)
             val signed = if (TransactionClassifier.isExpenseOffset(tx.type)) -converted else converted
 
             totalsByMonth[txMonth] = (totalsByMonth[txMonth] ?: Money.ZERO) + signed

@@ -17,6 +17,7 @@ import com.qmgrjx.ledger.core.model.FxRate
 import com.qmgrjx.ledger.core.model.InstallmentPlan
 import com.qmgrjx.ledger.core.model.Ledger
 import com.qmgrjx.ledger.core.model.Money
+import com.qmgrjx.ledger.core.model.RepaymentAmounts
 import com.qmgrjx.ledger.core.model.PortfolioOverview
 import com.qmgrjx.ledger.core.model.TransactionDetail
 import com.qmgrjx.ledger.core.model.hasStatementCycle
@@ -180,12 +181,13 @@ class AssetsViewModel @Inject constructor(
         }
     }
 
-    fun repayCreditCard(fromAccountId: Long, cardAccountId: Long, amount: Money) {
+    fun repayCreditCard(fromAccountId: Long, cardAccountId: Long, amounts: RepaymentAmounts, requestId: String) {
         launchAccountWrite {
             phase2Engine.repayCreditCard(
                 fromAccountId = fromAccountId,
                 creditCardAccountId = cardAccountId,
-                amount = amount,
+                amounts = amounts,
+                requestId = requestId,
                 ledgerId = uiState.value.activeLedgerId,
             )
         }
@@ -210,25 +212,29 @@ class AssetsViewModel @Inject constructor(
         viewModelScope.launch { reportAccountWriteError(writeError, write) }
     }
 
-    fun createDebt(direction: DebtDirection, counterparty: String, accountId: Long, principal: Money, note: String) {
-        viewModelScope.launch {
+    fun createDebt(direction: DebtDirection, counterparty: String, accountId: Long, principal: Money, dueDate: LocalDate?, note: String) {
+        launchAccountWrite {
             phase2Engine.createDebt(
                 direction = direction,
                 counterparty = counterparty,
                 accountId = accountId,
                 ledgerId = uiState.value.activeLedgerId,
                 principal = principal,
-                dueEpochDay = null,
+                dueEpochDay = dueDate?.toEpochDay(),
                 note = note,
             )
         }
     }
 
-    fun recordDebtRepayment(debtId: Long, amount: Money, accountId: Long) {
-        viewModelScope.launch {
-            phase2Engine.recordDebtRepayment(debtId, amount, accountId)
+    fun observeDebtTransactions(debtId: Long) = phase2Engine.observeDebtTransactions(debtId)
+
+    fun recordDebtRepayment(debtId: Long, amount: Money, accountId: Long, requestId: String) {
+        launchAccountWrite {
+            phase2Engine.recordDebtRepayment(debtId, amount, accountId, requestId)
         }
     }
+
+    val installmentPurchases = phase2Engine.observeInstallmentPurchases()
 
     fun createInstallmentPlan(
         title: String,
@@ -236,9 +242,10 @@ class AssetsViewModel @Inject constructor(
         totalPrincipal: Money,
         feePerPeriod: Money,
         totalPeriods: Int,
+        originalTransactionId: Long?,
     ) {
         val today = LocalDate.now()
-        viewModelScope.launch {
+        launchAccountWrite {
             phase2Engine.createInstallmentPlan(
                 InstallmentPlan(
                     ledgerId = uiState.value.activeLedgerId,
@@ -247,17 +254,18 @@ class AssetsViewModel @Inject constructor(
                     currencyCode = "CNY",
                     totalPrincipal = totalPrincipal,
                     feePerPeriod = feePerPeriod,
-                    totalPeriods = totalPeriods.coerceIn(1, 60),
+                    totalPeriods = totalPeriods,
                     completedPeriods = 0,
                     startEpochDay = today.toEpochDay(),
                     nextDueEpochDay = today.toEpochDay(),
+                    originalTransactionId = originalTransactionId,
                 ),
             )
         }
     }
 
-    fun postNextInstallment(planId: Long) {
-        viewModelScope.launch { phase2Engine.postNextInstallmentPeriod(planId) }
+    fun postNextInstallment(plan: InstallmentPlan) {
+        launchAccountWrite { phase2Engine.postNextInstallmentPeriod(plan.id, plan.completedPeriods) }
     }
 
     private data class ScopeBundle(

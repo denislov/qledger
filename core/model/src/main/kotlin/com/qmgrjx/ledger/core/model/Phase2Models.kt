@@ -160,24 +160,29 @@ data class InstallmentPlan(
     val startEpochDay: Long,
     val nextDueEpochDay: Long,
     val note: String = "",
+    val postedPrincipal: Money? = null,
+    val originalTransactionId: Long? = null,
 ) {
     val isCompleted: Boolean get() = completedPeriods >= totalPeriods
     val remainingPeriods: Int get() = (totalPeriods - completedPeriods).coerceAtLeast(0)
 
     val perPeriodPrincipal: Money
-        get() {
-            if (totalPeriods <= 0) return Money.ZERO
-            val bd = totalPrincipal.toBigDecimal()
-                .divide(BigDecimal.valueOf(totalPeriods.toLong()), Money.SCALE, RoundingMode.HALF_UP)
-            return Money.fromBigDecimal(bd)
-        }
+        get() = if (remainingPeriods == 0) Money.ZERO else Money(remainingPrincipal.scaled / remainingPeriods)
 
     val perPeriodTotal: Money get() = perPeriodPrincipal + feePerPeriod
 
+    val postedPrincipalToDate: Money
+        get() {
+            postedPrincipal?.let { return it }
+            if (totalPeriods <= 0 || completedPeriods <= 0) return Money.ZERO
+            val legacyPeriod = totalPrincipal.toBigDecimal()
+                .divide(BigDecimal.valueOf(totalPeriods.toLong()), Money.SCALE, RoundingMode.HALF_UP)
+            val legacyPaid = legacyPeriod.multiply(BigDecimal.valueOf(completedPeriods.toLong()))
+            return Money.fromBigDecimal(legacyPaid.min(totalPrincipal.toBigDecimal()))
+        }
+
     val remainingPrincipal: Money
-        get() = Money.fromBigDecimal(
-            perPeriodPrincipal.toBigDecimal().multiply(BigDecimal.valueOf(remainingPeriods.toLong())),
-        )
+        get() = if (remainingPeriods == 0) Money.ZERO else maxOf(Money.ZERO, totalPrincipal - postedPrincipalToDate)
 }
 
 data class CreditCardBillSummary(
@@ -191,6 +196,9 @@ data class CreditCardBillSummary(
     val totalDebt: Money,
     val availableCredit: Money,
     val billedSpend: Money = Money.ZERO,
+    val unassignedDebt: Money = Money.ZERO,
+    val overpayment: Money = Money.ZERO,
+    val loanRepayments: LoanRepaymentTotals? = null,
 )
 
 data class NetWorthSnapshot(

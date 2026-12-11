@@ -3,6 +3,7 @@ package com.qmgrjx.ledger.core.database.mapper
 import com.qmgrjx.ledger.core.database.entity.AccountEntity
 import com.qmgrjx.ledger.core.database.entity.AccountLoanTermsEntity
 import com.qmgrjx.ledger.core.database.entity.AccountProfileEntity
+import com.qmgrjx.ledger.core.database.entity.AccountStatementRuleEntity
 import com.qmgrjx.ledger.core.database.entity.CategoryEntity
 import com.qmgrjx.ledger.core.database.entity.FxRateEntity
 import com.qmgrjx.ledger.core.database.entity.LedgerEntity
@@ -11,6 +12,7 @@ import com.qmgrjx.ledger.core.database.entity.TransactionEntity
 import com.qmgrjx.ledger.core.model.Account
 import com.qmgrjx.ledger.core.model.AccountLoanTerms
 import com.qmgrjx.ledger.core.model.AccountProfile
+import com.qmgrjx.ledger.core.model.CreditStatementRule
 import com.qmgrjx.ledger.core.model.AccountType
 import com.qmgrjx.ledger.core.model.Category
 import com.qmgrjx.ledger.core.model.FlowType
@@ -43,6 +45,10 @@ fun Ledger.toEntity() = LedgerEntity(
     isArchived = isArchived,
     sortOrder = sortOrder,
 )
+
+fun AccountStatementRuleEntity.toDomain() = CreditStatementRule(LocalDate.ofEpochDay(startsEpochDay), billingDay, repaymentDay)
+
+fun CreditStatementRule.toEntity(accountId: Long) = AccountStatementRuleEntity(accountId, startsOn.toEpochDay(), billingDay, repaymentDay)
 
 fun AccountEntity.toDomain() = Account(
     id = id,

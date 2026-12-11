@@ -6,6 +6,7 @@ import com.qmgrjx.ledger.core.database.QLedgerDatabase
 import com.qmgrjx.ledger.core.database.entity.AccountEntity
 import com.qmgrjx.ledger.core.database.entity.AccountLoanTermsEntity
 import com.qmgrjx.ledger.core.database.entity.AccountProfileEntity
+import com.qmgrjx.ledger.core.database.entity.AccountStatementRuleEntity
 import com.qmgrjx.ledger.core.database.entity.AutoCaptureRuleEntity
 import com.qmgrjx.ledger.core.database.entity.BudgetEntity
 import com.qmgrjx.ledger.core.database.entity.CategoryEntity
@@ -20,8 +21,11 @@ import com.qmgrjx.ledger.core.database.entity.TransactionEntity
 import com.qmgrjx.ledger.core.database.entity.TransactionTagCrossRef
 import com.qmgrjx.ledger.core.model.BackupManifest
 import com.qmgrjx.ledger.core.model.AccountType
+import com.qmgrjx.ledger.core.model.DEFAULT_BILLING_DAY
+import com.qmgrjx.ledger.core.model.DEFAULT_REPAYMENT_DAY
 import com.qmgrjx.ledger.core.model.WebDavConfig
 import com.qmgrjx.ledger.core.model.editingFields
+import com.qmgrjx.ledger.core.model.hasStatementCycle
 import com.qmgrjx.ledger.core.security.CryptoBox
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -57,7 +61,11 @@ data class BackupPayload(
     val debts: List<DebtDto>,
     val installments: List<InstallmentDto>,
     val captureRules: List<CaptureRuleDto>,
+    val statementRules: List<StatementRuleDto> = emptyList(),
 )
+
+@Serializable
+data class StatementRuleDto(val accountId: Long, val startsEpochDay: Long, val billingDay: Int, val repaymentDay: Int)
 
 @Serializable data class LedgerDto(val id: Long, val name: String, val icon: String, val defaultCurrency: String, val isIsolatedAssets: Boolean, val isArchived: Boolean, val sortOrder: Int)
 @Serializable
@@ -106,7 +114,7 @@ data class AccountLoanDto(
 )
 @Serializable data class RecurringRuleDto(val id: Long, val name: String, val ledgerId: Long, val type: String, val accountId: Long, val targetAccountId: Long?, val categoryId: Long?, val amountScaled: Long, val currencyCode: String, val frequency: String, val dayOfMonthOrWeek: Int, val nextRunEpochDay: Long, val autoPost: Boolean, val isEnabled: Boolean, val note: String)
 @Serializable data class DebtDto(val id: Long, val ledgerId: Long, val direction: String, val counterparty: String, val accountId: Long, val currencyCode: String, val principalScaled: Long, val repaidScaled: Long, val occurredAtEpochMs: Long, val dueEpochDay: Long?, val status: String, val note: String)
-@Serializable data class InstallmentDto(val id: Long, val ledgerId: Long, val accountId: Long, val categoryId: Long?, val title: String, val currencyCode: String, val totalPrincipalScaled: Long, val feePerPeriodScaled: Long, val totalPeriods: Int, val completedPeriods: Int, val startEpochDay: Long, val nextDueEpochDay: Long, val note: String)
+@Serializable data class InstallmentDto(val id: Long, val ledgerId: Long, val accountId: Long, val categoryId: Long?, val title: String, val currencyCode: String, val totalPrincipalScaled: Long, val feePerPeriodScaled: Long, val totalPeriods: Int, val completedPeriods: Int, val startEpochDay: Long, val nextDueEpochDay: Long, val note: String, val postedPrincipalScaled: Long? = null, val originalTransactionId: Long? = null)
 @Serializable data class CaptureRuleDto(val id: Long, val name: String, val packageFilter: String, val keywordRegex: String, val targetFlowType: String, val targetCategoryId: Long?, val targetAccountId: Long?, val targetLedgerId: Long?, val priority: Int, val isEnabled: Boolean)
 
 /**
@@ -227,8 +235,11 @@ class WebDavBackupEngine @Inject constructor(
             },
             recurringRules = db.recurringRuleDao().getAllOnce().map { RecurringRuleDto(it.id, it.name, it.ledgerId, it.type, it.accountId, it.targetAccountId, it.categoryId, it.amountScaled, it.currencyCode, it.frequency, it.dayOfMonthOrWeek, it.nextRunEpochDay, it.autoPost, it.isEnabled, it.note) },
             debts = db.debtRecordDao().getAllOnce().map { DebtDto(it.id, it.ledgerId, it.direction, it.counterparty, it.accountId, it.currencyCode, it.principalScaled, it.repaidScaled, it.occurredAtEpochMs, it.dueEpochDay, it.status, it.note) },
-            installments = db.installmentPlanDao().getAllOnce().map { InstallmentDto(it.id, it.ledgerId, it.accountId, it.categoryId, it.title, it.currencyCode, it.totalPrincipalScaled, it.feePerPeriodScaled, it.totalPeriods, it.completedPeriods, it.startEpochDay, it.nextDueEpochDay, it.note) },
+            installments = db.installmentPlanDao().getAllOnce().map { InstallmentDto(it.id, it.ledgerId, it.accountId, it.categoryId, it.title, it.currencyCode, it.totalPrincipalScaled, it.feePerPeriodScaled, it.totalPeriods, it.completedPeriods, it.startEpochDay, it.nextDueEpochDay, it.note, it.postedPrincipalScaled, it.originalTransactionId) },
             captureRules = db.autoCaptureRuleDao().getAllOnce().map { CaptureRuleDto(it.id, it.name, it.packageFilter, it.keywordRegex, it.targetFlowType, it.targetCategoryId, it.targetAccountId, it.targetLedgerId, it.priority, it.isEnabled) },
+            statementRules = db.accountDao().getAllStatementRules().map {
+                StatementRuleDto(it.accountId, it.startsEpochDay, it.billingDay, it.repaymentDay)
+            },
         )
     }
 
@@ -260,6 +271,18 @@ class WebDavBackupEngine @Inject constructor(
 
             db.ledgerDao().insertAll(payload.ledgers.map { LedgerEntity(it.id, it.name, it.icon, it.defaultCurrency, it.isIsolatedAssets, it.isArchived, it.sortOrder) })
             db.accountDao().insertAll(payload.accounts.map { it.toAccountEntity() })
+            val accountRules = payload.statementRules.groupBy { it.accountId }
+            db.accountDao().putStatementRules(payload.accounts.filter { isStatementAccountType(it.type) }.flatMap { account ->
+                accountRules[account.id].orEmpty().map {
+                    AccountStatementRuleEntity(it.accountId, it.startsEpochDay, it.billingDay, it.repaymentDay)
+                }.ifEmpty {
+                    listOf(AccountStatementRuleEntity(
+                        account.id, LocalDate.MIN.toEpochDay(),
+                        (account.billingDay ?: DEFAULT_BILLING_DAY).coerceIn(1, 28),
+                        (account.repaymentDay ?: DEFAULT_REPAYMENT_DAY).coerceIn(1, 28),
+                    ))
+                }
+            })
             db.categoryDao().insertAll(payload.categories.map { CategoryEntity(it.id, it.parentId, it.name, it.flowType, it.icon, it.colorArgb, it.sortOrder, it.isArchived) })
             db.tagDao().insertAll(payload.tags.map { TagEntity(it.id, it.name, it.colorArgb) })
             db.transactionDao().insertAll(payload.transactions.map { TransactionEntity(it.id, it.ledgerId, it.type, it.accountId, it.targetAccountId, it.categoryId, it.originalAmountScaled, it.originalCurrency, it.exchangeRate, it.accountAmountScaled, it.targetAmountScaled, it.feeAmountScaled, it.occurredAtEpochMs, it.linkedTransactionId, it.reimbursementStatus, it.merchant, it.member, it.project, it.note, it.receiptUri, it.source, it.dedupHash) })
@@ -282,7 +305,7 @@ class WebDavBackupEngine @Inject constructor(
             )
             db.recurringRuleDao().insertAll(payload.recurringRules.map { RecurringRuleEntity(it.id, it.name, it.ledgerId, it.type, it.accountId, it.targetAccountId, it.categoryId, it.amountScaled, it.currencyCode, it.frequency, it.dayOfMonthOrWeek, it.nextRunEpochDay, it.autoPost, it.isEnabled, it.note) })
             db.debtRecordDao().insertAll(payload.debts.map { DebtRecordEntity(it.id, it.ledgerId, it.direction, it.counterparty, it.accountId, it.currencyCode, it.principalScaled, it.repaidScaled, it.occurredAtEpochMs, it.dueEpochDay, it.status, it.note) })
-            db.installmentPlanDao().insertAll(payload.installments.map { InstallmentPlanEntity(it.id, it.ledgerId, it.accountId, it.categoryId, it.title, it.currencyCode, it.totalPrincipalScaled, it.feePerPeriodScaled, it.totalPeriods, it.completedPeriods, it.startEpochDay, it.nextDueEpochDay, it.note) })
+            db.installmentPlanDao().insertAll(payload.installments.map { InstallmentPlanEntity(it.id, it.ledgerId, it.accountId, it.categoryId, it.title, it.currencyCode, it.totalPrincipalScaled, it.feePerPeriodScaled, it.totalPeriods, it.completedPeriods, it.startEpochDay, it.nextDueEpochDay, it.note, it.postedPrincipalScaled, it.originalTransactionId) })
             db.autoCaptureRuleDao().insertAll(payload.captureRules.map { AutoCaptureRuleEntity(it.id, it.name, it.packageFilter, it.keywordRegex, it.targetFlowType, it.targetCategoryId, it.targetAccountId, it.targetLedgerId, it.priority, it.isEnabled) })
         }
     }
@@ -299,6 +322,14 @@ class WebDavBackupEngine @Inject constructor(
         require(payload.accounts.all { it.scopeLedgerId == null || it.scopeLedgerId in ledgerIds }) {
             "备份中有账户缺少所属账本"
         }
+        val statementAccounts = payload.accounts.filter { isStatementAccountType(it.type) }.mapTo(hashSetOf()) { it.id }
+        require(payload.statementRules.groupBy { it.accountId }.all { (accountId, rules) ->
+            accountId in statementAccounts && rules.minOf { it.startsEpochDay } == LocalDate.MIN.toEpochDay() &&
+                rules.distinctBy { it.startsEpochDay }.size == rules.size && rules.all {
+                    it.billingDay in 1..31 && it.repaymentDay in 1..31 &&
+                        it.startsEpochDay in LocalDate.MIN.toEpochDay()..LocalDate.MAX.toEpochDay()
+                }
+        }) { "备份中有无效的账户账期规则" }
         for (account in payload.accounts) {
             val profile = account.profile
             require(profile.cardLastFour.isEmpty() || profile.cardLastFour.matches(Regex("[0-9]{4}"))) {
@@ -319,6 +350,11 @@ class WebDavBackupEngine @Inject constructor(
             transaction.ledgerId in ledgerIds && transaction.accountId in accountIds &&
                 (transaction.targetAccountId == null || transaction.targetAccountId in accountIds)
         }) { "备份中有账单缺少所属账本或关联账户" }
+        val originalPurchases = payload.transactions.filter { it.type == "INSTALLMENT_BUY" }.mapTo(hashSetOf()) { it.id }
+        val originalIds = payload.installments.mapNotNull { it.originalTransactionId }
+        require(originalIds.all { it in originalPurchases } && originalIds.size == originalIds.toSet().size &&
+            payload.installments.all { it.postedPrincipalScaled?.let { paid -> paid in 0..it.totalPrincipalScaled } != false }
+        ) { "备份中有无效的分期进度或原消费" }
         require(payload.tagRefs.all { it.transactionId in transactionIds && it.tagId in tagIds }) {
             "备份中有标签引用了不存在的账单或标签"
         }
@@ -357,6 +393,8 @@ class WebDavBackupEngine @Inject constructor(
     }
 
     private fun isLoanAccountType(type: String): Boolean = AccountType.entries.any { it.name == type && it.editingFields.loan }
+
+    private fun isStatementAccountType(type: String): Boolean = AccountType.entries.any { it.name == type && it.hasStatementCycle }
 
     private fun buildFolderUrl(config: WebDavConfig): String {
         val base = config.serverUrl.trim().trimEnd('/')
