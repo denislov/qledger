@@ -28,7 +28,9 @@ import com.qmgrjx.ledger.core.model.hasStatementCycle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -178,37 +180,61 @@ class LedgerEngine @Inject constructor(
         startMs: Long = Long.MIN_VALUE,
         endMs: Long = Long.MAX_VALUE,
         pageCount: Int? = null,
-    ): Flow<AccountTransactionWindow> = combine(
-        db.invalidationTracker.createFlow("transactions", "transaction_tag_xref", "tags").map {
-            readAccountWindow(accountId, ledgerId, startMs, endMs, pageCount)
-        },
-        db.ledgerDao().observeAll().map { rows -> rows.map { it.toDomain() } },
-        db.accountDao().observeAll().map { rows -> rows.map { it.toDomain() } },
-        observeCategories(),
-    ) { (rows, nextTime), ledgers, accounts, categories ->
-        val ledgerMap = ledgers.associateBy { it.id }
-        val accountMap = accounts.associateBy { it.id }
-        val categoryMap = categories.associateBy { it.id }
+    ): Flow<AccountTransactionWindow> = db.invalidationTracker.createFlow(
+        "transactions", "transaction_tag_xref", "tags", "accounts", "ledgers", "categories",
+    ).map { readAccountTransactions(accountId, ledgerId, startMs, endMs, pageCount) }
+
+    suspend fun readAccountTransactions(
+        accountId: Long, ledgerId: Long?, startMs: Long, endMs: Long, pageCount: Int? = null,
+    ): AccountTransactionWindow = db.withTransaction {
+        val (rows, nextTime) = readAccountWindow(accountId, ledgerId, startMs, endMs, pageCount)
+        val accounts = db.accountDao().getAllOnce().associate { it.id to it.toDomain() }
+        val account = accounts[accountId] ?: return@withTransaction AccountTransactionWindow(emptyList())
+        val ledgers = db.ledgerDao().getAllOnce().associate { it.id to it.toDomain() }
+        val categories = db.categoryDao().getAllOnce().filterNot { it.isArchived }.associate { it.id to it.toDomain() }
+        val balances = readAccountBalances(accountId, account.balance, rows.map {
+            BalancePosition(it.transaction.occurredAtEpochMs, it.transaction.id)
+        }).mapKeys { it.key.transactionId }
         val records = rows.map { row ->
             val tx = row.transaction.toDomain()
-            val cat = tx.categoryId?.let { categoryMap[it] }
-            val parentCat = cat?.parentId?.let { categoryMap[it] }
+            val category = tx.categoryId?.let(categories::get)
             TransactionDetail(
-                transaction = tx,
-                ledger = ledgerMap[tx.ledgerId],
-                account = accountMap[tx.accountId],
-                targetAccount = tx.targetAccountId?.let { accountMap[it] },
-                category = cat,
-                parentCategory = parentCat,
-                tags = row.tags.map { it.toDomain() },
+                transaction = tx, ledger = ledgers[tx.ledgerId], account = accounts[tx.accountId],
+                targetAccount = tx.targetAccountId?.let(accounts::get), category = category,
+                parentCategory = category?.parentId?.let(categories::get), tags = row.tags.map { it.toDomain() },
             )
         }
-        AccountTransactionWindow(records, nextTime)
+        AccountTransactionWindow(records, nextTime, account, balances)
     }
 
     fun observeAccountStatistics(accountId: Long, ledgerId: Long?, startMs: Long, endMs: Long): Flow<List<Transaction>> =
-        db.transactionDao().observeAccountStatistics(accountId, ledgerId, startMs, endMs)
-            .map { rows -> rows.map { it.toDomain() } }
+        observeAccountReport(accountId, ledgerId, startMs, endMs, emptyList(), includeCurrent = false).map { it.transactions }
+
+    fun observeAccountReport(
+        accountId: Long, ledgerId: Long?, startMs: Long, endMs: Long, balanceCutoffs: List<Long>, includeCurrent: Boolean,
+    ): Flow<AccountReport> = db.invalidationTracker.createFlow("accounts", "transactions").map {
+        db.withTransaction {
+            val dao = db.transactionDao()
+            val records = dao.getAccountStatistics(accountId, ledgerId, startMs, endMs).map { it.toDomain() }
+            val account = db.accountDao().getById(accountId)
+            val now = System.currentTimeMillis()
+            val earliest = if (balanceCutoffs.isEmpty()) null else dao.firstAccountPostingTime(accountId)
+            val known = balanceCutoffs.filter { earliest != null && it >= earliest && it < now } +
+                listOfNotNull(now.takeIf { includeCurrent && it in startMs until endMs })
+            val balances = if (account == null) emptyMap() else readAccountBalances(
+                accountId, Money(account.balanceScaled), known.map { BalancePosition(it) },
+            ).mapKeys { it.key.epochMs }.toSortedMap()
+            AccountReport(records, balances)
+        }
+    }
+
+    private suspend fun readAccountBalances(
+        accountId: Long, current: Money, positions: List<BalancePosition>,
+    ): Map<BalancePosition, Money> {
+        val oldest = positions.minOrNull() ?: return emptyMap()
+        val movements = db.transactionDao().getAccountBalancePostings(accountId, oldest.epochMs, oldest.transactionId)
+        return projectAccountBalances(current, movements.map { it.toChange(accountId) }, positions)
+    }
 
     private suspend fun readAccountWindow(
         accountId: Long, ledgerId: Long?, startMs: Long, endMs: Long, pageCount: Int?,
@@ -264,7 +290,8 @@ class LedgerEngine @Inject constructor(
         val postingChanged = previous == null || !transaction.hasSamePostingAs(previous)
         if (previous?.isManagedFinancePosting() == true) {
             require(!postingChanged && previous.occurredAtEpochMs == transaction.occurredAtEpochMs &&
-                previous.dedupHash == transaction.dedupHash && previous.source == transaction.source
+                previous.dedupHash == transaction.dedupHash && previous.source == transaction.source &&
+                (!previous.isAccountReconciliation || previous.note == transaction.note)
             ) { "专项记录的金额、账户和日期须在对应业务中处理" }
         }
         if (previous != null && postingChanged) {
@@ -375,6 +402,7 @@ class LedgerEngine @Inject constructor(
     suspend fun deleteTransaction(transactionId: Long) = db.withTransaction {
         val txDao = db.transactionDao()
         val existing = txDao.getById(transactionId)?.toDomain() ?: return@withTransaction
+        require(!existing.isAccountReconciliation) { "对账记录保留校准历史，可再次对账修正差额" }
         require(!existing.isManagedFinancePosting()) { "请在债务、分期或投资功能中处理这笔专项记录" }
         require(!txDao.hasLinkedTransactions(transactionId)) { "请先处理关联账单，再删除这笔账单" }
         require(!db.installmentPlanDao().hasOriginalTransaction(transactionId)) { "这笔账单已经关联分期计划" }
@@ -387,6 +415,7 @@ class LedgerEngine @Inject constructor(
         TransactionType.INVESTMENT_BUY, TransactionType.INVESTMENT_SELL, TransactionType.INVESTMENT_DIVIDEND ->
             source == TransactionSource.MANUAL
         TransactionType.INSTALLMENT_PAY -> source == TransactionSource.RECURRING
+        TransactionType.BALANCE_ADJUSTMENT -> isAccountReconciliation
         else -> dedupHash?.startsWith("credit-repayment:") == true
     }
 
@@ -403,19 +432,56 @@ class LedgerEngine @Inject constructor(
         val delta = targetBalance - account.balance
         if (delta.isZero) return@withTransaction
 
-        val adjustment = Transaction(
-            ledgerId = postingLedgerId(accountId, ledgerId),
-            type = TransactionType.BALANCE_ADJUSTMENT,
-            accountId = accountId,
-            originalAmount = delta,
-            originalCurrency = account.currencyCode,
-            exchangeRate = "1.0000",
-            accountAmount = delta,
-            occurredAtEpochMs = System.currentTimeMillis(),
-            note = note,
-        )
-        saveTransaction(adjustment)
+        postBalanceAdjustment(account, ledgerId, delta, System.currentTimeMillis(), note)
+        Unit
     }
+
+    suspend fun previewAccountReconciliation(
+        accountId: Long, bankBalance: Money, cutoffMs: Long? = null, zone: ZoneId = ZoneId.systemDefault(),
+    ): AccountReconciliation = db.withTransaction {
+        val account = checkNotNull(db.accountDao().getById(accountId)?.toDomain()) { "账户已不存在" }
+        val now = System.currentTimeMillis()
+        accountReconciliation(account, bankBalance, cutoffMs ?: now, cutoffMs == null, now, zone)
+    }
+
+    suspend fun confirmAccountReconciliation(preview: AccountReconciliation, ledgerId: Long, requestId: String): Long? = db.withTransaction {
+        val hash = "$RECONCILIATION_PREFIX${preview.accountId}:$requestId"
+        val existing = db.transactionDao().findIdByDedupHash(hash)
+        if (existing != null) return@withTransaction existing
+        val account = checkNotNull(db.accountDao().getById(preview.accountId)?.toDomain()) { "账户已不存在" }
+        val actual = accountReconciliation(account, preview.bankBalance, preview.cutoffMs, preview.capturedNow,
+            System.currentTimeMillis(), preview.zone)
+        require(actual == preview) { "账面余额已变化，请重新预览对账" }
+        if (actual.difference.isZero) return@withTransaction null
+        val timestamp = Instant.ofEpochMilli(actual.cutoffMs).atZone(actual.zone).toOffsetDateTime()
+        val note = "余额对账 · 时点 $timestamp · 银行余额 ${actual.bankBalance.formatPlain(4)} ${actual.currency} · " +
+            "校准前账面 ${actual.bookBalance.formatPlain(4)} ${actual.currency} · 差额 ${actual.difference.formatPlain(4)} ${actual.currency}"
+        postBalanceAdjustment(account, ledgerId, actual.difference, actual.cutoffMs, note, hash)
+    }
+
+    private suspend fun accountReconciliation(
+        account: Account, bankBalance: Money, cutoffMs: Long, observedNow: Boolean, now: Long, zone: ZoneId,
+    ): AccountReconciliation {
+        require(!account.isArchived) { "请使用未归档的账户对账" }
+        require(cutoffMs <= now) { "请选择当前或过去的对账时点" }
+        if (!observedNow) {
+            val first = db.transactionDao().firstAccountPostingTime(account.id)
+            require(first != null && cutoffMs >= first) { "该时点缺少可核对的流水，请选择较晚的时点" }
+        }
+        val cutoff = BalancePosition(cutoffMs)
+        val book = checkNotNull(readAccountBalances(account.id, account.balance, listOf(cutoff))[cutoff]) { "该时点的余额超出可记录范围" }
+        return AccountReconciliation(account.id, account.currencyCode, account.scopeLedgerId, cutoffMs, bankBalance, book, zone, observedNow)
+    }
+
+    private suspend fun postBalanceAdjustment(
+        account: Account, ledgerId: Long, delta: Money, time: Long, note: String, hash: String? = null,
+    ): Long = saveTransaction(
+        Transaction(
+            ledgerId = postingLedgerId(account.id, ledgerId), type = TransactionType.BALANCE_ADJUSTMENT, accountId = account.id,
+            originalAmount = delta, originalCurrency = account.currencyCode, exchangeRate = "1.0000", accountAmount = delta,
+            occurredAtEpochMs = time, note = note, dedupHash = hash,
+        ),
+    )
 
     suspend fun inspectAccountIdentity(accountId: Long): AccountIdentityImpact = db.withTransaction {
         val account = checkNotNull(db.accountDao().getById(accountId)) { "账户已不存在" }
@@ -576,6 +642,24 @@ class LedgerEngine @Inject constructor(
     }
 }
 
-data class AccountTransactionWindow(val records: List<TransactionDetail>, val nextRecordTime: Long? = null) {
+data class AccountTransactionWindow(
+    val records: List<TransactionDetail>, val nextRecordTime: Long? = null, val account: Account? = null,
+    val balancesAfter: Map<Long, Money> = emptyMap(),
+) {
     val hasMore: Boolean get() = nextRecordTime != null
+}
+
+
+data class AccountReport(val transactions: List<Transaction>, val balances: Map<Long, Money>)
+
+@ConsistentCopyVisibility
+data class AccountReconciliation internal constructor(
+    val accountId: Long, val currency: String, val scopeLedgerId: Long?, val cutoffMs: Long,
+    val bankBalance: Money, val bookBalance: Money, val zone: ZoneId, internal val capturedNow: Boolean,
+) {
+    val difference: Money = try {
+        bankBalance - bookBalance
+    } catch (error: ArithmeticException) {
+        throw IllegalArgumentException("余额差额超出可记录范围", error)
+    }
 }

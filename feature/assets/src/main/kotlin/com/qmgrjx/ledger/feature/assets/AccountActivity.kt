@@ -3,6 +3,7 @@ package com.qmgrjx.ledger.feature.assets
 import androidx.lifecycle.SavedStateHandle
 import com.qmgrjx.ledger.core.domain.BalanceDeltaCalculator
 import com.qmgrjx.ledger.core.domain.TransactionClassifier
+import com.qmgrjx.ledger.core.domain.isAccountReconciliation
 import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.PeriodSummary
 import com.qmgrjx.ledger.core.model.Transaction
@@ -46,7 +47,7 @@ internal fun SavedStateHandle.accountActivitySelection(): AccountActivitySelecti
     dates = accountDateRange(get<Long>("startDay") ?: NO_ACCOUNT_DATE, get<Long>("endDay") ?: NO_ACCOUNT_DATE),
 )
 
-internal fun accountRecord(detail: TransactionDetail, accountId: Long, zone: ZoneId): AccountRecord {
+internal fun accountRecord(detail: TransactionDetail, accountId: Long, zone: ZoneId, balanceAfter: Money? = null): AccountRecord {
     val tx = detail.transaction
     val date = Instant.ofEpochMilli(tx.occurredAtEpochMs).atZone(zone).toLocalDate()
     val delta = BalanceDeltaCalculator.computeDeltas(tx)
@@ -56,6 +57,7 @@ internal fun accountRecord(detail: TransactionDetail, accountId: Long, zone: Zon
     val title = when (tx.type) {
         TransactionType.TRANSFER -> if (tx.accountId == accountId) "转出至 $to" else "来自 $from 的转入"
         TransactionType.REPAYMENT -> if (tx.accountId == accountId) "还款给 $to" else "收到 $from 的还款"
+        TransactionType.BALANCE_ADJUSTMENT -> if (tx.isAccountReconciliation) "流水对账" else tx.type.displayNameZh
         TransactionType.INCOME, TransactionType.EXPENSE -> {
             val category = detail.category?.name ?: tx.type.displayNameZh
             val parent = detail.parentCategory?.name
@@ -73,7 +75,7 @@ internal fun accountRecord(detail: TransactionDetail, accountId: Long, zone: Zon
         delta.isNegative -> RecordDirection.OUT
         else -> RecordDirection.NEUTRAL
     }
-    return AccountRecord(detail, date, delta, direction, title, subtitle)
+    return AccountRecord(detail, date, delta, direction, title, subtitle, balanceAfter)
 }
 
 internal fun groupAccountDays(records: List<AccountRecord>): List<AccountDayGroup> =

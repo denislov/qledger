@@ -764,8 +764,17 @@ fun NetWorthLineChart(
     snapshots: List<NetWorthSnapshot>,
     lineColor: Color,
     modifier: Modifier = Modifier,
+) = BalanceLineChart(snapshots.map { BalanceChartPoint(LocalDate.ofEpochDay(it.dateEpochDay), it.netWorth.scaled) }, lineColor, modifier)
+
+data class BalanceChartPoint(val date: LocalDate, val amountScaled: Long)
+
+@Composable
+fun BalanceLineChart(
+    points: List<BalanceChartPoint>,
+    lineColor: Color,
+    modifier: Modifier = Modifier,
 ) {
-    if (snapshots.isEmpty()) return
+    if (points.isEmpty()) return
     val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
     val fmt = DateTimeFormatter.ofPattern("MM/dd")
 
@@ -775,7 +784,7 @@ fun NetWorthLineChart(
                 .fillMaxWidth()
                 .height(148.dp),
         ) {
-            val values = snapshots.map { it.netWorth.scaled.toDouble() }
+            val values = points.map { it.amountScaled.toDouble() }
             val minVal = values.minOrNull() ?: 0.0
             val maxVal = values.maxOrNull() ?: 0.0
             // Don't blow a rounding-level wobble into a full-height cliff: charge a minimum
@@ -798,24 +807,24 @@ fun NetWorthLineChart(
                 strokeWidth = 1.dp.toPx(),
             )
 
-            val points = values.mapIndexed { idx, v ->
+            val coordinates = values.mapIndexed { idx, v ->
                 val x = if (values.size == 1) size.width / 2f else idx.toFloat() / (values.size - 1) * size.width
                 val norm = ((v - plotMin) / span).toFloat().coerceIn(0f, 1f)
                 val y = padTop + (1f - norm) * drawHeight
                 Offset(x, y)
             }
 
-            if (points.size >= 2) {
+            if (coordinates.size >= 2) {
                 val linePath = Path().apply {
-                    moveTo(points.first().x, points.first().y)
-                    for (i in 1 until points.size) {
-                        lineTo(points[i].x, points[i].y)
+                    moveTo(coordinates.first().x, coordinates.first().y)
+                    for (i in 1 until coordinates.size) {
+                        lineTo(coordinates[i].x, coordinates[i].y)
                     }
                 }
                 val fillPath = Path().apply {
                     addPath(linePath)
-                    lineTo(points.last().x, size.height - padBottom)
-                    lineTo(points.first().x, size.height - padBottom)
+                    lineTo(coordinates.last().x, size.height - padBottom)
+                    lineTo(coordinates.first().x, size.height - padBottom)
                     close()
                 }
                 drawPath(
@@ -831,7 +840,7 @@ fun NetWorthLineChart(
                 )
             }
 
-            points.forEach { pt ->
+            coordinates.forEach { pt ->
                 drawCircle(color = lineColor, radius = 4.dp.toPx(), center = pt)
             }
         }
@@ -841,12 +850,12 @@ fun NetWorthLineChart(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = LocalDate.ofEpochDay(snapshots.first().dateEpochDay).format(fmt),
+                text = points.first().date.format(fmt),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = LocalDate.ofEpochDay(snapshots.last().dateEpochDay).format(fmt),
+                text = points.last().date.format(fmt),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

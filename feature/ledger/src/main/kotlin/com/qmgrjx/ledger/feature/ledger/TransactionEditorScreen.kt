@@ -121,6 +121,26 @@ fun TransactionEditorScreen(
         if (state.savedSuccessfully) onDismiss()
     }
 
+    val reconciliation = state.reconciliation
+    if (reconciliation != null) {
+        Scaffold(topBar = {
+            TopAppBar(title = { Text("对账记录") }, navigationIcon = {
+                IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "关闭") }
+            })
+        }) { padding ->
+            Column(Modifier.padding(padding).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(Instant.ofEpochMilli(reconciliation.occurredAtEpochMs).atZone(ZoneId.systemDefault())
+                    .format(DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss")))
+                if (state.hideAmounts) {
+                    Text("金额已隐藏")
+                } else {
+                    Text(reconciliation.note.substringAfter(" · ").replace(" · ", "\n"))
+                }
+            }
+        }
+        return
+    }
+
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri ->

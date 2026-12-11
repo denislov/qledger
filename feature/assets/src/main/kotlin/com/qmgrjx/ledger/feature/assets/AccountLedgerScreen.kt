@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.qmgrjx.ledger.core.domain.FxConverter
+import com.qmgrjx.ledger.core.domain.isAccountReconciliation
 import com.qmgrjx.ledger.core.model.Account
 import com.qmgrjx.ledger.core.model.BillCycleStatus
 import com.qmgrjx.ledger.core.model.Ledger
@@ -128,6 +129,9 @@ fun AccountLedgerScreen(
 
     var showMenu by remember { mutableStateOf(false) }
     var showCalibrateDialog by remember { mutableStateOf(false) }
+    var showReconciliation by rememberSaveable { mutableStateOf(false) }
+    var showExportConfirmation by rememberSaveable { mutableStateOf(false) }
+    val startCsvExport = rememberAccountCsvExport(viewModel)
     var showRepayDialog by remember { mutableStateOf(false) }
     var showTransferDialog by remember { mutableStateOf(false) }
 
@@ -172,51 +176,65 @@ fun AccountLedgerScreen(
                         contentDescription = "隐藏金额",
                     )
                 }
-                if (account?.isArchived == false) Box {
+                if (account != null) Box {
                     IconButton(onClick = { showMenu = true }) {
                         Icon(Icons.Rounded.MoreVert, contentDescription = "更多")
                     }
                     DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                         DropdownMenuItem(
-                            text = { Text("编辑账户") },
+                            text = { Text("导出筛选流水") },
+                            enabled = state.loaded && state.loadError == null,
                             onClick = {
                                 showMenu = false
-                                onEditAccount(account.id)
+                                if (state.hideAmounts) showExportConfirmation = true else startCsvExport()
                             },
                         )
-                        DropdownMenuItem(
-                            text = { Text("余额校准") },
-                            leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(20.dp)) },
-                            onClick = {
-                                showMenu = false
-                                showCalibrateDialog = true
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Column {
-                                    Text("收起到已归档", color = MaterialTheme.colorScheme.error)
-                                    Text(
-                                        text = "账户不再计入净资产，随时可以恢复",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        if (!account.isArchived) {
+                            DropdownMenuItem(
+                                text = { Text("编辑账户") },
+                                onClick = {
+                                    showMenu = false
+                                    onEditAccount(account.id)
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("余额校准") },
+                                leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                                onClick = {
+                                    showMenu = false
+                                    showCalibrateDialog = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("流水对账") },
+                                onClick = { showMenu = false; showReconciliation = true },
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text("收起到已归档", color = MaterialTheme.colorScheme.error)
+                                        Text(
+                                            text = "账户不再计入净资产，随时可以恢复",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Rounded.Archive,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp),
+                                        tint = MaterialTheme.colorScheme.error,
                                     )
-                                }
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Rounded.Archive,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp),
-                                    tint = MaterialTheme.colorScheme.error,
-                                )
-                            },
-                            onClick = {
-                                showMenu = false
-                                viewModel.archiveAccount()
-                                onBack()
-                            },
-                        )
+                                },
+                                onClick = {
+                                    showMenu = false
+                                    viewModel.archiveAccount()
+                                    onBack()
+                                },
+                            )
+                        }
                     }
                 }
             },
@@ -540,6 +558,22 @@ fun AccountLedgerScreen(
                 showTransferDialog = false
             },
         )
+    }
+
+    if (showExportConfirmation) {
+        AlertDialog(
+            onDismissRequest = { showExportConfirmation = false },
+            title = { Text("导出筛选流水") },
+            text = { Text("CSV 文件包含当前筛选下的全部流水及实际金额和余额。") },
+            confirmButton = {
+                TextButton(onClick = { showExportConfirmation = false; startCsvExport() }) { Text("选择保存位置") }
+            },
+            dismissButton = { TextButton(onClick = { showExportConfirmation = false }) { Text("取消") } },
+        )
+    }
+    if (showReconciliation && account?.isArchived == false) {
+        AccountReconciliationDialog(account.currencyCode, state.hideAmounts, onDismiss = { showReconciliation = false },
+            onPreview = viewModel::previewReconciliation, onConfirm = viewModel::confirmReconciliation)
     }
 
     if (showCalibrateDialog) {
@@ -1251,7 +1285,8 @@ private fun AccountRecordRow(
                 overflow = TextOverflow.Ellipsis,
             )
             val time = Instant.ofEpochMilli(tx.occurredAtEpochMs).atZone(ZoneId.systemDefault()).format(ACCOUNT_ROW_TIME)
-            val detailLine = listOfNotNull(time, record.detail.ledger?.name, record.subtitle.takeIf { it.isNotBlank() })
+            val subtitle = record.subtitle.takeIf { it.isNotBlank() && (!tx.isAccountReconciliation || !hideAmounts) }
+            val detailLine = listOfNotNull(time, record.detail.ledger?.name, subtitle)
             Text(
                 text = detailLine.joinToString(" · "),
                 style = MaterialTheme.typography.labelSmall,
@@ -1283,6 +1318,14 @@ private fun AccountRecordRow(
                     text = tx.originalAmount.format(tx.originalCurrency, hideAmount = hideAmounts),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            record.balanceAfter?.let { balance ->
+                Text(
+                    text = "余额 ${balance.format(currencyCode, hideAmount = hideAmounts)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
                 )
             }
         }

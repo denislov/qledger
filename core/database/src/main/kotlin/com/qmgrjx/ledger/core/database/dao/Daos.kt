@@ -23,6 +23,17 @@ data class TransactionLifetimeStats(
     val activeDays: Int,
 )
 
+data class AccountBalancePosting(
+    val id: Long,
+    val occurredAtEpochMs: Long,
+    val type: String,
+    val accountId: Long,
+    val targetAccountId: Long?,
+    val accountAmountScaled: Long,
+    val targetAmountScaled: Long?,
+    val feeAmountScaled: Long,
+)
+
 @Dao
 interface LedgerDao {
     @Query("SELECT * FROM ledgers WHERE isArchived = 0 ORDER BY sortOrder ASC, id ASC")
@@ -225,7 +236,21 @@ interface TransactionDao {
           AND occurredAtEpochMs >= :startMs AND occurredAtEpochMs < :endMs
         """,
     )
-    fun observeAccountStatistics(accountId: Long, ledgerId: Long?, startMs: Long, endMs: Long): Flow<List<TransactionEntity>>
+    suspend fun getAccountStatistics(accountId: Long, ledgerId: Long?, startMs: Long, endMs: Long): List<TransactionEntity>
+
+    @Query(
+        """
+        SELECT id, occurredAtEpochMs, type, accountId, targetAccountId, accountAmountScaled, targetAmountScaled, feeAmountScaled
+        FROM transactions
+        WHERE (accountId = :accountId OR targetAccountId = :accountId) AND occurredAtEpochMs >= :sinceMs
+          AND (occurredAtEpochMs > :sinceMs OR id >= :sinceId)
+        ORDER BY occurredAtEpochMs DESC, id DESC
+        """,
+    )
+    suspend fun getAccountBalancePostings(accountId: Long, sinceMs: Long, sinceId: Long): List<AccountBalancePosting>
+
+    @Query("SELECT MIN(occurredAtEpochMs) FROM transactions WHERE accountId = :accountId OR targetAccountId = :accountId")
+    suspend fun firstAccountPostingTime(accountId: Long): Long?
 
     @Transaction
     @Query(
@@ -278,6 +303,9 @@ interface TransactionDao {
 
     @Query("SELECT COUNT(*) FROM transactions WHERE dedupHash = :hash")
     suspend fun countByDedupHash(hash: String): Int
+
+    @Query("SELECT id FROM transactions WHERE dedupHash = :hash")
+    suspend fun findIdByDedupHash(hash: String): Long?
 
     @Query("SELECT * FROM transactions WHERE dedupHash LIKE 'debt:' || :debtId || ':%' ORDER BY occurredAtEpochMs, id")
     fun observeDebtPostings(debtId: Long): Flow<List<TransactionEntity>>

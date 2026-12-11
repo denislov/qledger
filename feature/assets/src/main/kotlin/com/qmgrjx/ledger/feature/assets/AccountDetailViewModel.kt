@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.qmgrjx.ledger.core.datastore.UserPreferencesRepository
 import com.qmgrjx.ledger.core.domain.AccountTransactionWindow
+import com.qmgrjx.ledger.core.domain.AccountReconciliation
 import com.qmgrjx.ledger.core.domain.CreditStatementHistory
 import com.qmgrjx.ledger.core.domain.BalanceDeltaCalculator
 import com.qmgrjx.ledger.core.domain.LedgerEngine
@@ -40,6 +41,8 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.OutputStream
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -57,6 +60,7 @@ data class AccountRecord(
     val direction: RecordDirection,
     val title: String,
     val subtitle: String,
+    val balanceAfter: Money? = null,
 )
 
 data class AccountDayGroup(
@@ -81,7 +85,13 @@ data class AccountCycleGroup(
 enum class FlowFilter(val label: String) {
     ALL("全部"),
     OUTFLOW("流出"),
-    INFLOW("流入"),
+    INFLOW("流入");
+
+    fun accepts(direction: RecordDirection): Boolean = when (this) {
+        ALL -> true
+        OUTFLOW -> direction == RecordDirection.OUT
+        INFLOW -> direction == RecordDirection.IN
+    }
 }
 
 data class AccountDetailUiState(
@@ -229,17 +239,15 @@ class AccountDetailViewModel @Inject constructor(
     ) { ctx, result, statement, fxRates ->
         val query = result.query
         val zone = ZoneId.systemDefault()
-        val allRecords = result.window.records.map { accountRecord(it, accountId, zone) }
-        val visible = when (query.direction) {
-            FlowFilter.ALL -> allRecords
-            FlowFilter.OUTFLOW -> allRecords.filter { it.direction == RecordDirection.OUT }
-            FlowFilter.INFLOW -> allRecords.filter { it.direction == RecordDirection.IN }
+        val allRecords = result.window.records.map {
+            accountRecord(it, accountId, zone, result.window.balancesAfter[it.transaction.id])
         }
+        val visible = allRecords.filter { query.direction.accepts(it.direction) }
         val bill = statement?.summary
         val cycles = statement?.takeIf { query.cycles }?.let { buildCycles(visible, it) }
         AccountDetailUiState(
             accountId = accountId,
-            account = ctx.account,
+            account = result.window.account ?: ctx.account,
             creditBill = bill,
             dates = query.dates,
             ledgerId = query.ledgerId,
@@ -289,6 +297,45 @@ class AccountDetailViewModel @Inject constructor(
     fun showCycles(enabled: Boolean) = changeFilters { putBoolean("cycles", enabled) }
 
     fun setFlowFilter(filter: FlowFilter) = changeFilters { putString("direction", filter.name) }
+
+    fun prepareCsvExport(): String? {
+        val state = uiState.value
+        if (state.account == null || !state.loaded || state.loadError != null) return null
+        savedStateHandle[CSV_EXPORT_FILTERS] = Bundle().apply {
+            putLong("ledger", state.ledgerId ?: 0L)
+            putLong("start", state.dates?.start?.toEpochDay() ?: NO_ACCOUNT_DATE)
+            putLong("end", state.dates?.end?.toEpochDay() ?: NO_ACCOUNT_DATE)
+            putString("direction", state.flowFilter.name)
+            putString("zone", ZoneId.systemDefault().id)
+        }
+        return "钱管家-账户流水-${LocalDate.now()}.csv"
+    }
+
+    fun cancelCsvExport() {
+        savedStateHandle.remove<Bundle>(CSV_EXPORT_FILTERS)
+    }
+
+    suspend fun exportSelectedCsv(open: () -> OutputStream): Int {
+        val selection = checkNotNull(savedStateHandle.remove<Bundle>(CSV_EXPORT_FILTERS)) { "请重新选择要导出的流水" }
+        return withContext(Dispatchers.IO) {
+            val zone = ZoneId.of(checkNotNull(selection.getString("zone")))
+            val dates = accountDateRange(selection.getLong("start"), selection.getLong("end"))
+            val (start, end) = dates?.epochBounds(zone) ?: (Long.MIN_VALUE to Long.MAX_VALUE)
+            val ledgerId = selection.getLong("ledger").takeIf { it > 0L }
+            val filter = FlowFilter.valueOf(selection.getString("direction", FlowFilter.ALL.name))
+            val rows = engine.readAccountTransactions(accountId, ledgerId, start, end)
+            open().bufferedWriter(Charsets.UTF_8).use { writeAccountCsv(it, rows, zone, filter) }
+        }
+    }
+
+    suspend fun previewReconciliation(bankBalance: Money, cutoffMs: Long?, zone: ZoneId): AccountReconciliation =
+        engine.previewAccountReconciliation(accountId, bankBalance, cutoffMs, zone)
+
+    suspend fun confirmReconciliation(preview: AccountReconciliation, requestId: String): Long? {
+        val id = engine.confirmAccountReconciliation(preview, uiState.value.activeLedgerId, requestId)
+        if (id != null) phase2Engine.captureTodayNetWorthSnapshot()
+        return id
+    }
 
     fun loadMore() {
         if (!uiState.value.hasMore) return
@@ -408,6 +455,6 @@ class AccountDetailViewModel @Inject constructor(
 
     private companion object {
         const val HISTORY_FILTERS = "accountHistoryFilters"
-        /** Enough history to page through a year of statements without an unbounded list. */
+        const val CSV_EXPORT_FILTERS = "accountCsvExportFilters"
     }
 }

@@ -42,6 +42,8 @@ import com.qmgrjx.ledger.core.datastore.UserPreferencesRepository
 import com.qmgrjx.ledger.core.domain.LedgerEngine
 import com.qmgrjx.ledger.core.model.Account
 import com.qmgrjx.ledger.core.model.Money
+import com.qmgrjx.ledger.core.ui.charts.BalanceChartPoint
+import com.qmgrjx.ledger.core.ui.charts.BalanceLineChart
 import com.qmgrjx.ledger.core.ui.charts.LabeledTrendBarChart
 import com.qmgrjx.ledger.core.ui.charts.TrendBarBucket
 import com.qmgrjx.ledger.core.ui.components.NeuCard
@@ -59,6 +61,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
@@ -75,6 +78,7 @@ internal data class AccountStatisticsState(
     val error: Boolean = false,
     val ledgerLabel: String = "全部账本",
     val hideAmounts: Boolean = false,
+    val balancePoints: List<BalanceChartPoint> = emptyList(),
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -104,11 +108,18 @@ class AccountStatisticsViewModel @Inject constructor(
         val zone = ZoneId.systemDefault()
         val (start, end) = range.epochBounds(zone)
         val selection = AccountActivitySelection(current.ledgerId, range)
-        engine.observeAccountStatistics(accountId, current.ledgerId, start, end).map { transactions ->
+        val today = LocalDate.now(zone)
+        val cutoffs = balanceSampleDates(range, today).filter { it < today }.map { day ->
+            day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() - 1L
+        }
+        engine.observeAccountReport(accountId, current.ledgerId, start, end, cutoffs, includeCurrent = today in range.start..range.end).map { report ->
             AccountStatisticsState(
                 selection = selection,
-                totals = summarizeAccountActivity(transactions, accountId, current.currency, zone),
-                recordCount = transactions.size,
+                totals = summarizeAccountActivity(report.transactions, accountId, current.currency, zone),
+                recordCount = report.transactions.size,
+                balancePoints = report.balances.map { (timestamp, balance) ->
+                    BalanceChartPoint(Instant.ofEpochMilli(timestamp).atZone(zone).toLocalDate(), balance.scaled)
+                },
                 loaded = true,
             )
         }.catch { emit(AccountStatisticsState(selection = selection, loaded = true, error = true)) }
@@ -230,7 +241,22 @@ fun AccountStatisticsScreen(
                 }
                 item {
                     AccountStatisticsCard("余额走势") {
-                        Text("缺少可核对的历史余额，暂无法绘制走势。", style = MaterialTheme.typography.bodySmall)
+                        val points = state.balancePoints
+                        when {
+                            state.hideAmounts -> Text("金额已隐藏", style = MaterialTheme.typography.bodySmall)
+                            points.isEmpty() -> Text("所选区间缺少可核对的历史余额。", style = MaterialTheme.typography.bodySmall)
+                            else -> {
+                                val first = points.first()
+                                val last = points.last()
+                                val lastLabel = if (last.date == LocalDate.now()) "今日截至当前" else last.date.toString()
+                                Text("按此账户全部已入账流水倒推", style = MaterialTheme.typography.bodySmall)
+                                if (first.date > range.start) {
+                                    Text("区间较早部分缺少历史数据", style = MaterialTheme.typography.labelSmall)
+                                }
+                                if (points.size > 1) BalanceLineChart(points, finance.transfer)
+                                Statistic(lastLabel, Money(last.amountScaled), account.currencyCode, hidden = false)
+                            }
+                        }
                     }
                 }
                 item {
@@ -270,6 +296,14 @@ private fun Statistic(label: String, amount: Money, currency: String, hidden: Bo
 
 private fun trendBucketDays(range: AccountDateRange): Long =
     (ChronoUnit.DAYS.between(range.start, range.end) / 31) + 1
+
+internal fun balanceSampleDates(range: AccountDateRange, today: LocalDate): List<LocalDate> {
+    val end = minOf(range.end, today)
+    if (end < range.start) return emptyList()
+    val step = ChronoUnit.DAYS.between(range.start, end) / 30 + 1
+    return generateSequence(range.start) { day -> day.plusDays(step).takeIf { it < end } }
+        .takeWhile { it < end }.toList() + end
+}
 
 private fun trendBuckets(
     range: AccountDateRange, daily: Map<LocalDate, AccountDailyTotal>, daysPerBar: Long, showIncome: Boolean,

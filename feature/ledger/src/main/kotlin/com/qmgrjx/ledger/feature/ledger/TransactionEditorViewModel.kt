@@ -6,6 +6,7 @@ import com.qmgrjx.ledger.core.datastore.UserPreferencesRepository
 import com.qmgrjx.ledger.core.domain.FxConverter
 import com.qmgrjx.ledger.core.domain.LedgerEngine
 import com.qmgrjx.ledger.core.domain.Phase2FinanceEngine
+import com.qmgrjx.ledger.core.domain.isAccountReconciliation
 import com.qmgrjx.ledger.core.model.Account
 import com.qmgrjx.ledger.core.model.Category
 import com.qmgrjx.ledger.core.model.FlowType
@@ -58,6 +59,7 @@ data class TransactionEditorState(
     val hideAmounts: Boolean = false,
     val errorMessage: String? = null,
     val savedSuccessfully: Boolean = false,
+    val reconciliation: Transaction? = null,
 ) {
     val activeAccount: Account?
         get() = availableAccounts.firstOrNull { it.id == selectedAccountId }
@@ -207,6 +209,7 @@ class TransactionEditorViewModel @Inject constructor(
                     receiptUri = tx.receiptUri,
                     isReimbursable = tx.type == TransactionType.REIMBURSE_EXPENSE,
                     selectedTags = tags.map { it.name }.toSet(),
+                    reconciliation = tx.takeIf { it.isAccountReconciliation },
                 )
             }
         }

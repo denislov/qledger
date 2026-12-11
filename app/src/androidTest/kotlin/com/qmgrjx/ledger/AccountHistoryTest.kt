@@ -16,6 +16,9 @@ import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.Transaction
 import com.qmgrjx.ledger.core.model.TransactionType
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -83,6 +86,7 @@ class AccountHistoryTest {
             val started = SystemClock.elapsedRealtime()
             val page = engine.observeAccountTransactions(account, pageCount = 1).first()
             assertEquals((10_000L downTo 9_921L).toList(), page.records.map { it.transaction.id })
+            assertEquals(Money.fromMajor(79), page.balancesAfter[9_921L])
             assertTrue(page.hasMore)
             SystemClock.elapsedRealtime() - started
         }
@@ -108,6 +112,90 @@ class AccountHistoryTest {
             subscription.cancel()
         }
         assertFalse(engine.observeAccountTransactions(account, startMs = TIME + 1, pageCount = 1).first().hasMore)
+        val exportSnapshot = engine.readAccountTransactions(account, ledger, TIME, TIME + 1)
+        assertEquals(10_001, exportSnapshot.records.size)
+        assertFalse(exportSnapshot.hasMore)
+        assertEquals(Money.fromMajor(10_000), exportSnapshot.balancesAfter[1L])
+    }
+
+    @Test
+    fun balancesUseActualDeltasAcrossLedgerFiltersAndSameTimestamp() = runBlocking {
+        val usd = engine.saveAccount(Account(name = "USD", type = AccountType.BANK, currencyCode = "USD"))
+        val transfer = engine.saveTransaction(post(0, account, usd).copy(
+            accountAmount = Money.fromMajor(10), originalAmount = Money.fromMajor(10),
+            targetAmount = Money.fromMajor(2), feeAmount = Money.fromMajor(1),
+        ))
+        val hidden = engine.saveTransaction(post(0, account, ledgerId = secondLedger).copy(accountAmount = Money.fromMajor(5)))
+        val refund = engine.saveTransaction(post(0, account, time = TIME + 2).copy(
+            type = TransactionType.REFUND, originalAmount = Money.fromMajor(4), accountAmount = Money.fromMajor(4),
+        ))
+
+        val filtered = engine.observeAccountTransactions(account, ledger, TIME, TIME + 1).first()
+        assertEquals(listOf(transfer), filtered.records.map { it.transaction.id })
+        assertEquals(Money.fromMajor(-11), filtered.balancesAfter[transfer])
+        assertEquals(Money.fromMajor(-12), filtered.account?.balance)
+        assertEquals(Money.fromMajor(2), engine.observeAccountTransactions(usd).first().balancesAfter[transfer])
+        val allRows = engine.observeAccountTransactions(account).first()
+        assertEquals(mapOf(transfer to Money.fromMajor(-11), hidden to Money.fromMajor(-16), refund to Money.fromMajor(-12)), allRows.balancesAfter)
+
+        val report = engine.observeAccountReport(account, ledger, TIME - 1, TIME + 2,
+            listOf(TIME - 1, TIME, TIME + 1), includeCurrent = false).first()
+        assertEquals(listOf(transfer), report.transactions.map { it.id })
+        assertEquals(mapOf(TIME to Money.fromMajor(-16), TIME + 1 to Money.fromMajor(-16)), report.balances)
+    }
+
+    @Test
+    fun historicalReconciliationKeepsLaterActivityAndIsIdempotent() = runBlocking {
+        engine.saveTransaction(post(0, account))
+        val later = engine.saveTransaction(post(0, account, time = TIME + 5))
+        val preview = engine.previewAccountReconciliation(account, Money.fromMajor(20), cutoffMs = TIME)
+        assertEquals(Money.fromMajor(-1), preview.bookBalance)
+        assertEquals(Money.fromMajor(21), preview.difference)
+
+        val results = List(2) {
+            async(Dispatchers.Default) { engine.confirmAccountReconciliation(preview, ledger, "same-confirmation") }
+        }.awaitAll()
+        val id = checkNotNull(results.first())
+        assertEquals(listOf(id, id), results)
+        val rows = engine.observeAccountTransactions(account).first()
+        assertEquals(listOf(later, id, 1L), rows.records.map { it.transaction.id })
+        assertEquals(Money.fromMajor(20), rows.balancesAfter[id])
+        assertEquals(Money.fromMajor(19), rows.balancesAfter[later])
+        val audit = checkNotNull(engine.getTransactionWithTags(id)).first
+        assertEquals(TIME, audit.occurredAtEpochMs)
+        assertTrue(audit.note.contains("银行余额 20.0000 CNY"))
+        assertTrue(runCatching { engine.saveTransaction(audit.copy(note = "changed")) }.isFailure)
+        assertTrue(runCatching { engine.deleteTransaction(id) }.isFailure)
+
+        val matches = engine.previewAccountReconciliation(account, Money.fromMajor(20), cutoffMs = TIME)
+        assertEquals(null, engine.confirmAccountReconciliation(matches, ledger, "matching"))
+        assertEquals(3, engine.observeAccountTransactions(account).first().records.size)
+    }
+
+    @Test
+    fun stalePreviewAndDatesBeforeKnownHistoryCannotPost() = runBlocking {
+        engine.saveTransaction(post(0, account))
+        assertTrue(runCatching { engine.previewAccountReconciliation(account, Money.ZERO, cutoffMs = TIME - 1) }.isFailure)
+        val preview = engine.previewAccountReconciliation(account, Money.ZERO, cutoffMs = TIME)
+        engine.saveTransaction(post(0, account))
+        assertTrue(runCatching { engine.confirmAccountReconciliation(preview, ledger, "stale") }.isFailure)
+        assertEquals(Money.fromMajor(-2), engine.observeAccount(account).first()?.balance)
+        assertEquals(2, db.transactionDao().getAllOnce().size)
+    }
+
+    @Test
+    fun currentReconciliationExcludesFuturePostingsAndUsesTheIsolatedLedger() = runBlocking {
+        val isolatedLedger = engine.saveLedger(Ledger(name = "Isolated", isIsolatedAssets = true))
+        val isolatedAccount = db.accountDao().getAllOnce().single { it.scopeLedgerId == isolatedLedger }.id
+        val future = System.currentTimeMillis() + 100_000L
+        engine.saveTransaction(post(0, isolatedAccount, ledgerId = isolatedLedger, time = future))
+        val preview = engine.previewAccountReconciliation(isolatedAccount, Money.fromMajor(15))
+        assertEquals(Money.ZERO, preview.bookBalance)
+        val correctionId = checkNotNull(engine.confirmAccountReconciliation(preview, ledger, "isolated"))
+        val recorded = checkNotNull(engine.getTransactionWithTags(correctionId)).first
+        assertEquals(isolatedLedger, recorded.ledgerId)
+        assertEquals(Money.fromMajor(14), engine.observeAccount(isolatedAccount).first()?.balance)
+        assertTrue(runCatching { engine.previewAccountReconciliation(isolatedAccount, Money.ZERO, cutoffMs = future) }.isFailure)
     }
 
     private fun post(id: Long, source: Long, target: Long? = null, ledgerId: Long = ledger, time: Long = TIME) =

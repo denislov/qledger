@@ -68,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.qmgrjx.ledger.core.domain.isAccountReconciliation
 import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.TransactionDetail
 import com.qmgrjx.ledger.core.model.TransactionType
@@ -919,7 +920,10 @@ private fun TransactionRow(
     }
     val title = when (tx.type) {
         TransactionType.TRANSFER -> "${detail.account?.name ?: "账户"} → ${detail.targetAccount?.name ?: "账户"}"
-        TransactionType.BALANCE_ADJUSTMENT -> "余额校准 · ${detail.account?.name.orEmpty()}"
+        TransactionType.BALANCE_ADJUSTMENT -> {
+            val label = if (tx.isAccountReconciliation) "流水对账" else "余额校准"
+            "$label · ${detail.account?.name.orEmpty()}"
+        }
         else -> {
             val parent = detail.parentCategory?.name
             val cat = detail.category?.name ?: tx.type.displayNameZh
@@ -933,7 +937,7 @@ private fun TransactionRow(
             detail.account?.name?.let(::add)
         }
         if (tx.merchant.isNotBlank()) add(tx.merchant)
-        if (tx.note.isNotBlank()) add(tx.note)
+        if (tx.note.isNotBlank() && (!tx.isAccountReconciliation || !hideAmounts)) add(tx.note)
         if (tx.member.isNotBlank()) add("@${tx.member}")
         if (detail.tags.isNotEmpty()) add(detail.tags.joinToString(" ") { "#${it.name}" })
     }
