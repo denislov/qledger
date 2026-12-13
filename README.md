@@ -55,11 +55,11 @@ qmgrjx/
 
 ## 构建与运行
 
-- **环境要求**：JDK 17+（推荐 OpenJDK 21 / Android Studio JBR）、Android SDK 35、`minSdk 31`（Android 12+）。
+- **环境要求**：OpenJDK 25（Gradle 9.3.0，JVM 编译目标 17）、Android SDK 35、`minSdk 31`（Android 12+）。
 
 ```powershell
-# 运行全部 7 个模块的单元测试
-.\gradlew.bat :core:model:test :core:security:testDebugUnitTest :core:network:testDebugUnitTest :core:domain:testDebugUnitTest :core:capture:testDebugUnitTest :core:capture-privileged:testDebugUnitTest :core:ui:testDebugUnitTest
+# 运行全部 9 个模块的单元测试
+.\gradlew.bat :core:model:test :core:security:testDebugUnitTest :core:network:testDebugUnitTest :core:domain:testDebugUnitTest :core:capture:testDebugUnitTest :core:capture-privileged:testDebugUnitTest :core:ui:testDebugUnitTest :feature:assets:testDebugUnitTest :feature:automation:testDebugUnitTest
 
 # 构建 Debug APK
 .\gradlew.bat :app:assembleDebug
