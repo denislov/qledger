@@ -1,5 +1,7 @@
 package com.qmgrjx.ledger.core.domain
 
+import com.qmgrjx.ledger.core.model.AccountType
+import com.qmgrjx.ledger.core.model.validateCardTerms
 import androidx.room.withTransaction
 import com.qmgrjx.ledger.core.database.DatabaseSeeder
 import com.qmgrjx.ledger.core.database.QLedgerDatabase
@@ -56,14 +58,9 @@ class LedgerEngine @Inject constructor(
     fun observeAccount(accountId: Long): Flow<Account?> =
         db.accountDao().observeById(accountId).map { it?.toDomain() }
 
-    /**
-     * Accounts the user has put away. They stop counting towards 净资产 but keep their records,
-     * so the assets screen must still be able to show and restore them.
-     */
-    fun observeArchivedAccounts(): Flow<List<Account>> =
-        db.accountDao().observeAll().map { list ->
-            list.map { it.toDomain() }.filter { it.isArchived }
-        }
+    /** Archived cards can still have outstanding shared debt. */
+    fun observeAllAccounts(): Flow<List<Account>> =
+        db.accountDao().observeAll().map { rows -> rows.map { it.toDomain() } }
 
     fun observeAccountsForLedger(ledger: Ledger): Flow<List<Account>> =
         observeAccounts().map { all ->
@@ -403,14 +400,14 @@ class LedgerEngine @Inject constructor(
         val txDao = db.transactionDao()
         val existing = txDao.getById(transactionId)?.toDomain() ?: return@withTransaction
         require(!existing.isAccountReconciliation) { "对账记录保留校准历史，可再次对账修正差额" }
-        require(!existing.isManagedFinancePosting()) { "请在债务、分期或投资功能中处理这笔专项记录" }
+        require(!existing.isManagedFinancePosting()) { "专项记录不能直接删除，请在对应业务中处理" }
         require(!txDao.hasLinkedTransactions(transactionId)) { "请先处理关联账单，再删除这笔账单" }
         require(!db.installmentPlanDao().hasOriginalTransaction(transactionId)) { "这笔账单已经关联分期计划" }
         reverseBalance(existing)
         txDao.deleteById(transactionId)
     }
 
-    private fun Transaction.isManagedFinancePosting(): Boolean = when (type) {
+    private fun Transaction.isManagedFinancePosting(): Boolean = dedupHash?.startsWith("asset-event:") == true || when (type) {
         TransactionType.LOAN_IN, TransactionType.LOAN_OUT, TransactionType.LOAN_COLLECT, TransactionType.LOAN_REPAY,
         TransactionType.INVESTMENT_BUY, TransactionType.INVESTMENT_SELL, TransactionType.INVESTMENT_DIVIDEND ->
             source == TransactionSource.MANUAL
@@ -498,11 +495,13 @@ class LedgerEngine @Inject constructor(
     suspend fun saveAccount(account: Account): Long = db.withTransaction {
         val dao = db.accountDao()
         val current = if (account.id > 0L) checkNotNull(dao.getById(account.id)) { "账户已不存在" } else null
-        val candidate = normalizeAccount(account, current)
+        // Only the dedicated deposit workflow can change a live contract.
+        val candidate = normalizeAccount(account, current).copy(deposit = current?.toDomain()?.deposit)
         if (current != null) {
             val unchanged = current.type == candidate.type.name && current.currencyCode.equals(candidate.currencyCode, true) &&
                 current.scopeLedgerId == candidate.scopeLedgerId
             if (!unchanged) {
+                require(current.deposit == null) { "请先结算或取消定期存款" }
                 require(accountIdentityImpact(current).canChange) { "账户已有余额或关联记录，无法变更类型、币种或归属账本" }
                 validateAccountScope(candidate.scopeLedgerId)
             }
@@ -549,6 +548,11 @@ class LedgerEngine @Inject constructor(
         require(repaymentDay == null || repaymentDay in 1..31 || repaymentDay == current?.repaymentDay) { "还款日须为 1 至 31 日" }
         val terms = account.loanTerms.takeIf { fields.loan } ?: AccountLoanTerms()
         val profile = account.profile
+        val card = account.type == AccountType.CREDIT_CARD
+        val group = if (card) profile.creditGroup.trim() else ""
+        val annualFee = profile.annualFee.takeIf { card }
+        val feeDay = if (card) profile.annualFeeDay.trim() else ""
+        validateCardTerms(card, account.creditLimit.scaled, group, annualFee?.scaled, feeDay)
         val lastFour = profile.cardLastFour.trim().takeIf { fields.cardLastFour }.orEmpty()
         require(lastFour.isEmpty() || lastFour.matches(Regex("[0-9]{4}"))) { "卡号末四位须为四位数字" }
         require(terms.termMonths?.let { it > 0 } != false) { "贷款期数须为正整数" }
@@ -579,6 +583,9 @@ class LedgerEngine @Inject constructor(
                 displayGroup = profile.displayGroup.trim(),
                 institution = profile.institution.trim().takeIf { fields.institutionLabel != null }.orEmpty(),
                 cardLastFour = lastFour,
+                creditGroup = group,
+                annualFee = annualFee,
+                annualFeeDay = feeDay,
                 expiresOn = profile.expiresOn.takeIf { fields.expiration },
                 acquiredOn = profile.acquiredOn.takeIf { fields.acquisition },
                 acquisitionCost = acquisitionCost,
@@ -612,7 +619,7 @@ class LedgerEngine @Inject constructor(
             db.accountDao().insert(
                 Account(
                     name = "${ledger.name}专用账户",
-                    type = com.qmgrjx.ledger.core.model.AccountType.BANK,
+                    type = AccountType.BANK,
                     currencyCode = ledger.defaultCurrency,
                     scopeLedgerId = id,
                     includeInNetWorth = false,

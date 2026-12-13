@@ -30,7 +30,6 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -42,7 +41,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -56,6 +54,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,11 +72,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.runtime.saveable.rememberSaveable
-import java.time.LocalDate
-import java.time.Instant
-import java.time.ZoneId
-import java.util.UUID
 import com.qmgrjx.ledger.core.model.Account
 import com.qmgrjx.ledger.core.model.CreditCardBillSummary
 import com.qmgrjx.ledger.core.model.DebtDirection
@@ -85,16 +79,17 @@ import com.qmgrjx.ledger.core.model.DebtRecord
 import com.qmgrjx.ledger.core.model.DebtStatus
 import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.TransactionDetail
-import com.qmgrjx.ledger.core.model.hasStatementCycle
-import com.qmgrjx.ledger.core.model.limitUsage
 import com.qmgrjx.ledger.core.ui.components.IconRegistry
 import com.qmgrjx.ledger.core.ui.components.NeuCard
 import com.qmgrjx.ledger.core.ui.components.NeuHeroCard
-import com.qmgrjx.ledger.core.ui.components.NeuIconBadge
 import com.qmgrjx.ledger.core.ui.components.SyncFabVisibilityWithList
 import com.qmgrjx.ledger.core.ui.theme.LocalFinanceColors
 import com.qmgrjx.ledger.core.ui.theme.LocalNeuPalette
 import com.qmgrjx.ledger.core.ui.theme.QmgrjxTokens
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.UUID
 
 /**
  * Native Material 3 Assets screen:
@@ -453,108 +448,7 @@ fun AssetsScreen(
                 }
             }
 
-            // 4. Collapsible account group cards
-            orderedAssetGroups(state.overview.groupedAccounts).forEach { (groupTitle, accounts) ->
-                item(key = "group_$groupTitle") {
-                    val isCollapsed = collapsedGroups[groupTitle] == true
-                    val counted = accounts.filter { state.countsTowardNetWorth(it) }
-                    val excludedCount = accounts.size - counted.size
-                    val groupSum = counted.fold(Money.ZERO) { acc, item -> acc + state.convertToBase(item) }
-
-                    NeuCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        cornerRadius = 16.dp,
-                    ) {
-                        Column(modifier = Modifier.padding(vertical = 6.dp)) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { collapsedGroups[groupTitle] = !isCollapsed }
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    // The count rides in the title of a collapsed group, the way the
-                                    // reference app does it, and is dropped once the rows are visible —
-                                    // the reader can count them, and the header stays one line.
-                                    Text(
-                                        text = if (isCollapsed) "$groupTitle（${accounts.size}）" else groupTitle,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    // "计入净资产" is the default and says nothing, so the line only
-                                    // appears when some account here is actually left out of the total.
-                                    if (excludedCount > 0) {
-                                        Text(
-                                            text = "其中 $excludedCount 个不计入净资产",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.outline,
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.width(8.dp))
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (counted.isEmpty()) {
-                                        Text(
-                                            text = "不计入净资产",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.outline,
-                                        )
-                                    } else {
-                                        Text(
-                                            text = groupSum.format(state.overview.baseCurrency, showSymbol = false, hideAmount = state.hideAmounts),
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (groupSum.isNegative) financeColors.expense else financeColors.income,
-                                        )
-                                    }
-                                    Spacer(Modifier.width(4.dp))
-                                    Icon(
-                                        // "›" when closed and "⌄" when open, as the reference app
-                                        // draws them: the pair reads as "there is more this way".
-                                        imageVector = if (isCollapsed) {
-                                            Icons.AutoMirrored.Rounded.KeyboardArrowRight
-                                        } else {
-                                            Icons.Rounded.ExpandMore
-                                        },
-                                        contentDescription = if (isCollapsed) "展开" else "收起",
-                                        tint = MaterialTheme.colorScheme.outline,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
-
-                            if (!isCollapsed) {
-                                if (accounts.isEmpty()) {
-                                    Text(
-                                        text = "这一类还没有账户",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.outline,
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                                    )
-                                }
-                                // No rule between rows: the reference app separates them with
-                                // whitespace alone, and the row already carries an icon and a
-                                // right-aligned amount to anchor the eye.
-                                accounts.forEach { acc ->
-                                    AccountRowCompact(
-                                        account = acc,
-                                        baseCurrency = state.overview.baseCurrency,
-                                        convertedBalance = state.convertToBase(acc),
-                                        creditBill = state.creditCardBills[acc.id],
-                                        hideAmounts = state.hideAmounts,
-                                        countsTowardNetWorth = state.countsTowardNetWorth(acc),
-                                        onClick = { onOpenAccount(acc.id) },
-                                        onMore = { actionSheetAccount = acc },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            assetAccountGroups(state, collapsedGroups, onOpenAccount) { actionSheetAccount = it }
 
             // 5. Put-away accounts. The whole block stays invisible until something is archived.
             if (state.archivedAccounts.isNotEmpty()) {
@@ -907,7 +801,9 @@ fun AssetsScreen(
         val bill = state.creditCardBills[original.account.id] ?: original
         RepayDialog(
             account = bill.account,
-            state = AccountDetailUiState(account = bill.account, creditBill = bill, currentCycleSpend = bill.billedSpend,
+            state = AccountDetailUiState(
+                account = bill.account, creditBill = bill, currentCycleSpend = bill.billedSpend,
+                sharedCredit = state.sharedCredit[bill.account.id],
                 pickerAccounts = state.cashAccounts, fxRates = state.fxRates, hideAmounts = state.hideAmounts),
             onDismiss = { repayingBill = null },
             onConfirm = { from, amounts, requestId ->
@@ -1233,192 +1129,6 @@ private fun EmptyPanel(
     }
 }
 
-/**
- * One account. Two separate targets on purpose:
- * the row on the left opens the account's records, the ⋮ on the right opens account actions,
- * and the chevron sits with the balance so nobody has to guess.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun AccountRowCompact(
-    account: Account,
-    baseCurrency: String,
-    convertedBalance: Money,
-    creditBill: CreditCardBillSummary?,
-    hideAmounts: Boolean,
-    countsTowardNetWorth: Boolean,
-    onClick: () -> Unit,
-    onMore: () -> Unit,
-) {
-    val accent = Color(account.colorArgb)
-    val financeColors = LocalFinanceColors.current
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            NeuIconBadge(
-                icon = IconRegistry.resolve(account.icon),
-                tint = accent,
-                size = 38.dp,
-                cornerRadius = 12.dp,
-                iconSize = 19.dp,
-            )
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = account.name,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val detailParts = buildList {
-                    if (!countsTowardNetWorth) add("不计入净资产")
-                    val hasStatement = account.type.hasStatementCycle &&
-                        account.billingDay != null && account.repaymentDay != null
-                    if (hasStatement) {
-                        add("账单${account.billingDay}日 · 还款${account.repaymentDay}日")
-                        // Only when something is actually owed. A countdown on a card with
-                        // nothing due reads as "overdue", and a negative day count printed raw
-                        // ("距还款-17天") means nothing to anyone.
-                        creditBill?.let { bill ->
-                            if (bill.billedDueAmount.isPositive) {
-                                val days = bill.daysUntilDue
-                                add(
-                                    when {
-                                        days < 0 -> "已逾期 ${-days} 天"
-                                        days == 0L -> "今天到期"
-                                        else -> "$days 天后还款"
-                                    },
-                                )
-                            }
-                        }
-                    } else if (!account.currencyCode.equals(baseCurrency, ignoreCase = true)) {
-                        add("${account.currencyCode} · 折合 ${convertedBalance.format(baseCurrency, hideAmount = hideAmounts)}")
-                    }
-                }
-                if (detailParts.isNotEmpty()) {
-                    Text(
-                        text = detailParts.joinToString(" · "),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            Spacer(Modifier.width(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                // No chevron: the whole row opens the account, and an arrow next to a number
-                // that is itself the widest thing on the row only narrows the name.
-                Text(
-                    text = account.balance.format(account.currencyCode, showSymbol = false, hideAmount = hideAmounts),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (account.balance.isNegative) financeColors.expense else financeColors.income,
-                )
-            }
-            IconButton(
-                onClick = onMore,
-                modifier = Modifier.size(32.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.MoreVert,
-                    contentDescription = "账户操作",
-                    tint = MaterialTheme.colorScheme.outline,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
-
-        // A card has to answer two questions at a glance: how much is left to spend, and how
-        // much is due next. Both are derived from the balance and the limit that are already
-        // stored; nothing here re-derives the statement.
-        //
-        // A loan has the same two stored numbers but they mean something else: there is no limit
-        // left to spend, only 借了多少 and 还了多少. Drawing 可用 ¥50,000 for a 网贷 that owes
-        // nothing states money that does not exist, so the two cases are built apart.
-        val usage = account.type.limitUsage(account.balance, account.principalOrLimit)
-        if (usage != null) {
-            Spacer(Modifier.height(8.dp))
-            LinearProgressIndicator(
-                progress = { usage.ratio },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(5.dp)
-                    .clip(RoundedCornerShape(4.dp)),
-                // Opposite directions on purpose: a card's bar filling up is bad news, a loan's
-                // filling up means it is nearly repaid.
-                color = when {
-                    usage.isRevolving && usage.ratio > 0.8f -> financeColors.expense
-                    !usage.isRevolving && usage.ratio >= 0.999f -> financeColors.income
-                    else -> MaterialTheme.colorScheme.primary
-                },
-            )
-            Spacer(Modifier.height(4.dp))
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                usage.leftToSpend?.let { left ->
-                    Text(
-                        text = "可用 ${left.format(account.currencyCode, hideAmount = hideAmounts)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Text(
-                    text = if (usage.isRevolving) {
-                        "已用 ${usage.spent.format(account.currencyCode, hideAmount = hideAmounts)}" +
-                            " / ${usage.total.format(account.currencyCode, hideAmount = hideAmounts)}"
-                    } else {
-                        "已还 ${usage.spent.format(account.currencyCode, hideAmount = hideAmounts)}"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (!usage.isRevolving) {
-                    Text(
-                        text = "${limitLabelShortFor(account.type)} " +
-                            usage.total.format(account.currencyCode, hideAmount = hideAmounts),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (creditBill != null) {
-                    val phase = phaseOf(creditBill)
-                    Text(
-                        text = billStatusText(creditBill, account.currencyCode, hideAmounts, withAmount = true),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (phase == BillPhase.Due) FontWeight.Medium else FontWeight.Normal,
-                        color = when (phase) {
-                            BillPhase.Due ->
-                                if (creditBill.daysUntilDue <= 3) financeColors.expense else MaterialTheme.colorScheme.primary
-                            BillPhase.Settled -> financeColors.income
-                            BillPhase.NotYetBilled, BillPhase.NoBill -> MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                } else if (account.billingDay != null) {
-                    Text(
-                        text = if (account.repaymentDay != null) {
-                            "${account.repaymentDay} 号还款"
-                        } else {
-                            "${account.billingDay} 号出账"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-    }
-}
-
 @Composable
 internal fun AccountWriteErrorDialog(message: String?, onDismiss: () -> Unit) {
     if (message == null) return
@@ -1428,42 +1138,4 @@ internal fun AccountWriteErrorDialog(message: String?, onDismiss: () -> Unit) {
         text = { Text(message) },
         confirmButton = { TextButton(onClick = onDismiss) { Text("确定") } },
     )
-}
-
-internal fun orderedAssetGroups(
-    groups: Map<String, List<Account>>,
-): List<Pair<String, List<Account>>> = groups.entries
-    .sortedBy { (_, accounts) -> if (accounts.any { it.type.isLiability }) 0 else 1 }
-    .map { it.key to it.value }
-
-private enum class BillPhase { Due, NotYetBilled, NoBill, Settled }
-
-private fun phaseOf(bill: CreditCardBillSummary): BillPhase = when {
-    bill.billedDueAmount.isPositive -> BillPhase.Due
-    bill.unbilledAmount.isPositive -> BillPhase.NotYetBilled
-    bill.totalDebt.isPositive -> BillPhase.NoBill
-    else -> BillPhase.Settled
-}
-
-/** The one place that words a bill. Every caller goes through here so the three copies stay one. */
-private fun billStatusText(
-    bill: CreditCardBillSummary,
-    currency: String,
-    hideAmounts: Boolean,
-    withAmount: Boolean,
-): String {
-    val dueDays = bill.daysUntilDue
-    val dueText = bill.billedDueAmount.format(currency, hideAmount = hideAmounts)
-    return when (phaseOf(bill)) {
-        BillPhase.Due -> when {
-            dueDays < 0 -> if (withAmount) "已逾期 ${-dueDays} 天，待还 $dueText" else "已逾期 ${-dueDays} 天"
-            dueDays == 0L -> if (withAmount) "今天到期，待还 $dueText" else "今天到期"
-            else -> if (withAmount) "$dueDays 天后待还 $dueText" else "$dueDays 天后还款"
-        }
-        BillPhase.NotYetBilled ->
-            "本期未出账 " + bill.unbilledAmount.format(currency, hideAmount = hideAmounts)
-        // Not "已还清": nothing was billed here at all, so there is nothing to have paid.
-        BillPhase.NoBill -> "本期无账单"
-        BillPhase.Settled -> "本期已还清"
-    }
 }

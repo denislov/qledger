@@ -76,7 +76,7 @@ annotation class SeedDemoData
         LoanPlanPeriodEntity::class,
         LoanPlanAllocationEntity::class,
     ],
-    version = 10,
+    version = 12,
     exportSchema = true,
 )
 abstract class QLedgerDatabase : RoomDatabase() {
@@ -97,6 +97,23 @@ abstract class QLedgerDatabase : RoomDatabase() {
     abstract fun loanPlanDao(): LoanPlanDao
 
     companion object {
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE accounts ADD COLUMN depositPrincipal INTEGER")
+                db.execSQL("ALTER TABLE accounts ADD COLUMN depositStart INTEGER")
+                db.execSQL("ALTER TABLE accounts ADD COLUMN depositMonths INTEGER")
+                db.execSQL("ALTER TABLE accounts ADD COLUMN depositRate TEXT")
+            }
+        }
+
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE accounts ADD COLUMN creditGroup TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE accounts ADD COLUMN annualFeeScaled INTEGER")
+                db.execSQL("ALTER TABLE accounts ADD COLUMN annualFeeDay TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         val MIGRATION_9_10 = object : Migration(9, 10) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(

@@ -5,28 +5,37 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.qmgrjx.ledger.core.datastore.UserPreferencesRepository
-import com.qmgrjx.ledger.core.domain.AccountTransactionWindow
 import com.qmgrjx.ledger.core.domain.AccountReconciliation
-import com.qmgrjx.ledger.core.domain.CreditStatementHistory
+import com.qmgrjx.ledger.core.domain.AccountTransactionWindow
+import com.qmgrjx.ledger.core.domain.AssetOperations
 import com.qmgrjx.ledger.core.domain.BalanceDeltaCalculator
+import com.qmgrjx.ledger.core.domain.CreditStatementHistory
 import com.qmgrjx.ledger.core.domain.LedgerEngine
-import com.qmgrjx.ledger.core.domain.FxConverter
 import com.qmgrjx.ledger.core.domain.Phase2FinanceEngine
 import com.qmgrjx.ledger.core.model.Account
 import com.qmgrjx.ledger.core.model.AccountType
-import com.qmgrjx.ledger.core.model.CreditCardBillSummary
 import com.qmgrjx.ledger.core.model.BillCycleStatus
+import com.qmgrjx.ledger.core.model.CreditCardBillSummary
 import com.qmgrjx.ledger.core.model.FxRate
 import com.qmgrjx.ledger.core.model.Ledger
 import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.RepaymentAmounts
+import com.qmgrjx.ledger.core.model.SharedCredit
 import com.qmgrjx.ledger.core.model.Transaction
 import com.qmgrjx.ledger.core.model.TransactionDetail
 import com.qmgrjx.ledger.core.model.TransactionType
 import com.qmgrjx.ledger.core.model.editingFields
 import com.qmgrjx.ledger.core.model.hasRevolvingLimit
 import com.qmgrjx.ledger.core.model.hasStatementCycle
+import com.qmgrjx.ledger.core.model.sharedCreditByAccount
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.io.OutputStream
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,17 +45,12 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.OutputStream
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneId
-import javax.inject.Inject
 
 /** Direction of a single record relative to this account's own balance. */
 enum class RecordDirection { IN, OUT, NEUTRAL }
@@ -55,6 +59,7 @@ enum class RecordDirection { IN, OUT, NEUTRAL }
 data class AccountRecord(
     val detail: TransactionDetail,
     val date: LocalDate,
+    val time: LocalTime,
     /** Signed change to this account's balance (positive = money in). */
     val delta: Money,
     val direction: RecordDirection,
@@ -97,6 +102,7 @@ enum class FlowFilter(val label: String) {
 data class AccountDetailUiState(
     val accountId: Long = 0L,
     val account: Account? = null,
+    val sharedCredit: SharedCredit? = null,
     val creditBill: CreditCardBillSummary? = null,
     val dates: AccountDateRange? = null,
     val ledgerId: Long? = null,
@@ -118,6 +124,11 @@ data class AccountDetailUiState(
     val activeLedgerId: Long = 1L,
 ) {
     val currencyCode: String get() = account?.currencyCode ?: "CNY"
+    val effectiveLimit: Money get() = sharedCredit?.usage?.total ?: account?.creditLimit ?: Money.ZERO
+    val availableCredit: Money
+        get() = sharedCredit?.usage?.leftToSpend ?: creditBill?.availableCredit
+            ?: (effectiveLimit - outstandingDebt).coerceAtLeast(Money.ZERO)
+    val availableLabel: String get() = if (sharedCredit == null) "可用额度" else "共享可用额度"
     val isCreditCard: Boolean get() = account?.type?.hasStatementCycle == true
     /**
      * 还款 only makes sense on a borrowing account (信用卡 / 网贷 / 信用支付), i.e. a liability
@@ -160,6 +171,8 @@ data class AccountDetailUiState(
 class AccountDetailViewModel @Inject constructor(
     private val savedStateHandle: SavedStateHandle,
     private val engine: LedgerEngine,
+    private val operations: AssetOperations,
+    private val clock: Clock,
     private val phase2Engine: Phase2FinanceEngine,
     private val prefsRepo: UserPreferencesRepository,
 ) : ViewModel() {
@@ -206,7 +219,7 @@ class AccountDetailViewModel @Inject constructor(
             pageCount = filter.getInt("pages", 1),
         )
     }.flatMapLatest { query ->
-        val (startMs, endMs) = query.dates?.epochBounds(ZoneId.systemDefault()) ?: (Long.MIN_VALUE to Long.MAX_VALUE)
+        val (startMs, endMs) = query.dates?.epochBounds(clock.zone) ?: (Long.MIN_VALUE to Long.MAX_VALUE)
         engine.observeAccountTransactions(
             accountId = accountId,
             ledgerId = query.ledgerId,
@@ -219,6 +232,7 @@ class AccountDetailViewModel @Inject constructor(
 
     private data class AccountContext(
         val account: Account?,
+        val sharedCredit: SharedCredit?,
         val pickerAccounts: List<Account>,
         val ledgers: List<Ledger>,
         val activeLedgerId: Long,
@@ -226,10 +240,12 @@ class AccountDetailViewModel @Inject constructor(
     )
 
     private val context = combine(
-        account, engine.observeAccounts(), engine.observeLedgers(), prefsRepo.preferences,
-    ) { current, available, ledgers, prefs ->
+        engine.observeAllAccounts(), engine.observeLedgers(), prefsRepo.preferences,
+    ) { all, ledgers, prefs ->
+        val current = all.find { it.id == accountId }
+        val scoped = all.filter { it.scopeLedgerId == current?.scopeLedgerId }
         AccountContext(
-            current, available.filter { it.scopeLedgerId == current?.scopeLedgerId },
+            current, sharedCreditByAccount(scoped)[accountId], scoped.filterNot { it.isArchived },
             ledgers.filterNot { it.isIsolatedAssets }, prefs.activeLedgerId, prefs.hideAmounts,
         )
     }
@@ -238,7 +254,7 @@ class AccountDetailViewModel @Inject constructor(
         context, history, phase2Engine.observeAccountStatement(accountId), engine.observeFxRates(),
     ) { ctx, result, statement, fxRates ->
         val query = result.query
-        val zone = ZoneId.systemDefault()
+        val zone = clock.zone
         val allRecords = result.window.records.map {
             accountRecord(it, accountId, zone, result.window.balancesAfter[it.transaction.id])
         }
@@ -248,6 +264,7 @@ class AccountDetailViewModel @Inject constructor(
         AccountDetailUiState(
             accountId = accountId,
             account = result.window.account ?: ctx.account,
+            sharedCredit = ctx.sharedCredit,
             creditBill = bill,
             dates = query.dates,
             ledgerId = query.ledgerId,
@@ -306,9 +323,9 @@ class AccountDetailViewModel @Inject constructor(
             putLong("start", state.dates?.start?.toEpochDay() ?: NO_ACCOUNT_DATE)
             putLong("end", state.dates?.end?.toEpochDay() ?: NO_ACCOUNT_DATE)
             putString("direction", state.flowFilter.name)
-            putString("zone", ZoneId.systemDefault().id)
+            putString("zone", clock.zone.id)
         }
-        return "钱管家-账户流水-${LocalDate.now()}.csv"
+        return "钱管家-账户流水-${today()}.csv"
     }
 
     fun cancelCsvExport() {
@@ -393,21 +410,9 @@ class AccountDetailViewModel @Inject constructor(
         if (!amount.isPositive || target.id == from.id) return
         val safeFee = if (fee.isPositive) fee else Money.ZERO
 
-        val rates = state.fxRates
-        val crossCurrency = !from.currencyCode.equals(target.currencyCode, ignoreCase = true)
-        val targetAmount = if (crossCurrency) {
-            FxConverter.convert(amount, from.currencyCode, target.currencyCode, rates)
-        } else {
-            amount
-        }
-        val rate = if (crossCurrency) {
-            FxConverter.resolveRate(from.currencyCode, target.currencyCode, rates)
-                .stripTrailingZeros().toPlainString()
-        } else {
-            "1.0000"
-        }
-
         launchAccountWrite {
+            val quote = requireNotNull(state.quote(from, target, amount)) { "请检查金额和汇率" }
+            require(quote.received.isPositive) { "折算后的到账金额须大于 0" }
             engine.saveTransaction(
                 Transaction(
                     ledgerId = engine.postingLedgerId(from.id, state.activeLedgerId),
@@ -416,14 +421,43 @@ class AccountDetailViewModel @Inject constructor(
                     targetAccountId = target.id,
                     originalAmount = amount,
                     originalCurrency = from.currencyCode,
-                    exchangeRate = rate,
+                    exchangeRate = quote.rate,
                     accountAmount = amount,
-                    targetAmount = targetAmount,
+                    targetAmount = quote.received,
                     feeAmount = safeFee,
-                    occurredAtEpochMs = System.currentTimeMillis(),
+                    occurredAtEpochMs = clock.millis(),
                     note = note.trim(),
                 ),
             )
+            phase2Engine.captureTodayNetWorthSnapshot()
+        }
+    }
+
+    fun today(): LocalDate = LocalDate.now(clock)
+
+    internal fun applyAssetAction(expected: Account, action: AssetAction, onDone: (String) -> Unit) {
+        val state = uiState.value
+        val ledgerId = expected.scopeLedgerId ?: state.ledgerId ?: state.activeLedgerId
+        launchAccountWrite {
+            val message = when (action) {
+                is AssetAction.Register -> {
+                    operations.setDeposit(expected, action.terms)
+                    if (action.terms == null) "已取消定期登记" else "已登记定期存款"
+                }
+                AssetAction.Settle -> {
+                    operations.settleDeposit(expected, ledgerId)
+                    "利息已入账"
+                }
+                is AssetAction.Dispose -> {
+                    operations.dispose(expected, ledgerId, action.amount, action.targetId)
+                    "已处置并归档"
+                }
+                is AssetAction.Sync -> {
+                    val added = operations.syncIncome(expected, ledgerId, action.rows)
+                    "新增 $added 笔收益，跳过 ${action.rows.size - added} 笔重复记录"
+                }
+            }
+            onDone(message)
             phase2Engine.captureTodayNetWorthSnapshot()
         }
     }
@@ -432,7 +466,10 @@ class AccountDetailViewModel @Inject constructor(
         val account = uiState.value.account ?: return
         val ledgerId = account.scopeLedgerId ?: uiState.value.activeLedgerId
         launchAccountWrite {
-            engine.calibrateAccountBalance(account.id, ledgerId, target)
+            engine.calibrateAccountBalance(
+                account.id, ledgerId, target,
+                note = if (account.type.isPhysicalAsset) "资产估值调整" else "余额校准",
+            )
             phase2Engine.captureTodayNetWorthSnapshot()
         }
     }

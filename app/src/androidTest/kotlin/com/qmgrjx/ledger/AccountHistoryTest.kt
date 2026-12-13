@@ -1,6 +1,8 @@
 package com.qmgrjx.ledger
 
 import android.os.SystemClock
+import android.os.Debug
+import com.qmgrjx.ledger.core.database.dao.ACCOUNT_PAGE_SQL
 import android.util.Log
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -82,6 +84,13 @@ class AccountHistoryTest {
             })
         }
 
+        val plan = db.openHelper.readableDatabase.query(
+            "EXPLAIN QUERY PLAN $ACCOUNT_PAGE_SQL",
+            arrayOf(account, null, Long.MIN_VALUE, Long.MAX_VALUE, Long.MAX_VALUE, Long.MAX_VALUE, 81),
+        ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getString(3)) } }
+        Log.i("AccountHistoryTest", "Page plan: $plan")
+        assertTrue("Unindexed account page: $plan", plan.any { it.contains("INDEX") })
+        val before = Debug.getPss()
         val timings = List(5) {
             val started = SystemClock.elapsedRealtime()
             val page = engine.observeAccountTransactions(account, pageCount = 1).first()
@@ -91,6 +100,7 @@ class AccountHistoryTest {
             SystemClock.elapsedRealtime() - started
         }
         Log.i("AccountHistoryTest", "80 rows from 100000 (10000 in account), query samples ms: $timings")
+        Log.i("AccountHistoryTest", "Process PSS KiB before/after 5 reads: $before/${Debug.getPss()}")
 
         val windows = Channel<List<Long>>(Channel.CONFLATED)
         val subscription = launch {

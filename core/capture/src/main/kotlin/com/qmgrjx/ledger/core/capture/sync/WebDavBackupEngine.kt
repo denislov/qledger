@@ -1,11 +1,14 @@
 package com.qmgrjx.ledger.core.capture.sync
 
+import com.qmgrjx.ledger.core.model.Money
+import com.qmgrjx.ledger.core.model.TermDeposit
 import android.os.Build
 import androidx.room.withTransaction
 import com.qmgrjx.ledger.core.database.QLedgerDatabase
 import com.qmgrjx.ledger.core.database.entity.AccountEntity
 import com.qmgrjx.ledger.core.database.entity.AccountLoanTermsEntity
 import com.qmgrjx.ledger.core.database.entity.AccountProfileEntity
+import com.qmgrjx.ledger.core.database.entity.DepositEntity
 import com.qmgrjx.ledger.core.database.entity.AccountStatementRuleEntity
 import com.qmgrjx.ledger.core.database.entity.AutoCaptureRuleEntity
 import com.qmgrjx.ledger.core.database.entity.BudgetEntity
@@ -26,6 +29,7 @@ import com.qmgrjx.ledger.core.model.DEFAULT_REPAYMENT_DAY
 import com.qmgrjx.ledger.core.model.WebDavConfig
 import com.qmgrjx.ledger.core.model.editingFields
 import com.qmgrjx.ledger.core.model.hasStatementCycle
+import com.qmgrjx.ledger.core.model.validateCardTerms
 import com.qmgrjx.ledger.core.security.CryptoBox
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -75,7 +79,11 @@ data class AccountDto(
     val creditLimitScaled: Long, val billingDay: Int?, val repaymentDay: Int?, val scopeLedgerId: Long?,
     val includeInNetWorth: Boolean, val icon: String, val colorArgb: Long, val isArchived: Boolean,
     val sortOrder: Int, val profile: AccountProfileDto = AccountProfileDto(), val loan: AccountLoanDto? = null,
+    val deposit: DepositDto? = null,
 )
+
+@Serializable
+data class DepositDto(val principal: Long, val start: Long, val months: Int, val rate: String)
 
 @Serializable
 data class AccountProfileDto(
@@ -87,6 +95,9 @@ data class AccountProfileDto(
     val expirationEpochDay: Long? = null,
     val acquisitionEpochDay: Long? = null,
     val acquisitionCostScaled: Long? = null,
+    val creditGroup: String = "",
+    val annualFeeScaled: Long? = null,
+    val annualFeeDay: String = "",
 )
 
 @Serializable
@@ -336,6 +347,14 @@ class WebDavBackupEngine @Inject constructor(
         }) { "备份中有无效的账户账期规则" }
         for (account in payload.accounts) {
             val profile = account.profile
+            account.deposit?.let {
+                require(account.type == AccountType.BANK.name) { "定期存款需要储蓄卡" }
+                TermDeposit(Money(it.principal), LocalDate.ofEpochDay(it.start), it.months, it.rate)
+            }
+            validateCardTerms(
+                account.type == AccountType.CREDIT_CARD.name, account.creditLimitScaled,
+                profile.creditGroup, profile.annualFeeScaled, profile.annualFeeDay,
+            )
             require(profile.cardLastFour.isEmpty() || profile.cardLastFour.matches(Regex("[0-9]{4}"))) {
                 "备份中有无效的卡号末四位"
             }
@@ -376,8 +395,10 @@ class WebDavBackupEngine @Inject constructor(
             AccountProfileDto(
                 profile.alias, profile.note, profile.displayGroup, profile.institution, profile.cardLastFour,
                 profile.expirationEpochDay, profile.acquisitionEpochDay, profile.acquisitionCostScaled,
+                profile.creditGroup, profile.annualFeeScaled, profile.annualFeeDay,
             ),
             loan?.let { AccountLoanDto(it.loanPrincipalScaled, it.loanStartEpochDay, it.loanTermMonths, it.loanAnnualInterestPercent) },
+            deposit?.let { DepositDto(it.depositPrincipal, it.depositStart, it.depositMonths, it.depositRate) },
         )
     }
 
@@ -389,10 +410,12 @@ class WebDavBackupEngine @Inject constructor(
             AccountProfileEntity(
                 profile.alias, profile.note, profile.displayGroup, profile.institution, profile.cardLastFour,
                 profile.expirationEpochDay, profile.acquisitionEpochDay, profile.acquisitionCostScaled,
+                profile.creditGroup, profile.annualFeeScaled, profile.annualFeeDay,
             ),
             if (isLoan) AccountLoanTermsEntity(
                 loan?.principalScaled ?: creditLimitScaled, loan?.startEpochDay, loan?.termMonths, loan?.annualInterestPercent,
             ) else AccountLoanTermsEntity(),
+            deposit?.let { DepositEntity(it.principal, it.start, it.months, it.rate) },
         )
     }
 

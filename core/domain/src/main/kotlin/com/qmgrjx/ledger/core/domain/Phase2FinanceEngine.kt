@@ -2,20 +2,13 @@ package com.qmgrjx.ledger.core.domain
 
 import androidx.room.withTransaction
 import com.qmgrjx.ledger.core.database.QLedgerDatabase
-import com.qmgrjx.ledger.core.database.entity.DebtRecordEntity
 import com.qmgrjx.ledger.core.database.entity.HoldingEntity
 import com.qmgrjx.ledger.core.database.entity.NetWorthSnapshotEntity
 import com.qmgrjx.ledger.core.database.mapper.toDomain
 import com.qmgrjx.ledger.core.database.mapper.toEntity
 import com.qmgrjx.ledger.core.datastore.UserPreferencesRepository
-import com.qmgrjx.ledger.core.model.Account
-import com.qmgrjx.ledger.core.model.AccountType
 import com.qmgrjx.ledger.core.model.Budget
-import com.qmgrjx.ledger.core.model.CreditCardBillSummary
-import com.qmgrjx.ledger.core.model.CreditStatementRule
 import com.qmgrjx.ledger.core.model.DebtDirection
-import com.qmgrjx.ledger.core.model.DebtRecord
-import com.qmgrjx.ledger.core.model.DebtStatus
 import com.qmgrjx.ledger.core.model.Holding
 import com.qmgrjx.ledger.core.model.InstallmentPlan
 import com.qmgrjx.ledger.core.model.LoanPrepayment
@@ -26,30 +19,24 @@ import com.qmgrjx.ledger.core.model.RecurrenceFrequency
 import com.qmgrjx.ledger.core.model.RecurringRule
 import com.qmgrjx.ledger.core.model.ReimbursementStatus
 import com.qmgrjx.ledger.core.model.RepaymentAmounts
-import com.qmgrjx.ledger.core.model.editingFields
 import com.qmgrjx.ledger.core.model.Transaction
 import com.qmgrjx.ledger.core.model.TransactionDetail
 import com.qmgrjx.ledger.core.model.TransactionSource
 import com.qmgrjx.ledger.core.model.TransactionType
-import com.qmgrjx.ledger.core.model.hasStatementCycle
 import com.qmgrjx.ledger.core.network.FxRateProvider
 import com.qmgrjx.ledger.core.network.QuoteRouter
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.map
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.time.Clock
 import java.time.LocalDate
-import java.time.Instant
-import java.time.ZoneId
-import java.time.YearMonth
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 
 /**
  * Phase 2 Finance Engine:
@@ -66,7 +53,8 @@ class Phase2FinanceEngine @Inject constructor(
     private val prefsRepo: UserPreferencesRepository,
     private val fxRateProvider: FxRateProvider,
     private val quoteRouter: QuoteRouter,
-    private val loanPlans: LoanPlanEngine = LoanPlanEngine(db),
+    loanPlans: LoanPlanEngine = LoanPlanEngine(db),
+    private val clock: Clock = Clock.systemDefaultZone(),
 ) {
     // --- Observations ---
 
@@ -79,11 +67,12 @@ class Phase2FinanceEngine @Inject constructor(
     fun observeRecurringRules(): Flow<List<RecurringRule>> =
         db.recurringRuleDao().observeAll().map { list -> list.map { it.toDomain() } }
 
-    fun observeDebts(): Flow<List<DebtRecord>> =
-        db.debtRecordDao().observeAll().map { list -> list.map { it.toDomain() } }
+    private val credit = CreditService(db, ledgerEngine, clock, loanPlans, ::captureTodayNetWorthSnapshot)
+    private val debts = DebtService(db, ledgerEngine, clock, ::captureTodayNetWorthSnapshot)
+    private val installments = InstallmentService(db, ledgerEngine, clock, ::captureTodayNetWorthSnapshot)
 
-    fun observeInstallmentPlans(): Flow<List<InstallmentPlan>> =
-        db.installmentPlanDao().observeAll().map { list -> list.map { it.toDomain() } }
+    fun observeDebts() = debts.observeDebts()
+    fun observeInstallmentPlans() = installments.observeInstallmentPlans()
 
     fun observeNetWorthSnapshots(): Flow<List<NetWorthSnapshot>> =
         db.netWorthSnapshotDao().observeAll().map { list -> list.map { it.toDomain() } }
@@ -137,37 +126,8 @@ class Phase2FinanceEngine @Inject constructor(
         }
     }
 
-    fun observeCreditCardBills(): Flow<List<CreditCardBillSummary>> =
-        statementInvalidations().map {
-            db.withTransaction {
-                db.accountDao().getAllOnce().filter { !it.isArchived }.map { it.toDomain() }
-                    .filter { it.type.hasStatementCycle }.map { readStatement(it) }
-            }.map { it.calculate().summary }
-        }.flowOn(Dispatchers.Default)
-
-    fun observeAccountStatement(accountId: Long): Flow<CreditStatementHistory?> =
-        statementInvalidations().map {
-            db.withTransaction {
-                db.accountDao().getById(accountId)?.toDomain()?.takeIf { it.type.hasStatementCycle }?.let { readStatement(it) }
-            }?.calculate()
-        }.flowOn(Dispatchers.Default)
-
-    private fun statementInvalidations() = db.invalidationTracker.createFlow("accounts", "transactions", "account_statement_rules")
-
-    private suspend fun readStatement(account: Account) = StatementInput(
-        account,
-        db.transactionDao().getStatementTransactions(account.id, account.type.editingFields.loan).map { it.toDomain() },
-        db.accountDao().getStatementRules(account.id).map { it.toDomain() },
-    )
-
-    private data class StatementInput(val account: Account, val transactions: List<Transaction>, val rules: List<CreditStatementRule>) {
-        fun calculate(): CreditStatementHistory {
-            val zone = ZoneId.systemDefault()
-            return CreditCardBillCalculator.history(account, transactions, rules, LocalDate.now(zone), zone)
-        }
-    }
-
-    // --- Credit Card Repayment ---
+    fun observeCreditCardBills() = credit.observeCreditCardBills()
+    fun observeAccountStatement(accountId: Long) = credit.observeAccountStatement(accountId)
 
     suspend fun repayCreditCard(
         fromAccountId: Long,
@@ -176,61 +136,8 @@ class Phase2FinanceEngine @Inject constructor(
         ledgerId: Long,
         requestId: String,
         prepayment: LoanPrepayment? = null,
-        occurredAtMs: Long = System.currentTimeMillis(),
-    ) = db.withTransaction {
-        val amount = amounts.principal
-        require(!amount.isNegative && !amounts.interest.isNegative && !amounts.fee.isNegative && amounts.total.isPositive) { "请检查还款金额" }
-        val dedupHash = "credit-repayment:$creditCardAccountId:$requestId"
-        if (db.transactionDao().countByDedupHash(dedupHash) > 0) return@withTransaction
-        val from = checkNotNull(db.accountDao().getById(fromAccountId)?.toDomain()) { "付款账户已不存在" }
-        val card = checkNotNull(db.accountDao().getById(creditCardAccountId)?.toDomain()) { "还款账户已不存在" }
-        require(!from.type.isLiability && card.type.hasStatementCycle) { "请选择可用于还款的账户" }
-        val rates = db.fxRateDao().getAllOnce().map { it.toDomain() }
-        fun inLoanCurrency(value: Money) = FxConverter.convert(value, from.currencyCode, card.currencyCode, rates)
-        val targetAmount = inLoanCurrency(amount)
-        require(!amount.isPositive || targetAmount.isPositive) { "折算后的本金须大于 0" }
-        val loan = card.type.editingFields.loan
-        if (loan) {
-            val debt = if (card.balance.isNegative) card.balance.abs() else Money.ZERO
-            require(targetAmount <= debt) { "偿还本金不能超过当前贷款欠款" }
-        } else {
-            require(targetAmount.isPositive && amounts.interest.isZero && amounts.fee.isZero && prepayment == null) {
-                "信用还款需要填写还款金额"
-            }
-        }
-        val postingLedger = ledgerEngine.postingLedgerId(card.id, ledgerId)
-        val repayment = ledgerEngine.saveTransaction(
-            Transaction(
-                ledgerId = postingLedger, type = TransactionType.REPAYMENT, accountId = from.id,
-                targetAccountId = card.id, originalAmount = amount, originalCurrency = from.currencyCode,
-                exchangeRate = FxConverter.resolveRate(from.currencyCode, card.currencyCode, rates).stripTrailingZeros().toPlainString(),
-                accountAmount = amount, targetAmount = targetAmount, feeAmount = amounts.fee,
-                occurredAtEpochMs = occurredAtMs, note = when {
-                    prepayment != null -> "提前偿还贷款本金"
-                    loan && targetAmount.isZero -> "结算贷款利息或费用"
-                    loan -> "偿还贷款本金"
-                    else -> "信用还款"
-                },
-                dedupHash = dedupHash,
-            ),
-        )
-        if (amounts.interest.isPositive) {
-            ledgerEngine.saveTransaction(
-                Transaction(
-                    ledgerId = postingLedger, type = TransactionType.EXPENSE, accountId = from.id,
-                    originalAmount = amounts.interest, originalCurrency = from.currencyCode, accountAmount = amounts.interest,
-                    occurredAtEpochMs = occurredAtMs, note = "贷款利息 · ${card.name}", linkedTransactionId = repayment,
-                    dedupHash = "$dedupHash:interest",
-                ),
-            )
-        }
-        if (loan) {
-            val postedOn = Instant.ofEpochMilli(occurredAtMs).atZone(ZoneId.systemDefault()).toLocalDate()
-            loanPlans.recordPayment(card, repayment, RepaymentAmounts(targetAmount, inLoanCurrency(amounts.interest), inLoanCurrency(amounts.fee)),
-                postedOn, prepayment)
-        }
-        captureTodayNetWorthSnapshot()
-    }
+        occurredAtMs: Long = clock.millis(),
+    ) = credit.repayCreditCard(fromAccountId, creditCardAccountId, amounts, ledgerId, requestId, prepayment, occurredAtMs)
 
     // --- Reimbursements & Refunds ---
 
@@ -252,7 +159,7 @@ class Phase2FinanceEngine @Inject constructor(
                     originalAmount = receivedAmount,
                     originalCurrency = receiveAcc.currencyCode,
                     accountAmount = receivedAmount,
-                    occurredAtEpochMs = System.currentTimeMillis(),
+                    occurredAtEpochMs = clock.millis(),
                     linkedTransactionId = expenseIds.first(),
                     reimbursementStatus = ReimbursementStatus.SETTLED,
                     note = note,
@@ -302,7 +209,7 @@ class Phase2FinanceEngine @Inject constructor(
                     originalCurrency = original.originalCurrency,
                     exchangeRate = original.exchangeRate,
                     accountAmount = accountRefund,
-                    occurredAtEpochMs = System.currentTimeMillis(),
+                    occurredAtEpochMs = clock.millis(),
                     linkedTransactionId = originalTransactionId,
                     merchant = original.merchant,
                     note = note.ifBlank { "退款：${original.note}" },
@@ -325,137 +232,21 @@ class Phase2FinanceEngine @Inject constructor(
         principal: Money,
         dueEpochDay: Long?,
         note: String = "",
-    ) {
-        require(principal.isPositive && counterparty.isNotBlank()) { "请输入对手方和有效的本金" }
-        dueEpochDay?.let(LocalDate::ofEpochDay)
-        db.withTransaction {
-            val account = checkNotNull(db.accountDao().getById(accountId)?.toDomain()) { "账户已不存在" }
-            val postingLedger = ledgerEngine.postingLedgerId(accountId, ledgerId)
-            val now = System.currentTimeMillis()
-            val debtId = db.debtRecordDao().insert(
-                DebtRecordEntity(
-                    ledgerId = postingLedger, direction = direction.name, counterparty = counterparty.trim(),
-                    accountId = accountId, currencyCode = account.currencyCode, principalScaled = principal.scaled,
-                    repaidScaled = 0L, occurredAtEpochMs = now, dueEpochDay = dueEpochDay,
-                    status = DebtStatus.OPEN.name, note = note.trim(),
-                ),
-            )
-            ledgerEngine.saveTransaction(
-                Transaction(
-                    ledgerId = postingLedger,
-                    type = if (direction == DebtDirection.LENT_OUT) TransactionType.LOAN_OUT else TransactionType.LOAN_IN,
-                    accountId = accountId, originalAmount = principal, originalCurrency = account.currencyCode,
-                    accountAmount = principal, occurredAtEpochMs = now, merchant = counterparty.trim(),
-                    note = note.ifBlank { "${direction.displayNameZh} · ${counterparty.trim()}" },
-                    dedupHash = "debt:$debtId:opening",
-                ),
-            )
-            captureTodayNetWorthSnapshot()
-        }
-    }
+    ) = debts.createDebt(direction, counterparty, accountId, ledgerId, principal, dueEpochDay, note)
 
     suspend fun recordDebtRepayment(
         debtId: Long,
         repayAmount: Money,
         accountId: Long,
         requestId: String = UUID.randomUUID().toString(),
-    ) {
-        require(repayAmount.isPositive) { "请输入有效的结算金额" }
-        db.withTransaction {
-            val hash = "debt:$debtId:payment:$requestId"
-            if (db.transactionDao().countByDedupHash(hash) > 0) return@withTransaction
-            val debt = checkNotNull(db.debtRecordDao().getById(debtId)?.toDomain()) { "债务记录已不存在" }
-            require(repayAmount <= debt.remainingAmount) { "结算金额不能超过剩余本金" }
-            val account = checkNotNull(db.accountDao().getById(accountId)) { "账户已不存在" }
-            require(account.currencyCode.equals(debt.currencyCode, ignoreCase = true)) { "请选择与债务币种一致的账户" }
-            val newRepaid = debt.repaidAmount + repayAmount
-            ledgerEngine.saveTransaction(
-                Transaction(
-                    ledgerId = debt.ledgerId,
-                    type = if (debt.direction == DebtDirection.LENT_OUT) TransactionType.LOAN_COLLECT else TransactionType.LOAN_REPAY,
-                    accountId = accountId, originalAmount = repayAmount, originalCurrency = debt.currencyCode,
-                    accountAmount = repayAmount, occurredAtEpochMs = System.currentTimeMillis(), merchant = debt.counterparty,
-                    note = if (debt.direction == DebtDirection.LENT_OUT) "收回借款 · ${debt.counterparty}" else "归还借款 · ${debt.counterparty}",
-                    dedupHash = hash,
-                ),
-            )
-            db.debtRecordDao().update(debt.copy(
-                repaidAmount = newRepaid,
-                status = if (newRepaid == debt.principal) DebtStatus.SETTLED else DebtStatus.OPEN,
-            ).toEntity())
-            captureTodayNetWorthSnapshot()
-        }
-    }
+    ) = debts.recordDebtRepayment(debtId, repayAmount, accountId, requestId)
 
-    fun observeDebtTransactions(debtId: Long): Flow<List<Transaction>> =
-        db.transactionDao().observeDebtPostings(debtId).map { rows -> rows.map { it.toDomain() } }
-
-    // --- Installment Plans ---
-
-    fun observeInstallmentPurchases(): Flow<List<Transaction>> =
-        db.transactionDao().observeInstallmentPurchases().map { rows -> rows.map { it.toDomain() } }
-
-    suspend fun createInstallmentPlan(plan: InstallmentPlan): Long = db.withTransaction {
-        require(plan.totalPeriods in 1..60 && plan.totalPrincipal.scaled >= plan.totalPeriods &&
-            !plan.feePerPeriod.isNegative && plan.completedPeriods == 0 && plan.title.isNotBlank()
-        ) { "请检查金额、手续费和分期期数" }
-        val account = checkNotNull(db.accountDao().getById(plan.accountId)) { "付款账户已不存在" }
-        val postingLedger = ledgerEngine.postingLedgerId(account.id, plan.ledgerId)
-        val original = plan.originalTransactionId?.let { id ->
-            checkNotNull(db.transactionDao().getById(id)) { "原消费已不存在" }.also {
-                val target = checkNotNull(db.accountDao().getById(it.accountId)) { "原消费账户已不存在" }
-                require(it.type == TransactionType.INSTALLMENT_BUY.name && it.ledgerId == postingLedger &&
-                    it.accountId != account.id && target.scopeLedgerId == account.scopeLedgerId &&
-                    target.currencyCode == account.currencyCode && !target.isArchived &&
-                    it.accountAmountScaled == plan.totalPrincipal.scaled
-                ) { "请选择同账本、同币种且金额一致的另一账户的分期消费" }
-                require(!db.installmentPlanDao().hasOriginalTransaction(id)) { "这笔消费已添加分期计划" }
-            }
-        }
-        db.installmentPlanDao().insert(plan.copy(
-            ledgerId = postingLedger, currencyCode = account.currencyCode,
-            postedPrincipal = Money.ZERO, categoryId = original?.categoryId ?: plan.categoryId,
-        ).toEntity())
-    }
-
-    suspend fun postNextInstallmentPeriod(planId: Long, expectedCompletedPeriods: Int): Boolean = db.withTransaction {
-        val dao = db.installmentPlanDao()
-        val plan = dao.getById(planId)?.toDomain() ?: return@withTransaction false
-        if (plan.isCompleted || plan.completedPeriods != expectedCompletedPeriods) return@withTransaction false
-        val period = plan.completedPeriods + 1
-        val account = checkNotNull(db.accountDao().getById(plan.accountId)) { "付款账户已不存在" }
-        require(account.currencyCode == plan.currencyCode || plan.postedPrincipal == null) { "分期计划币种与账户币种不一致" }
-        val target = plan.originalTransactionId?.let { id ->
-            checkNotNull(db.transactionDao().getById(id)) { "原分期消费已不存在" }.accountId
-        }
-        val principal = plan.perPeriodPrincipal
-        val id = ledgerEngine.saveTransaction(
-            Transaction(
-                ledgerId = plan.ledgerId, type = TransactionType.INSTALLMENT_PAY, accountId = plan.accountId,
-                targetAccountId = target, targetAmount = principal.takeIf { target != null },
-                categoryId = plan.categoryId, originalAmount = principal, originalCurrency = account.currencyCode,
-                accountAmount = principal, feeAmount = plan.feePerPeriod, occurredAtEpochMs = System.currentTimeMillis(),
-                note = "${plan.title}（第 $period/${plan.totalPeriods} 期）", source = TransactionSource.RECURRING,
-                linkedTransactionId = plan.originalTransactionId, dedupHash = "installment:$planId:$period",
-            ),
-        )
-        check(id > 0L) { "这期已入账，请刷新分期计划" }
-        val month = YearMonth.from(LocalDate.ofEpochDay(plan.nextDueEpochDay)).plusMonths(1)
-        val anchorDay = LocalDate.ofEpochDay(plan.startEpochDay).dayOfMonth
-        val due = month.atDay(minOf(anchorDay, month.lengthOfMonth()))
-        dao.update(plan.copy(
-            completedPeriods = period, nextDueEpochDay = due.toEpochDay(), currencyCode = account.currencyCode,
-            postedPrincipal = plan.postedPrincipalToDate + principal,
-        ).toEntity())
-        captureTodayNetWorthSnapshot()
-        true
-    }
-
-    suspend fun deleteInstallmentPlan(id: Long) = db.withTransaction {
-        val plan = db.installmentPlanDao().getById(id) ?: return@withTransaction
-        require(plan.completedPeriods == 0) { "已有分期记录的计划保留历史" }
-        db.installmentPlanDao().deleteById(id)
-    }
+    fun observeDebtTransactions(debtId: Long) = debts.observeDebtTransactions(debtId)
+    fun observeInstallmentPurchases() = installments.observeInstallmentPurchases()
+    suspend fun createInstallmentPlan(plan: InstallmentPlan) = installments.createInstallmentPlan(plan)
+    suspend fun postNextInstallmentPeriod(planId: Long, expectedCompletedPeriods: Int) =
+        installments.postNextInstallmentPeriod(planId, expectedCompletedPeriods)
+    suspend fun deleteInstallmentPlan(id: Long) = installments.deleteInstallmentPlan(id)
 
     // --- Budgets ---
 
@@ -494,7 +285,7 @@ class Phase2FinanceEngine @Inject constructor(
         captureTodayNetWorthSnapshot()
     }
 
-    suspend fun processDueAutomation(today: LocalDate = LocalDate.now()): Int {
+    suspend fun processDueAutomation(today: LocalDate = LocalDate.now(clock)): Int {
         val todayDay = today.toEpochDay()
         var executed = 0
 
@@ -527,7 +318,7 @@ class Phase2FinanceEngine @Inject constructor(
                 originalCurrency = rule.currencyCode,
                 accountAmount = rule.amount,
                 targetAmount = if (rule.type == TransactionType.TRANSFER) rule.amount else null,
-                occurredAtEpochMs = System.currentTimeMillis(),
+                occurredAtEpochMs = clock.millis(),
                 note = rule.note.ifBlank { "[周期] ${rule.name}" },
                 source = TransactionSource.RECURRING,
             ),
@@ -573,7 +364,7 @@ class Phase2FinanceEngine @Inject constructor(
                         sharesDecimal = newShares.stripTrailingZeros().toPlainString(),
                         avgCostDecimal = newAvgCost.stripTrailingZeros().toPlainString(),
                         latestPriceDecimal = unitPrice.stripTrailingZeros().toPlainString(),
-                        priceUpdatedAtMs = System.currentTimeMillis(),
+                        priceUpdatedAtMs = clock.millis(),
                     ).toEntity(),
                 )
             } else {
@@ -588,7 +379,7 @@ class Phase2FinanceEngine @Inject constructor(
                         currencyCode = currencyCode.uppercase(),
                         latestPriceDecimal = unitPrice.stripTrailingZeros().toPlainString(),
                         totalDividendsScaled = 0L,
-                        priceUpdatedAtMs = System.currentTimeMillis(),
+                        priceUpdatedAtMs = clock.millis(),
                     ),
                 )
             }
@@ -608,7 +399,7 @@ class Phase2FinanceEngine @Inject constructor(
                             originalAmount = tradeValue,
                             originalCurrency = currencyCode.uppercase(),
                             accountAmount = deductAmount,
-                            occurredAtEpochMs = System.currentTimeMillis(),
+                            occurredAtEpochMs = clock.millis(),
                             note = "买入 ${name.ifBlank { cleanSymbol }} × $sharesDecimal",
                         ),
                     )
@@ -641,7 +432,7 @@ class Phase2FinanceEngine @Inject constructor(
                     holding.copy(
                         sharesDecimal = remaining.stripTrailingZeros().toPlainString(),
                         latestPriceDecimal = sellPrice.stripTrailingZeros().toPlainString(),
-                        priceUpdatedAtMs = System.currentTimeMillis(),
+                        priceUpdatedAtMs = clock.millis(),
                     ).toEntity(),
                 )
             }
@@ -660,7 +451,7 @@ class Phase2FinanceEngine @Inject constructor(
                             originalAmount = proceeds,
                             originalCurrency = holding.currencyCode,
                             accountAmount = creditAmount,
-                            occurredAtEpochMs = System.currentTimeMillis(),
+                            occurredAtEpochMs = clock.millis(),
                             note = "卖出 ${holding.name} × ${actualSell.stripTrailingZeros().toPlainString()}",
                         ),
                     )
@@ -695,7 +486,7 @@ class Phase2FinanceEngine @Inject constructor(
                             originalAmount = dividendAmount,
                             originalCurrency = holding.currencyCode,
                             accountAmount = creditAmount,
-                            occurredAtEpochMs = System.currentTimeMillis(),
+                            occurredAtEpochMs = clock.millis(),
                             note = "分红 · ${holding.name}",
                         ),
                     )
@@ -712,7 +503,7 @@ class Phase2FinanceEngine @Inject constructor(
         db.holdingDao().update(
             existing.copy(
                 latestPriceDecimal = price.stripTrailingZeros().toPlainString(),
-                priceUpdatedAtMs = System.currentTimeMillis(),
+                priceUpdatedAtMs = clock.millis(),
             ),
         )
         captureTodayNetWorthSnapshot()
@@ -770,7 +561,7 @@ class Phase2FinanceEngine @Inject constructor(
             fxRates = fxRates,
             holdings = holdings,
         )
-        val todayDay = LocalDate.now(ZoneId.systemDefault()).toEpochDay()
+        val todayDay = LocalDate.now(clock).toEpochDay()
         db.netWorthSnapshotDao().upsert(
             NetWorthSnapshotEntity(
                 dateEpochDay = todayDay,

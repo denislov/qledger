@@ -1,8 +1,10 @@
 package com.qmgrjx.ledger.core.database.mapper
 
+import com.qmgrjx.ledger.core.model.TermDeposit
 import com.qmgrjx.ledger.core.database.entity.AccountEntity
 import com.qmgrjx.ledger.core.database.entity.AccountLoanTermsEntity
 import com.qmgrjx.ledger.core.database.entity.AccountProfileEntity
+import com.qmgrjx.ledger.core.database.entity.DepositEntity
 import com.qmgrjx.ledger.core.database.entity.AccountStatementRuleEntity
 import com.qmgrjx.ledger.core.database.entity.CategoryEntity
 import com.qmgrjx.ledger.core.database.entity.FxRateEntity
@@ -74,7 +76,13 @@ fun AccountEntity.toDomain() = Account(
         expiresOn = profile.expirationEpochDay?.let(LocalDate::ofEpochDay),
         acquiredOn = profile.acquisitionEpochDay?.let(LocalDate::ofEpochDay),
         acquisitionCost = profile.acquisitionCostScaled?.let(::Money),
+        creditGroup = profile.creditGroup,
+        annualFee = profile.annualFeeScaled?.let(::Money),
+        annualFeeDay = profile.annualFeeDay,
     ),
+    deposit = deposit?.let {
+        TermDeposit(Money(it.depositPrincipal), LocalDate.ofEpochDay(it.depositStart), it.depositMonths, it.depositRate)
+    },
     loanTerms = AccountLoanTerms(
         principal = Money(loanTerms.loanPrincipalScaled),
         startsOn = loanTerms.loanStartEpochDay?.let(LocalDate::ofEpochDay),
@@ -107,7 +115,11 @@ fun Account.toEntity() = AccountEntity(
         expirationEpochDay = profile.expiresOn?.toEpochDay(),
         acquisitionEpochDay = profile.acquiredOn?.toEpochDay(),
         acquisitionCostScaled = profile.acquisitionCost?.scaled,
+        creditGroup = profile.creditGroup,
+        annualFeeScaled = profile.annualFee?.scaled,
+        annualFeeDay = profile.annualFeeDay,
     ),
+    deposit = deposit?.let { DepositEntity(it.principal.scaled, it.start.toEpochDay(), it.months, it.rate) },
     loanTerms = AccountLoanTermsEntity(
         loanPrincipalScaled = loanTerms.principal.scaled,
         loanStartEpochDay = loanTerms.startsOn?.toEpochDay(),

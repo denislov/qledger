@@ -19,8 +19,10 @@ import com.qmgrjx.ledger.core.model.Ledger
 import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.RepaymentAmounts
 import com.qmgrjx.ledger.core.model.PortfolioOverview
+import com.qmgrjx.ledger.core.model.SharedCredit
 import com.qmgrjx.ledger.core.model.TransactionDetail
 import com.qmgrjx.ledger.core.model.hasStatementCycle
+import com.qmgrjx.ledger.core.model.sharedCreditByAccount
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,9 +32,11 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.Clock
 import javax.inject.Inject
 
 data class AssetsUiState(
+    val sharedCredit: Map<Long, SharedCredit> = emptyMap(),
     val overview: AssetOverview = AssetOverview("CNY", Money.ZERO, Money.ZERO, Money.ZERO, emptyMap()),
     val portfolioOverview: PortfolioOverview = PortfolioOverview("CNY", Money.ZERO, Money.ZERO, Money.ZERO, Money.ZERO, 0f, emptyList()),
     val creditCardBills: Map<Long, CreditCardBillSummary> = emptyMap(),
@@ -78,6 +82,7 @@ class AssetsViewModel @Inject constructor(
     private val engine: LedgerEngine,
     private val phase2Engine: Phase2FinanceEngine,
     private val prefsRepo: UserPreferencesRepository,
+    private val clock: Clock,
 ) : ViewModel() {
 
     private val selectedIsolatedLedgerId = MutableStateFlow<Long?>(null)
@@ -95,17 +100,14 @@ class AssetsViewModel @Inject constructor(
     }
 
     val uiState: StateFlow<AssetsUiState> = combine(
-        engine.observeAccounts(),
+        engine.observeAllAccounts(),
         engine.observeLedgers(),
         engine.observeFxRates(),
         prefsRepo.preferences,
-        combine(selectedIsolatedLedgerId, phase2Flow, engine.observeArchivedAccounts()) { iso, p2, archived ->
-            ScopeBundle(iso, p2, archived)
-        },
-    ) { accounts, ledgers, fxRates, prefs, scope ->
-        val isolatedId = scope.isolatedId
-        val p2 = scope.phase2
-        val archived = scope.archived
+        combine(selectedIsolatedLedgerId, phase2Flow) { iso, p2 -> iso to p2 },
+    ) { all, ledgers, fxRates, prefs, scope ->
+        val (isolatedId, p2) = scope
+        val (archived, accounts) = all.partition { it.isArchived }
         val isolatedLedgers = ledgers.filter { it.isIsolatedAssets }
         val validIsolatedId = isolatedId?.takeIf { id -> isolatedLedgers.any { it.id == id } }
         val overview = AnalyticsCalculator.computeAssetOverview(
@@ -121,6 +123,7 @@ class AssetsViewModel @Inject constructor(
             fxRates = fxRates,
         )
         AssetsUiState(
+            sharedCredit = sharedCreditByAccount(all),
             overview = overview,
             portfolioOverview = portfolio,
             creditCardBills = p2.bills.associateBy { it.account.id },
@@ -244,7 +247,7 @@ class AssetsViewModel @Inject constructor(
         totalPeriods: Int,
         originalTransactionId: Long?,
     ) {
-        val today = LocalDate.now()
+        val today = LocalDate.now(clock)
         launchAccountWrite {
             phase2Engine.createInstallmentPlan(
                 InstallmentPlan(
@@ -267,12 +270,6 @@ class AssetsViewModel @Inject constructor(
     fun postNextInstallment(plan: InstallmentPlan) {
         launchAccountWrite { phase2Engine.postNextInstallmentPeriod(plan.id, plan.completedPeriods) }
     }
-
-    private data class ScopeBundle(
-        val isolatedId: Long?,
-        val phase2: Phase2Bundle,
-        val archived: List<Account>,
-    )
 
     private data class Phase2Bundle(
         val holdings: List<com.qmgrjx.ledger.core.model.Holding>,

@@ -24,15 +24,17 @@ class AccountMigrationTest {
 
     @Test
     fun everyReleasedSchemaRetainsAccountsAndTransfers() {
-        for (version in 1..9) {
+        for (version in 1..11) {
             val databaseName = "account-migration-$version.db"
             try {
                 helper.createDatabase(databaseName, version).use(::writeOldAccounts)
                 helper.runMigrationsAndValidate(
-                    databaseName, 10, true,
+                    databaseName, 12, true,
                     QLedgerDatabase.MIGRATION_1_2, QLedgerDatabase.MIGRATION_2_3, QLedgerDatabase.MIGRATION_3_4,
                     QLedgerDatabase.MIGRATION_4_5, QLedgerDatabase.MIGRATION_5_6, QLedgerDatabase.MIGRATION_6_7,
                     QLedgerDatabase.MIGRATION_7_8, QLedgerDatabase.MIGRATION_8_9, QLedgerDatabase.MIGRATION_9_10,
+                    QLedgerDatabase.MIGRATION_10_11,
+                    QLedgerDatabase.MIGRATION_11_12,
                 ).use { migrated -> verifyMigratedAccounts(migrated, version) }
             } finally {
                 instrumentation.targetContext.deleteDatabase(databaseName)
@@ -77,7 +79,7 @@ class AccountMigrationTest {
         db.query(
             """
             SELECT id, currencyCode, balanceScaled, creditLimitScaled, loanPrincipalScaled, isArchived,
-                scopeLedgerId, billingDay, repaymentDay, alias, loanStartEpochDay
+                scopeLedgerId, billingDay, repaymentDay, alias, loanStartEpochDay, creditGroup, annualFeeScaled, annualFeeDay, depositPrincipal
             FROM accounts ORDER BY id
             """.trimIndent(),
         ).use { rows ->
@@ -94,6 +96,10 @@ class AccountMigrationTest {
                 assertEquals(4L, rows.getLong(6))
                 assertEquals("", rows.getString(9))
                 assertTrue(rows.isNull(10))
+                assertEquals("", rows.getString(11))
+                assertTrue(rows.isNull(12))
+                assertEquals("", rows.getString(13))
+                assertTrue(rows.isNull(14))
                 assertEquals(
                     "v$originalVersion account fields",
                     expected,

@@ -49,6 +49,13 @@ import com.qmgrjx.ledger.core.ui.charts.TrendBarBucket
 import com.qmgrjx.ledger.core.ui.components.NeuCard
 import com.qmgrjx.ledger.core.ui.theme.LocalFinanceColors
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
+import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -61,13 +68,6 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import java.time.Instant
-import java.time.LocalDate
-import java.time.YearMonth
-import java.time.ZoneId
-import java.time.ZoneOffset
-import java.time.temporal.ChronoUnit
-import javax.inject.Inject
 
 internal data class AccountStatisticsState(
     val account: Account? = null,
@@ -86,11 +86,13 @@ internal data class AccountStatisticsState(
 class AccountStatisticsViewModel @Inject constructor(
     private val savedState: SavedStateHandle,
     private val engine: LedgerEngine,
+    private val clock: Clock,
     prefs: UserPreferencesRepository,
 ) : ViewModel() {
     private val accountId = savedState.get<Long>("accountId") ?: 0L
     private val entrySelection = savedState.accountActivitySelection()
-    private val initialDates = entrySelection.dates ?: AccountDateRange.forMonth(YearMonth.now())
+    fun today(): LocalDate = LocalDate.now(clock)
+    private val initialDates = entrySelection.dates ?: AccountDateRange.forMonth(YearMonth.now(clock))
     private val dates = savedState.getStateFlow(DATES, longArrayOf(initialDates.start.toEpochDay(), initialDates.end.toEpochDay()))
     private val reload = MutableStateFlow(0)
     private val account = engine.observeAccount(accountId)
@@ -105,10 +107,10 @@ class AccountStatisticsViewModel @Inject constructor(
         current to (accountDateRange(days[0], days[1]) ?: initialDates)
     }.flatMapLatest { (current, range) ->
         if (current == null) return@flatMapLatest flowOf(AccountStatisticsState(loaded = true))
-        val zone = ZoneId.systemDefault()
+        val zone = clock.zone
         val (start, end) = range.epochBounds(zone)
         val selection = AccountActivitySelection(current.ledgerId, range)
-        val today = LocalDate.now(zone)
+        val today = today()
         val cutoffs = balanceSampleDates(range, today).filter { it < today }.map { day ->
             day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() - 1L
         }
@@ -160,8 +162,8 @@ fun AccountStatisticsScreen(
     var showIncome by rememberSaveable { mutableStateOf(false) }
     val account = state.account
     val range = state.selection.dates
-    val current = AccountDateRange.forMonth(YearMonth.now())
-    val previous = AccountDateRange.forMonth(YearMonth.now().minusMonths(1))
+    val current = AccountDateRange.forMonth(YearMonth.from(viewModel.today()))
+    val previous = AccountDateRange.forMonth(YearMonth.from(viewModel.today()).minusMonths(1))
 
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         TopAppBar(
@@ -248,7 +250,7 @@ fun AccountStatisticsScreen(
                             else -> {
                                 val first = points.first()
                                 val last = points.last()
-                                val lastLabel = if (last.date == LocalDate.now()) "今日截至当前" else last.date.toString()
+                                val lastLabel = if (last.date == viewModel.today()) "今日截至当前" else last.date.toString()
                                 Text("按此账户全部已入账流水倒推", style = MaterialTheme.typography.bodySmall)
                                 if (first.date > range.start) {
                                     Text("区间较早部分缺少历史数据", style = MaterialTheme.typography.labelSmall)

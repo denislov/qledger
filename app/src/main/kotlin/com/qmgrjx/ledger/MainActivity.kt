@@ -95,12 +95,9 @@ import com.qmgrjx.ledger.core.ui.components.QmgrjxTab
 import com.qmgrjx.ledger.core.ui.theme.QmgrjxTheme
 import com.qmgrjx.ledger.core.ui.theme.resolveDarkTheme
 import com.qmgrjx.ledger.feature.analytics.AnalyticsScreen
-import com.qmgrjx.ledger.feature.assets.AccountActivitySelection
-import com.qmgrjx.ledger.feature.assets.AccountEditorScreen
-import com.qmgrjx.ledger.feature.assets.AccountLedgerScreen
-import com.qmgrjx.ledger.feature.assets.AccountStatisticsScreen
-import com.qmgrjx.ledger.feature.assets.LoanPlanScreen
 import com.qmgrjx.ledger.feature.assets.AssetsScreen
+import com.qmgrjx.ledger.feature.assets.accountEditorRoute
+import com.qmgrjx.ledger.feature.assets.accountRoutes
 import com.qmgrjx.ledger.feature.automation.AutomationScreen
 import com.qmgrjx.ledger.feature.investment.InvestmentScreen
 import com.qmgrjx.ledger.feature.ledger.LedgerScreen
@@ -118,34 +115,6 @@ private const val ROUTE_EDITOR = "editor?txId={txId}&accountId={accountId}"
 private const val ROUTE_INVESTMENT = "investment"
 private const val ROUTE_AUTOMATION = "automation?tab={tab}&entry={entry}"
 private const val ROUTE_SETTINGS_SUB = "settings_sub/{page}"
-private const val ACCOUNT_SCOPE_ARGS = "?ledgerId={ledgerId}&startDay={startDay}&endDay={endDay}"
-private const val ROUTE_ACCOUNT_DETAIL = "account/{accountId}$ACCOUNT_SCOPE_ARGS"
-private const val ROUTE_ACCOUNT_STATISTICS = "account/{accountId}/statistics$ACCOUNT_SCOPE_ARGS"
-private const val ROUTE_ACCOUNT_EDITOR = "account/{accountId}/edit?scopeId={scopeId}"
-private const val ROUTE_LOAN_PLAN = "account/{accountId}/loan-plan"
-
-private fun accountEditorRoute(id: Long, scopeId: Long?): String = "account/$id/edit?scopeId=${scopeId ?: 0L}"
-
-private fun accountRouteArguments() = listOf(
-    navArgument("accountId") { type = NavType.LongType },
-    navArgument("ledgerId") {
-        type = NavType.LongType
-        defaultValue = 0L
-    },
-    navArgument("startDay") {
-        type = NavType.LongType
-        defaultValue = Long.MIN_VALUE
-    },
-    navArgument("endDay") {
-        type = NavType.LongType
-        defaultValue = Long.MIN_VALUE
-    },
-)
-
-private fun scopedAccountRoute(path: String, selection: AccountActivitySelection): String =
-    "$path?ledgerId=${selection.ledgerId ?: 0L}" +
-        "&startDay=${selection.dates?.start?.toEpochDay() ?: Long.MIN_VALUE}" +
-        "&endDay=${selection.dates?.end?.toEpochDay() ?: Long.MIN_VALUE}"
 
 @AndroidEntryPoint
 class MainActivity : FragmentActivity() {
@@ -661,71 +630,10 @@ private fun QmgrjxRoot(
                     onFabVisibilityChange = { fabVisible = it },
                 )
             }
-            composable(
-                route = ROUTE_ACCOUNT_DETAIL,
-                arguments = accountRouteArguments(),
-                enterTransition = { detailEnter() },
-                exitTransition = { detailExit() },
-                popEnterTransition = { detailPopEnter() },
-                popExitTransition = { detailPopExit() },
-            ) {
-                AccountLedgerScreen(
-                    onBack = { navController.popBackStack() },
-                    onEditTransaction = { txId -> navController.navigate("editor?txId=$txId") },
-                    onEditAccount = { accountId -> navController.navigate(accountEditorRoute(accountId, null)) },
-                    onOpenLoanPlan = { accountId -> navController.navigate("account/$accountId/loan-plan") },
-                    onOpenStatistics = { accountId, selection ->
-                        navController.navigate(scopedAccountRoute("account/$accountId/statistics", selection))
-                    },
-                    // Explicit rather than relying on the parameter's default, which falls
-                    // back to onEditTransaction(-1L).
-                    onAddTransaction = { accountId -> openEditorFor(accountId) },
-                )
-            }
-            composable(
-                route = ROUTE_ACCOUNT_EDITOR,
-                arguments = listOf(
-                    navArgument("accountId") { type = NavType.LongType },
-                    navArgument("scopeId") {
-                        type = NavType.LongType
-                        defaultValue = 0L
-                    },
-                ),
-                enterTransition = { detailEnter() },
-                exitTransition = { detailExit() },
-                popEnterTransition = { detailPopEnter() },
-                popExitTransition = { detailPopExit() },
-            ) {
-                AccountEditorScreen(onBack = { navController.popBackStack() })
-            }
-            composable(
-                route = ROUTE_LOAN_PLAN,
-                arguments = listOf(navArgument("accountId") { type = NavType.LongType }),
-                enterTransition = { detailEnter() },
-                exitTransition = { detailExit() },
-                popEnterTransition = { detailPopEnter() },
-                popExitTransition = { detailPopExit() },
-            ) {
-                LoanPlanScreen(
-                    onBack = { navController.popBackStack() },
-                    onOpenTransaction = { id -> navController.navigate("editor?txId=$id") },
-                )
-            }
-            composable(
-                route = ROUTE_ACCOUNT_STATISTICS,
-                arguments = accountRouteArguments(),
-                enterTransition = { detailEnter() },
-                exitTransition = { detailExit() },
-                popEnterTransition = { detailPopEnter() },
-                popExitTransition = { detailPopExit() },
-            ) {
-                AccountStatisticsScreen(
-                    onBack = { navController.popBackStack() },
-                    onOpenLedger = { accountId, selection ->
-                        navController.navigate(scopedAccountRoute("account/$accountId", selection))
-                    },
-                )
-            }
+            accountRoutes(
+                navController, openEditorFor, { id -> navController.navigate("editor?txId=$id") },
+                ::detailEnter, ::detailExit, ::detailPopEnter, ::detailPopExit,
+            )
             composable(
                 route = ROUTE_INVESTMENT,
                 enterTransition = { detailEnter() },

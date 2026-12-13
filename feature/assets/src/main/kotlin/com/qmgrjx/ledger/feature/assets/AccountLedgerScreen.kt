@@ -18,16 +18,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.BarChart
@@ -38,21 +32,18 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -74,30 +65,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.qmgrjx.ledger.core.domain.FxConverter
-import com.qmgrjx.ledger.core.domain.isAccountReconciliation
 import com.qmgrjx.ledger.core.model.Account
-import com.qmgrjx.ledger.core.model.BillCycleStatus
+import com.qmgrjx.ledger.core.model.AccountType
 import com.qmgrjx.ledger.core.model.Ledger
-import com.qmgrjx.ledger.core.model.billTitleZh
 import com.qmgrjx.ledger.core.model.Money
-import com.qmgrjx.ledger.core.model.RepaymentAmounts
-import com.qmgrjx.ledger.core.model.editingFields
-import com.qmgrjx.ledger.core.model.TransactionType
+import com.qmgrjx.ledger.core.model.billTitleZh
+import com.qmgrjx.ledger.core.model.nextAnnualFeeDate
 import com.qmgrjx.ledger.core.ui.components.IconRegistry
 import com.qmgrjx.ledger.core.ui.components.NeuCard
 import com.qmgrjx.ledger.core.ui.components.NeuHeroCard
 import com.qmgrjx.ledger.core.ui.theme.LocalFinanceColors
 import com.qmgrjx.ledger.core.ui.theme.LocalNeuPalette
-import java.time.format.TextStyle
-import java.time.Instant
-import java.time.LocalDate
-import java.util.UUID
 import java.time.YearMonth
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.launch
-import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -128,6 +108,7 @@ fun AccountLedgerScreen(
     var showLedgerPicker by remember { mutableStateOf(false) }
 
     var showMenu by remember { mutableStateOf(false) }
+    var operationAccount by remember { mutableStateOf<Account?>(null) }
     var showCalibrateDialog by remember { mutableStateOf(false) }
     var showReconciliation by rememberSaveable { mutableStateOf(false) }
     var showExportConfirmation by rememberSaveable { mutableStateOf(false) }
@@ -197,8 +178,14 @@ fun AccountLedgerScreen(
                                     onEditAccount(account.id)
                                 },
                             )
+                            account.operationLabel()?.let { label ->
+                                DropdownMenuItem(
+                                    text = { Text(label) },
+                                    onClick = { showMenu = false; operationAccount = account },
+                                )
+                            }
                             DropdownMenuItem(
-                                text = { Text("余额校准") },
+                                text = { Text(if (account.type.isPhysicalAsset) "更新估值" else "余额校准") },
                                 leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(20.dp)) },
                                 onClick = {
                                     showMenu = false
@@ -290,7 +277,7 @@ fun AccountLedgerScreen(
                             if (state.showsRevolvingLimit) {
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = "额度 ${account.creditLimit.format(account.currencyCode, hideAmount = state.hideAmounts)}",
+                                    text = "额度 ${state.effectiveLimit.format(account.currencyCode, hideAmount = state.hideAmounts)}",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = neu.onHeroMuted,
                                     maxLines = 2,
@@ -310,14 +297,27 @@ fun AccountLedgerScreen(
                             color = neu.onHero,
                         )
 
+                        state.sharedCredit?.let { shared ->
+                            Text(
+                                "授信组 · ${account.profile.creditGroup}（${shared.cardCount} 张卡）" +
+                                    if (shared.differentLimits) " · 按最低额度计算" else "",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = neu.onHeroMuted,
+                            )
+                        }
+                        account.profile.annualFee?.let { fee ->
+                            val next = account.profile.nextAnnualFeeDate(viewModel.today())
+                            Text(
+                                "年费 ${fee.format(state.currencyCode, hideAmount = state.hideAmounts)} · 预计 $next",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = neu.onHeroMuted,
+                            )
+                        }
                         if (state.showsRevolvingLimit) {
-                            val available = state.creditBill?.availableCredit
-                                ?: (account.creditLimit - state.outstandingDebt).let {
-                                    if (it.isNegative) Money.ZERO else it
-                                }
+                            val available = state.availableCredit
                             val availableRatio = (
                                 available.scaled.toFloat() /
-                                    account.creditLimit.scaled.toFloat()
+                                    state.effectiveLimit.scaled.toFloat()
                                 ).coerceIn(0f, 1f)
                             val usedRatio = 1f - availableRatio
                             Row(
@@ -326,7 +326,7 @@ fun AccountLedgerScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = "可用额度",
+                                    text = state.availableLabel,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = neu.onHeroMuted,
                                 )
@@ -363,6 +363,14 @@ fun AccountLedgerScreen(
                     onRepay = { showRepayDialog = true },
                     onTransfer = { showTransferDialog = true },
                 )
+            }
+
+            account.deposit?.takeUnless { account.isArchived }?.let { terms ->
+                item(key = "deposit") {
+                    DepositSummary(terms, account.currencyCode, state.hideAmounts, viewModel.today()) {
+                        operationAccount = account
+                    }
+                }
             }
 
             state.creditBill?.let { bill ->
@@ -437,8 +445,8 @@ fun AccountLedgerScreen(
                                 }
                                 if (state.showsRevolvingLimit) {
                                     BillRow(
-                                        "可用额度",
-                                        bill.availableCredit.format(state.currencyCode, hideAmount = state.hideAmounts),
+                                        state.availableLabel,
+                                        state.availableCredit.format(state.currencyCode, hideAmount = state.hideAmounts),
                                     )
                                 }
                                 if (bill.billedDueAmount.isPositive) BillRow("最早还款日", bill.nextRepaymentDate.toString())
@@ -464,7 +472,7 @@ fun AccountLedgerScreen(
                         }
                     }
                     if (!state.showCycles) {
-                        val thisMonth = AccountDateRange.forMonth(YearMonth.now())
+                        val thisMonth = AccountDateRange.forMonth(YearMonth.from(viewModel.today()))
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilterChip(state.dates == null, { changeView { viewModel.setDates(null) } }, { Text("全部日期") })
                             FilterChip(state.dates == thisMonth, { changeView { viewModel.setDates(thisMonth) } }, { Text("本月") })
@@ -513,9 +521,9 @@ fun AccountLedgerScreen(
                     item(key = "cycle_${cycle.dateRange}") {
                         CycleHeader(cycle, state.currencyCode, state.hideAmounts)
                     }
-                    accountDays(cycle.dayGroups, state.currencyCode, state.hideAmounts, editBill)
+                    accountDays(cycle.dayGroups, state.currencyCode, state.hideAmounts, editBill, viewModel.today())
                 }
-                else -> accountDays(state.dayGroups, state.currencyCode, state.hideAmounts, editBill, state.nextRecordDate)
+                else -> accountDays(state.dayGroups, state.currencyCode, state.hideAmounts, editBill, viewModel.today(), state.nextRecordDate)
             }
             if (state.hasMore) item(key = "more") {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -525,9 +533,19 @@ fun AccountLedgerScreen(
         }
     }
 
+    operationAccount?.let { expected ->
+        val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
+        AssetActionDialog(expected, state, viewModel.today(), onDismiss = { operationAccount = null }) { action ->
+            operationAccount = null
+            viewModel.applyAssetAction(expected, action) { message ->
+                android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     if (showDates) {
         AccountDateRangeDialog(
-            initial = state.dates ?: AccountDateRange.forMonth(YearMonth.now()),
+            initial = state.dates ?: AccountDateRange.forMonth(YearMonth.from(viewModel.today())),
             onDismiss = { showDates = false },
             onApply = { dates ->
                 showDates = false
@@ -576,43 +594,8 @@ fun AccountLedgerScreen(
             onPreview = viewModel::previewReconciliation, onConfirm = viewModel::confirmReconciliation)
     }
 
-    if (showCalibrateDialog) {
-        val acc = account
-        var input by remember(acc?.id, acc?.balance) {
-            mutableStateOf(acc?.balance?.formatPlain(2) ?: "0")
-        }
-        AlertDialog(
-            onDismissRequest = { showCalibrateDialog = false },
-            title = { Text("余额校准") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "系统会生成一笔「余额校准」差额流水，保证账务可追溯。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    OutlinedTextField(
-                        value = input,
-                        onValueChange = { input = it },
-                        label = { Text("实际余额 (${state.currencyCode})") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val target = Money.parse(input)
-                    if (target != null) {
-                        viewModel.calibrateBalance(target)
-                        showCalibrateDialog = false
-                    }
-                }) { Text("确认校准") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCalibrateDialog = false }) { Text("取消") }
-            },
-        )
+    if (showCalibrateDialog && account != null) {
+        AccountValueDialog(account, state.hideAmounts, { showCalibrateDialog = false }, viewModel::calibrateBalance)
     }
 }
 
@@ -731,138 +714,6 @@ private fun FlowFilterRow(selected: FlowFilter, onSelect: (FlowFilter) -> Unit) 
     }
 }
 
-/** The statement-cycle header: cycle name, span, amount and whether it is settled. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun CycleHeader(cycle: AccountCycleGroup, currencyCode: String, hideAmounts: Boolean) {
-    val financeColors = LocalFinanceColors.current
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = cycle.label,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            Spacer(Modifier.width(8.dp))
-            CycleBadge(cycle.status, cycle.isCurrentStatement)
-        }
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = cycle.dateRange,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-            )
-            Text(
-                text = "账单 ${cycle.billAmount.format(currencyCode, hideAmount = hideAmounts)}",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-            )
-            if (cycle.dueAmount.isPositive && cycle.status != BillCycleStatus.UNBILLED) {
-                Text(
-                    text = "待还 ${cycle.dueAmount.format(currencyCode, hideAmount = hideAmounts)}",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = financeColors.expense,
-                    maxLines = 1,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun CycleBadge(status: BillCycleStatus, isCurrent: Boolean) {
-    val financeColors = LocalFinanceColors.current
-    val container: Color
-    val content: Color
-    when (status) {
-        BillCycleStatus.PENDING, BillCycleStatus.PARTIAL, BillCycleStatus.OVERDUE -> {
-            container = MaterialTheme.colorScheme.errorContainer
-            content = MaterialTheme.colorScheme.onErrorContainer
-        }
-        BillCycleStatus.PAID -> {
-            container = financeColors.income.copy(alpha = 0.16f)
-            content = financeColors.income
-        }
-        BillCycleStatus.UNBILLED -> {
-            container = MaterialTheme.colorScheme.surfaceContainerHighest
-            content = MaterialTheme.colorScheme.onSurfaceVariant
-        }
-    }
-    val text = if (isCurrent) "${status.label} · 本期" else status.label
-    Surface(shape = RoundedCornerShape(8.dp), color = container) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Medium,
-            color = content,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-        )
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-private fun LazyListScope.accountDays(
-    groups: List<AccountDayGroup>,
-    currencyCode: String,
-    hideAmounts: Boolean,
-    onEditTransaction: ((Long) -> Unit)?,
-    nextRecordDate: LocalDate? = null,
-) {
-    groups.forEach { group ->
-        item(key = "date_${group.date.toEpochDay()}", contentType = "day") {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                val date = group.date
-                val weekday = date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.CHINA)
-                val year = if (date.year == LocalDate.now().year) "" else "${date.year}年"
-                Text("$year${date.monthValue}月${date.dayOfMonth}日 $weekday",
-                    style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                if (group.inflow.isPositive) {
-                    Text("入 ${group.inflow.format(currencyCode, hideAmount = hideAmounts)}",
-                        style = MaterialTheme.typography.labelMedium)
-                }
-                if (group.outflow.isPositive) {
-                    Text("出 ${group.outflow.format(currencyCode, hideAmount = hideAmounts)}",
-                        style = MaterialTheme.typography.labelMedium)
-                }
-                if (date == nextRecordDate) {
-                    Text("已加载小计", style = MaterialTheme.typography.labelSmall)
-                }
-            }
-        }
-        items(group.records, key = { it.detail.transaction.id }, contentType = { "bill" }) { record ->
-            NeuCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 12.dp) {
-                AccountRecordRow(record, currencyCode, hideAmounts, onEditTransaction?.let { edit ->
-                    { edit(record.detail.transaction.id) }
-                })
-            }
-        }
-    }
-}
-
 @Composable
 private fun LedgerScopeMenu(
     ledgers: List<Ledger>, selectedId: Long?, expanded: Boolean,
@@ -885,460 +736,3 @@ private fun LedgerScopeMenu(
         }
     }
 }
-
-/**
- * Repay the card from the card's own page.
- *
- * All four figures come from the existing bill summary: 本期账单 is the gross spend of the live
- * cycle, 待还 is what CreditCardBillCalculator says is still owed, and the preview quotes the new
- * 待还 after this payment. The accounting itself is Phase2FinanceEngine.repayCreditCard.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun RepayDialog(
-    account: Account,
-    state: AccountDetailUiState,
-    onDismiss: () -> Unit,
-    onConfirm: (fromAccountId: Long, amounts: RepaymentAmounts, requestId: String) -> Unit,
-) {
-    val bill = state.creditBill
-    val loan = account.type.editingFields.loan
-    val requestId = rememberSaveable(account.id) { UUID.randomUUID().toString() }
-    val payableFrom = remember(state.pickerAccounts) {
-        state.pickerAccounts.filter { it.id != account.id && !it.type.isLiability }
-    }
-    var fromId by remember(account.id) { mutableStateOf(payableFrom.firstOrNull()?.id) }
-    val suggested = (bill?.billedDueAmount ?: Money.ZERO).takeIf { it.isPositive }
-        ?: bill?.totalDebt?.takeIf { it.isPositive }
-        ?: Money.ZERO
-    // With 隐藏金额 on, pre-filling the real figure would leak it straight back through the
-    // text field, so the user types it themselves; the row figures above stay masked.
-    val from = payableFrom.firstOrNull { it.id == fromId }
-    var amountInput by rememberSaveable(account.id) {
-        mutableStateOf(if (!state.hideAmounts && from?.currencyCode == account.currencyCode && suggested.isPositive) suggested.formatPlain(4) else "")
-    }
-    var interestInput by rememberSaveable(account.id) { mutableStateOf("") }
-    var feeInput by rememberSaveable(account.id) { mutableStateOf("") }
-    val amount = if (loan && amountInput.isBlank()) Money.ZERO else Money.parse(amountInput)?.takeIf { !it.isNegative }
-    val interest = if (interestInput.isBlank()) Money.ZERO else Money.parse(interestInput)?.takeUnless { it.isNegative }
-    val fee = if (feeInput.isBlank()) Money.ZERO else Money.parse(feeInput)?.takeUnless { it.isNegative }
-    val amounts = if (amount != null && interest != null && fee != null) RepaymentAmounts(amount, interest, fee) else null
-    val total = amounts?.let { runCatching { it.total }.getOrNull() }
-    val crossCurrency = from != null && !from.currencyCode.equals(account.currencyCode, ignoreCase = true)
-    val converted = amount?.let {
-        if (crossCurrency) FxConverter.convert(it, from.currencyCode, account.currencyCode, state.fxRates) else it
-    }
-    val billedDue = bill?.billedDueAmount ?: Money.ZERO
-    val remaining = converted?.let { paid ->
-        maxOf(state.outstandingDebt - paid, Money.ZERO)
-    } ?: state.outstandingDebt
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(text = "还款 · ${account.name}", maxLines = 2, overflow = TextOverflow.Ellipsis) },
-        text = {
-            // Scrolls inside the dialog instead of growing past the screen at font_scale 1.3.
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                if (bill != null && !loan) {
-                    BillRow(
-                        "本期账单",
-                        state.currentCycleSpend.format(account.currencyCode, hideAmount = state.hideAmounts),
-                    )
-                }
-                // 待还 only earns that name when there is a closed statement still open. A
-                // fully-paid statement leaves 待还 at ¥0.00 while unbilled spend and any
-                // carried balance still owe money, so the row switches to 当前欠款.
-                if (billedDue.isPositive && !loan) {
-                    BillRow(
-                        "待还",
-                        billedDue.format(account.currencyCode, hideAmount = state.hideAmounts),
-                    )
-                } else {
-                    BillRow(
-                        "当前欠款",
-                        state.outstandingDebt.format(account.currencyCode, hideAmount = state.hideAmounts),
-                    )
-                }
-                if (state.showsRevolvingLimit) {
-                    BillRow(
-                        "可用额度",
-                        (bill?.availableCredit ?: Money.ZERO).format(account.currencyCode, hideAmount = state.hideAmounts),
-                    )
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-
-                Text("从哪个账户扣款", style = MaterialTheme.typography.labelMedium)
-                if (payableFrom.isEmpty()) {
-                    Text(
-                        text = if (account.scopeLedgerId != null) {
-                            "这个账户在独立账本里。还款只会记在本账本，所以只能选本账本的账户——先去那个账本加一个扣款账户。"
-                        } else {
-                            "还没有可以扣款的账户，先在「资产」里加一个储蓄卡或电子钱包。"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        payableFrom.forEach { acc ->
-                            FilterChip(
-                                selected = fromId == acc.id,
-                                onClick = {
-                                    if (from?.currencyCode != acc.currencyCode) {
-                                        amountInput = ""
-                                        interestInput = ""
-                                        feeInput = ""
-                                    }
-                                    fromId = acc.id
-                                },
-                                label = { Text(text = acc.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            )
-                        }
-                    }
-                }
-
-                OutlinedTextField(
-                    value = amountInput,
-                    onValueChange = { amountInput = it },
-                    label = { Text("${if (loan) "偿还本金" else "还款金额"}（${from?.currencyCode ?: account.currencyCode}）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                if (loan) {
-                    OutlinedTextField(interestInput, { interestInput = it }, label = { Text("利息（选填）") }, singleLine = true)
-                    OutlinedTextField(feeInput, { feeInput = it }, label = { Text("手续费（选填）") }, singleLine = true)
-                }
-                if (from != null && total != null) {
-                    Text(
-                        text = "从「${from.name}」扣 ${total.format(from.currencyCode, hideAmount = state.hideAmounts)}，" +
-                            "${account.name}剩余欠款 " +
-                            remaining.format(account.currencyCode, hideAmount = state.hideAmounts),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (crossCurrency && converted != null) {
-                        val rate = FxConverter.resolveRate(from.currencyCode, account.currencyCode, state.fxRates)
-                            .stripTrailingZeros().toPlainString()
-                        Text(
-                            text = "两个账户币种不同，按 1 ${from.currencyCode} ≈ $rate ${account.currencyCode} " +
-                                "折算为 ${converted.format(account.currencyCode, hideAmount = state.hideAmounts)} 入账。",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.outline,
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = from != null && amounts != null && total?.isPositive == true && converted != null &&
-                    (if (loan) converted <= state.outstandingDebt && (!amounts.principal.isPositive || converted.isPositive) else converted.isPositive),
-                onClick = { if (from != null && amounts != null) onConfirm(from.id, amounts, requestId) },
-            ) { Text("确认还款") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        },
-    )
-}
-
-/**
- * Transfer between the account being viewed and any other account. Mirrors the editor's
- * TRANSFER branch: amount in the outgoing currency, target amount converted with FxConverter,
- * and the same account can never sit on both sides.
- *
- * The fee is optional and defaults to empty, because most transfers cost nothing. When it is
- * filled in, the outgoing account is charged amount + fee while the incoming account receives
- * amount -- that split already lives in BalanceDeltaCalculator, this dialog only supplies the
- * number. Yimu's own transfer sheet has the same field on the same place, and 53 of the 81
- * transfers in a real export carry a fee, so a person migrating a loan repayment would otherwise
- * see the card drop more than the amount they typed, with nowhere to record the difference.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun TransferDialog(
-    account: Account,
-    state: AccountDetailUiState,
-    onDismiss: () -> Unit,
-    onConfirm: (targetAccountId: Long, amount: Money, fee: Money, note: String) -> Unit,
-) {
-    val candidates = remember(state.pickerAccounts) { state.pickerAccounts.filter { it.id != account.id } }
-    var targetId by remember(account.id) { mutableStateOf(candidates.firstOrNull()?.id) }
-    var amountInput by remember(account.id) { mutableStateOf("") }
-    var feeInput by remember(account.id) { mutableStateOf("") }
-    var noteInput by remember(account.id) { mutableStateOf("") }
-
-    val target = candidates.firstOrNull { it.id == targetId }
-    val amount = Money.parse(amountInput)?.takeIf { it.isPositive }
-    // A fee can be entered but never negative: unlike a balance calibration there is no
-    // "discount" reading of a transfer fee, so a minus sign is a typo, not an intent.
-    val fee = Money.parse(feeInput)?.takeIf { it.isPositive } ?: Money.ZERO
-    val totalOut = amount?.let { it + fee }
-    val crossCurrency = target != null && !target.currencyCode.equals(account.currencyCode, ignoreCase = true)
-    val converted = amount?.let { amt ->
-        target?.let { to ->
-            if (crossCurrency) {
-                FxConverter.convert(amt, account.currencyCode, to.currencyCode, state.fxRates)
-            } else {
-                amt
-            }
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(text = "转账 · ${account.name}", maxLines = 2, overflow = TextOverflow.Ellipsis) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                BillRow(
-                    "转出",
-                    "${account.name} · ${account.balance.format(account.currencyCode, hideAmount = state.hideAmounts)}",
-                )
-
-                Text("转到哪个账户", style = MaterialTheme.typography.labelMedium)
-                if (candidates.isEmpty()) {
-                    Text(
-                        text = if (account.scopeLedgerId != null) {
-                            "这个账户在独立账本里。转账只会记在本账本，所以只能选本账本的账户。"
-                        } else {
-                            "还没有其他账户可以转入，先去「资产」里加一个。"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        candidates.forEach { acc ->
-                            FilterChip(
-                                selected = targetId == acc.id,
-                                onClick = { targetId = acc.id },
-                                label = { Text(text = acc.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            )
-                        }
-                    }
-                }
-
-                OutlinedTextField(
-                    value = amountInput,
-                    onValueChange = { amountInput = it },
-                    label = { Text("转出金额（${account.currencyCode}）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = feeInput,
-                    onValueChange = { feeInput = it },
-                    label = { Text("手续费（可选，${account.currencyCode}）") },
-                    supportingText = if (feeInput.isNotBlank() && fee.isZero) {
-                        { Text("填一个大于 0 的数，不用就留空") }
-                    } else {
-                        null
-                    },
-                    isError = feeInput.isNotBlank() && fee.isZero,
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = noteInput,
-                    onValueChange = { noteInput = it },
-                    label = { Text("备注（可不填）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                if (target != null && amount != null) {
-                    Text(
-                        // The fee is spelled out on its own line rather than added into the
-                        // amount: 503 is the number that appears on the card, 500 is the number
-                        // that arrives, and a person checking their statement needs both.
-                        text = buildString {
-                            append("从「${account.name}」转 ")
-                            append(amount.format(account.currencyCode, hideAmount = state.hideAmounts))
-                            append(" 到「${target.name}」")
-                            if (fee.isPositive && totalOut != null) {
-                                append("，手续费 ")
-                                append(fee.format(account.currencyCode, hideAmount = state.hideAmounts))
-                                append("。")
-                                append(account.name)
-                                append("共扣 ")
-                                append(totalOut.format(account.currencyCode, hideAmount = state.hideAmounts))
-                            }
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (crossCurrency && converted != null) {
-                        val rate = FxConverter.resolveRate(account.currencyCode, target.currencyCode, state.fxRates)
-                            .stripTrailingZeros().toPlainString()
-                        Text(
-                            text = "转入账户是 ${target.currencyCode}，按 1 ${account.currencyCode} ≈ $rate " +
-                                "${target.currencyCode} 到账 " +
-                                converted.format(target.currencyCode, hideAmount = state.hideAmounts) + "。",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.outline,
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = target != null && amount != null && !(feeInput.isNotBlank() && fee.isZero),
-                onClick = { if (target != null && amount != null) onConfirm(target.id, amount, fee, noteInput) },
-            ) { Text("确认转账") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        },
-    )
-}
-
-@Composable
-private fun BillRow(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f, fill = false),
-        )
-        Spacer(Modifier.width(12.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
-            maxLines = 2,
-        )
-    }
-}
-
-@Composable
-private fun AccountRecordRow(
-    record: AccountRecord,
-    currencyCode: String,
-    hideAmounts: Boolean,
-    onClick: (() -> Unit)?,
-) {
-    val financeColors = LocalFinanceColors.current
-    val tx = record.detail.transaction
-
-    val iconColor = when (tx.type) {
-        TransactionType.TRANSFER, TransactionType.REPAYMENT -> financeColors.transfer
-        TransactionType.BALANCE_ADJUSTMENT -> MaterialTheme.colorScheme.secondary
-        else -> record.detail.category?.let { Color(it.colorArgb) } ?: MaterialTheme.colorScheme.primary
-    }
-    val iconKey = when (tx.type) {
-        TransactionType.TRANSFER, TransactionType.REPAYMENT -> "transfer"
-        TransactionType.BALANCE_ADJUSTMENT -> "tune"
-        else -> record.detail.category?.icon
-    }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(enabled = onClick != null) { onClick?.invoke() }
-            .padding(horizontal = 16.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(CircleShape)
-                .background(iconColor.copy(alpha = 0.14f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = IconRegistry.resolve(iconKey),
-                contentDescription = null,
-                tint = iconColor,
-                modifier = Modifier.size(20.dp),
-            )
-        }
-
-        Spacer(Modifier.width(12.dp))
-
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = record.title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            val time = Instant.ofEpochMilli(tx.occurredAtEpochMs).atZone(ZoneId.systemDefault()).format(ACCOUNT_ROW_TIME)
-            val subtitle = record.subtitle.takeIf { it.isNotBlank() && (!tx.isAccountReconciliation || !hideAmounts) }
-            val detailLine = listOfNotNull(time, record.detail.ledger?.name, subtitle)
-            Text(
-                text = detailLine.joinToString(" · "),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-
-        Spacer(Modifier.width(8.dp))
-
-        Column(horizontalAlignment = Alignment.End) {
-            Text(
-                text = record.delta.format(
-                    currencyCode = currencyCode,
-                    showSign = record.delta.isPositive,
-                    hideAmount = hideAmounts,
-                ),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = when (record.direction) {
-                    RecordDirection.IN -> financeColors.income
-                    RecordDirection.OUT -> financeColors.expense
-                    RecordDirection.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
-                },
-            )
-            if (!tx.originalCurrency.equals(currencyCode, ignoreCase = true)) {
-                Text(
-                    text = tx.originalAmount.format(tx.originalCurrency, hideAmount = hideAmounts),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            record.balanceAfter?.let { balance ->
-                Text(
-                    text = "余额 ${balance.format(currencyCode, hideAmount = hideAmounts)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
-            }
-        }
-
-        if (onClick != null) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                contentDescription = "查看这笔",
-                tint = MaterialTheme.colorScheme.outlineVariant,
-                modifier = Modifier.size(16.dp),
-            )
-        }
-    }
-}
-
-private val ACCOUNT_ROW_TIME = DateTimeFormatter.ofPattern("HH:mm")

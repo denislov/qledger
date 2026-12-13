@@ -13,9 +13,11 @@ import com.qmgrjx.ledger.core.database.QLedgerDatabase
 import com.qmgrjx.ledger.core.database.entity.AutoCaptureRuleEntity
 import com.qmgrjx.ledger.core.database.mapper.toDomain
 import com.qmgrjx.ledger.core.datastore.UserPreferencesRepository
+import com.qmgrjx.ledger.core.domain.AssetOperations
 import com.qmgrjx.ledger.core.domain.LedgerEngine
 import com.qmgrjx.ledger.core.domain.Phase2FinanceEngine
 import com.qmgrjx.ledger.core.domain.TransactionClassifier
+import com.qmgrjx.ledger.core.domain.WalletIncome
 import com.qmgrjx.ledger.core.model.Account
 import com.qmgrjx.ledger.core.model.AccountLoanTerms
 import com.qmgrjx.ledger.core.model.AccountProfile
@@ -23,19 +25,28 @@ import com.qmgrjx.ledger.core.model.AccountType
 import com.qmgrjx.ledger.core.model.DebtDirection
 import com.qmgrjx.ledger.core.model.DebtStatus
 import com.qmgrjx.ledger.core.model.FxRate
-import com.qmgrjx.ledger.core.model.Ledger
 import com.qmgrjx.ledger.core.model.InstallmentPlan
+import com.qmgrjx.ledger.core.model.Ledger
 import com.qmgrjx.ledger.core.model.MarketType
 import com.qmgrjx.ledger.core.model.Money
 import com.qmgrjx.ledger.core.model.QuoteResult
 import com.qmgrjx.ledger.core.model.RepaymentAmounts
+import com.qmgrjx.ledger.core.model.TermDeposit
 import com.qmgrjx.ledger.core.model.Transaction
 import com.qmgrjx.ledger.core.model.TransactionDraft
 import com.qmgrjx.ledger.core.model.TransactionSource
 import com.qmgrjx.ledger.core.model.TransactionType
+import com.qmgrjx.ledger.core.model.sharedCreditByAccount
 import com.qmgrjx.ledger.core.network.FxRateProvider
 import com.qmgrjx.ledger.core.network.QuoteRouter
 import com.qmgrjx.ledger.core.security.CryptoBox
+import java.io.ByteArrayOutputStream
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -50,10 +61,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.io.ByteArrayOutputStream
-import java.time.LocalDate
-import java.util.zip.GZIPInputStream
-import java.util.zip.GZIPOutputStream
 
 @RunWith(AndroidJUnit4::class)
 class LedgerWriteTest {
@@ -281,7 +288,10 @@ class LedgerWriteTest {
         ).let { it.copy(id = engine.saveAccount(it)) }
         val card = Account(
             name = "Credit card", type = AccountType.CREDIT_CARD, creditLimit = Money(222_222_223L),
-            profile = AccountProfile(institution = "Test bank", cardLastFour = "0042"),
+            profile = AccountProfile(
+                institution = "Test bank", cardLastFour = "0042", creditGroup = "Family",
+                annualFee = Money(123_456L), annualFeeDay = "02-29",
+            ),
         ).let { it.copy(id = engine.saveAccount(it)) }
         val backup = WebDavBackupEngine(db, OkHttpClient(), Json)
         val passphrase = "test fixture"
@@ -304,6 +314,29 @@ class LedgerWriteTest {
             db.accountDao().getById(loan.id)?.toDomain(),
         )
         assertEquals(card.copy(profile = AccountProfile()), db.accountDao().getById(card.id)?.toDomain())
+    }
+
+    @Test
+    fun sharedCreditTracksRepaymentWithoutChangingTheOtherCardOrPostingAnnualFees() = runBlocking {
+        val cash = createAccount(Money.fromMajor(500))
+        val card = Account(
+            name = "First", type = AccountType.CREDIT_CARD, balance = Money.fromMajor(-200),
+            creditLimit = Money.fromMajor(1000),
+            profile = AccountProfile(creditGroup = " Family ", annualFee = Money.fromMajor(120), annualFeeDay = "02-29"),
+        )
+        val first = engine.saveAccount(card)
+        val second = engine.saveAccount(card.copy(name = "Second", balance = Money.fromMajor(-300)))
+        suspend fun available() = sharedCreditByAccount(engine.observeAllAccounts().first()).getValue(second).usage.leftToSpend
+        assertEquals(Money.fromMajor(500), available())
+        assertTrue(db.transactionDao().getAllOnce().isEmpty())
+        finance().repayCreditCard(cash.id, first, RepaymentAmounts(Money.fromMajor(70)), ledgerId, "group")
+        assertEquals(Money.fromMajor(570), available())
+        assertEquals(Money.fromMajor(-300).scaled, db.accountDao().getById(second)?.balanceScaled)
+        val saved = checkNotNull(db.accountDao().getById(first)).toDomain()
+        assertEquals("Family", saved.profile.creditGroup)
+        engine.saveAccount(saved.copy(profile = saved.profile.copy(creditGroup = "")))
+        assertEquals(Money.fromMajor(700), available())
+        assertEquals(1, db.transactionDao().getAllOnce().size)
     }
 
     @Test
@@ -437,6 +470,77 @@ class LedgerWriteTest {
         assertEquals(Money.fromMajor(89).scaled, db.accountDao().getById(bank.id)?.balanceScaled)
         assertEquals(Money.fromMajor(10).scaled, db.accountDao().getById(destination)?.balanceScaled)
         assertTrue(capture.observePendingDrafts().first().isEmpty())
+    }
+
+    private fun operations(day: String = "2026-02-28") = AssetOperations(
+        db, engine, Clock.fixed(Instant.parse("${day}T12:00:00Z"), ZoneOffset.UTC),
+    )
+
+    @Test
+    fun depositSurvivesBackupAndPaysInterestExactlyOnceWithoutAddingPrincipal() = runBlocking {
+        val bank = createAccount(Money.fromMajor(1200))
+        val terms = TermDeposit(Money.fromMajor(1000), LocalDate.of(2026, 1, 31), 1, "2.4")
+        operations().setDeposit(bank, terms)
+        engine.saveAccount(bank.copy(name = "Renamed"))
+        val backup = WebDavBackupEngine(db, OkHttpClient(), Json)
+        val (data, _) = backup.exportEncryptedLocal("fixture-pass")
+        backup.importEncryptedLocal(data, "fixture-pass")
+        val current = checkNotNull(engine.observeAccount(bank.id).first())
+        assertEquals(terms, current.deposit)
+        assertTrue(runCatching { operations("2026-02-27").settleDeposit(current, ledgerId) }.isFailure)
+        val results = List(2) {
+            async(Dispatchers.Default) { runCatching { operations().settleDeposit(current, ledgerId) }.isSuccess }
+        }.awaitAll()
+        assertEquals(1, results.count { it })
+        val settled = checkNotNull(engine.observeAccount(bank.id).first())
+        assertEquals(Money.fromMajor(1202), settled.balance)
+        assertEquals(null, settled.deposit)
+        assertTrue(runCatching { operations().setDeposit(settled, terms) }.isFailure)
+        assertEquals(Money.fromMajor(2).scaled, db.transactionDao().getAllOnce().single().accountAmountScaled)
+    }
+
+    @Test
+    fun disposalArchivesAndTransfersOnlySaleValueAndProtectsBothLegs() = runBlocking {
+        val cash = createAccount(Money.fromMajor(10))
+        val asset = Account(name = "Vehicle", type = AccountType.FIXED_ASSET, balance = Money.fromMajor(1000))
+            .let { it.copy(id = engine.saveAccount(it)) }
+        val service = operations()
+        val price = Money.fromMajor(750)
+        val foreign = engine.saveAccount(Account(name = "USD", type = AccountType.BANK, currencyCode = "USD"))
+        assertTrue(runCatching { service.dispose(asset, ledgerId, price, foreign) }.isFailure)
+        assertTrue(db.transactionDao().getAllOnce().isEmpty())
+        service.dispose(asset, ledgerId, price, cash.id)
+        assertTrue(runCatching { service.dispose(asset, ledgerId, price, cash.id) }.isFailure)
+        val closed = checkNotNull(engine.observeAccount(asset.id).first())
+        assertTrue(closed.isArchived)
+        assertEquals(Money.ZERO, closed.balance)
+        assertEquals(Money.fromMajor(760), engine.observeAccount(cash.id).first()?.balance)
+        val rows = db.transactionDao().getAllOnce()
+        assertEquals(setOf("BALANCE_ADJUSTMENT", "TRANSFER"), rows.map { it.type }.toSet())
+        for (row in rows) assertTrue(runCatching { engine.deleteTransaction(row.id) }.isFailure)
+        val item = asset.copy(id = 0, name = "Used", type = AccountType.VALUABLE)
+        val id = engine.saveAccount(item)
+        service.dispose(item.copy(id = id), ledgerId, Money.ZERO, null)
+        assertEquals(Money.ZERO, engine.observeAccount(id).first()?.balance)
+        assertEquals(Money.fromMajor(760), engine.observeAccount(cash.id).first()?.balance)
+    }
+
+    @Test
+    fun walletSyncDeduplicatesAndRollsBackAnEntireConflictingFile() = runBlocking {
+        val wallet = Account(name = "Wallet", type = AccountType.E_WALLET)
+            .let { it.copy(id = engine.saveAccount(it)) }
+        val service = operations()
+        val first = WalletIncome("a1", service.today(), Money(1234))
+        assertEquals(1, service.syncIncome(wallet, ledgerId, listOf(first)))
+        val current = checkNotNull(engine.observeAccount(wallet.id).first())
+        assertEquals(0, service.syncIncome(current, ledgerId, listOf(first)))
+        val new = first.copy(reference = "a2")
+        assertTrue(runCatching {
+            service.syncIncome(current, ledgerId, listOf(new, first.copy(amount = Money(3333))))
+        }.isFailure)
+        assertTrue(runCatching { service.syncIncome(current, ledgerId, listOf(new.copy(day = first.day.plusDays(1)))) }.isFailure)
+        assertEquals(Money(1234), engine.observeAccount(wallet.id).first()?.balance)
+        assertEquals(1, db.transactionDao().getAllOnce().size)
     }
 
     private fun encryptBackup(payload: BackupPayload, passphrase: String): ByteArray {

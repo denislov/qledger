@@ -188,6 +188,16 @@ interface TagDao {
     suspend fun insert(entity: TagEntity): Long
 }
 
+const val ACCOUNT_PAGE_SQL = """
+        SELECT * FROM transactions
+        WHERE (accountId = :accountId OR targetAccountId = :accountId)
+          AND (:ledgerId IS NULL OR ledgerId = :ledgerId)
+          AND occurredAtEpochMs >= :startMs AND occurredAtEpochMs < :endMs
+          AND (occurredAtEpochMs < :beforeMs OR (occurredAtEpochMs = :beforeMs AND id < :beforeId))
+        ORDER BY occurredAtEpochMs DESC, id DESC
+        LIMIT :limit
+        """
+
 @Dao
 interface TransactionDao {
     @Transaction
@@ -207,17 +217,7 @@ interface TransactionDao {
     ): Flow<List<TransactionWithTags>>
 
     @Transaction
-    @Query(
-        """
-        SELECT * FROM transactions
-        WHERE (accountId = :accountId OR targetAccountId = :accountId)
-          AND (:ledgerId IS NULL OR ledgerId = :ledgerId)
-          AND occurredAtEpochMs >= :startMs AND occurredAtEpochMs < :endMs
-          AND (occurredAtEpochMs < :beforeMs OR (occurredAtEpochMs = :beforeMs AND id < :beforeId))
-        ORDER BY occurredAtEpochMs DESC, id DESC
-        LIMIT :limit
-        """,
-    )
+    @Query(ACCOUNT_PAGE_SQL)
     suspend fun getAccountPage(
         accountId: Long,
         ledgerId: Long?,

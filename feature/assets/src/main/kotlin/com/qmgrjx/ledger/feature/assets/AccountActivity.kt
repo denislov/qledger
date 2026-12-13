@@ -49,7 +49,7 @@ internal fun SavedStateHandle.accountActivitySelection(): AccountActivitySelecti
 
 internal fun accountRecord(detail: TransactionDetail, accountId: Long, zone: ZoneId, balanceAfter: Money? = null): AccountRecord {
     val tx = detail.transaction
-    val date = Instant.ofEpochMilli(tx.occurredAtEpochMs).atZone(zone).toLocalDate()
+    val local = Instant.ofEpochMilli(tx.occurredAtEpochMs).atZone(zone)
     val delta = BalanceDeltaCalculator.computeDeltas(tx)
         .filter { it.accountId == accountId }.fold(Money.ZERO) { total, leg -> total + leg.delta }
     val from = detail.account?.name ?: "原账户"
@@ -57,9 +57,18 @@ internal fun accountRecord(detail: TransactionDetail, accountId: Long, zone: Zon
     val title = when (tx.type) {
         TransactionType.TRANSFER -> if (tx.accountId == accountId) "转出至 $to" else "来自 $from 的转入"
         TransactionType.REPAYMENT -> if (tx.accountId == accountId) "还款给 $to" else "收到 $from 的还款"
-        TransactionType.BALANCE_ADJUSTMENT -> if (tx.isAccountReconciliation) "流水对账" else tx.type.displayNameZh
+        TransactionType.BALANCE_ADJUSTMENT -> when {
+            tx.isAccountReconciliation -> "流水对账"
+            tx.dedupHash?.startsWith("asset-event:disposal:") == true -> "资产处置"
+            detail.account?.type?.isPhysicalAsset == true -> "资产估值"
+            else -> tx.type.displayNameZh
+        }
         TransactionType.INCOME, TransactionType.EXPENSE -> {
-            val category = detail.category?.name ?: tx.type.displayNameZh
+            val category = detail.category?.name ?: when {
+                tx.dedupHash?.startsWith("asset-event:deposit:") == true -> "定期利息"
+                tx.dedupHash?.startsWith("asset-event:yield:") == true -> "钱包收益"
+                else -> tx.type.displayNameZh
+            }
             val parent = detail.parentCategory?.name
             if (parent != null && parent != category) "$parent · $category" else category
         }
@@ -75,7 +84,7 @@ internal fun accountRecord(detail: TransactionDetail, accountId: Long, zone: Zon
         delta.isNegative -> RecordDirection.OUT
         else -> RecordDirection.NEUTRAL
     }
-    return AccountRecord(detail, date, delta, direction, title, subtitle, balanceAfter)
+    return AccountRecord(detail, local.toLocalDate(), local.toLocalTime(), delta, direction, title, subtitle, balanceAfter)
 }
 
 internal fun groupAccountDays(records: List<AccountRecord>): List<AccountDayGroup> =

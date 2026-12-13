@@ -41,6 +41,14 @@ data class AccountEntity(
     val sortOrder: Int,
     @Embedded val profile: AccountProfileEntity = AccountProfileEntity(),
     @Embedded val loanTerms: AccountLoanTermsEntity = AccountLoanTermsEntity(),
+    @Embedded val deposit: DepositEntity? = null,
+)
+
+data class DepositEntity(
+    val depositPrincipal: Long,
+    val depositStart: Long,
+    val depositMonths: Int,
+    val depositRate: String,
 )
 
 data class AccountProfileEntity(
@@ -52,6 +60,9 @@ data class AccountProfileEntity(
     val expirationEpochDay: Long? = null,
     val acquisitionEpochDay: Long? = null,
     val acquisitionCostScaled: Long? = null,
+    @ColumnInfo(defaultValue = "''") val creditGroup: String = "",
+    val annualFeeScaled: Long? = null,
+    @ColumnInfo(defaultValue = "''") val annualFeeDay: String = "",
 )
 
 data class AccountLoanTermsEntity(

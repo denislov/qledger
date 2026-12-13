@@ -11,6 +11,9 @@ data class AccountProfile(
     val expiresOn: LocalDate? = null,
     val acquiredOn: LocalDate? = null,
     val acquisitionCost: Money? = null,
+    val creditGroup: String = "",
+    val annualFee: Money? = null,
+    val annualFeeDay: String = "",
 )
 
 data class AccountLoanTerms(

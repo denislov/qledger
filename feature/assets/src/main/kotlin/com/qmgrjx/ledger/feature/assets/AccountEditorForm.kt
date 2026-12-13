@@ -67,6 +67,7 @@ import com.qmgrjx.ledger.core.model.editingFields
 import com.qmgrjx.ledger.core.model.hasStatementCycle
 import com.qmgrjx.ledger.core.model.suggestedBillingDay
 import com.qmgrjx.ledger.core.model.suggestedRepaymentDay
+import com.qmgrjx.ledger.core.model.validateCardTerms
 import com.qmgrjx.ledger.core.ui.components.IconRegistry
 import java.time.LocalDate
 
@@ -141,6 +142,9 @@ internal fun AccountEditorForm(
     var group by rememberSaveable { mutableStateOf(initial?.profile?.displayGroup.orEmpty()) }
     var institution by rememberSaveable { mutableStateOf(initial?.profile?.institution.orEmpty()) }
     var lastFour by rememberSaveable { mutableStateOf(initial?.profile?.cardLastFour.orEmpty()) }
+    var creditGroup by rememberSaveable { mutableStateOf(initial?.profile?.creditGroup.orEmpty()) }
+    var feeText by rememberSaveable { mutableStateOf(initial?.profile?.annualFee?.editText().orEmpty()) }
+    var feeDay by rememberSaveable { mutableStateOf(initial?.profile?.annualFeeDay.orEmpty()) }
     var expires by rememberSaveable { mutableStateOf(initial?.profile?.expiresOn?.toString().orEmpty()) }
     var acquired by rememberSaveable { mutableStateOf(initial?.profile?.acquiredOn?.toString().orEmpty()) }
     var purchaseCost by rememberSaveable { mutableStateOf(initial?.profile?.acquisitionCost?.editText().orEmpty()) }
@@ -195,6 +199,15 @@ internal fun AccountEditorForm(
     val months = loanMonths.trim().toIntOrNull()
     val cost = Money.parse(purchaseCost)
     val rate = annualRate.trim().takeIf { it.isNotEmpty() }
+    val isCard = type == AccountType.CREDIT_CARD
+    val groupName = if (isCard) creditGroup.trim() else ""
+    val annualFee = if (isCard) Money.parse(feeText) else null
+    val annualFeeDay = if (isCard) feeDay.trim() else ""
+    val cardError = if (isCard && feeText.isNotBlank() && annualFee == null) {
+        "请输入有效的年费金额"
+    } else runCatching {
+        validateCardTerms(isCard, amount?.scaled ?: 0L, groupName, annualFee?.scaled, annualFeeDay)
+    }.exceptionOrNull()?.message
     val detailsError = when {
         initial == null && openingBalance == null -> "请输入有效的期初金额"
         !limitValid -> "请输入有效的额度或本金"
@@ -207,7 +220,7 @@ internal fun AccountEditorForm(
         fields.loan && rate != null && (rate.toBigDecimalOrNull()?.signum() ?: -1) < 0 -> "年利率须为非负数字"
         else -> null
     }
-    val canSave = !busy && name.isNotBlank() && dayFieldsOk && detailsError == null
+    val canSave = !busy && name.isNotBlank() && dayFieldsOk && detailsError == null && cardError == null
     val summary = draftSummary(
         name = name,
         type = type,
@@ -267,7 +280,10 @@ internal fun AccountEditorForm(
                                     includeInNetWorth = includeNetWorth,
                                     icon = effectiveIcon,
                                     colorArgb = colorArgb,
-                                    profile = AccountProfile(alias, notes, group, institution, lastFour, expiration, acquisition, cost),
+                                    profile = AccountProfile(
+                                        alias, notes, group, institution, lastFour, expiration, acquisition, cost,
+                                        creditGroup = groupName, annualFee = annualFee, annualFeeDay = annualFeeDay,
+                                    ),
                                     loanTerms = if (fields.loan) {
                                         AccountLoanTerms(amount ?: Money.ZERO, startsOn, months, rate)
                                     } else AccountLoanTerms(),
@@ -381,6 +397,26 @@ internal fun AccountEditorForm(
                             EditorDivider()
                             EditorTextRow("年利率", annualRate, { annualRate = it }, "%")
                         }
+                    }
+                }
+
+                if (isCard) {
+                    EditorCard {
+                        EditorTextRow("授信组", creditGroup, { creditGroup = it }, "选填，同组填写相同名称")
+                        Text(
+                            "同一账本范围、同币种的信用卡共享额度。额度不同时取在用卡的最低值，归档卡欠款仍占额度。清空组名即可退出。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        EditorDivider()
+                        EditorTextRow("年费", feeText, { feeText = it }, "选填，$currency")
+                        EditorDivider()
+                        EditorTextRow("每年扣费日", feeDay, { feeDay = it }, "MM-DD")
+                        Text(
+                            cardError ?: "年费和日期请一起填写。仅显示预计扣费日，不自动记账。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (cardError == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                        )
                     }
                 }
 

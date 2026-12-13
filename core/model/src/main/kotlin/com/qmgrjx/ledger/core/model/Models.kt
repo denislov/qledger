@@ -29,6 +29,7 @@ data class Account(
     val sortOrder: Int = 0,
     val profile: AccountProfile = AccountProfile(),
     val loanTerms: AccountLoanTerms = AccountLoanTerms(),
+    val deposit: TermDeposit? = null,
 ) {
     val displayGroup: String get() = profile.displayGroup.ifBlank { type.groupNameZh }
     val principalOrLimit: Money get() = if (type.editingFields.loan) loanTerms.principal else creditLimit
