@@ -259,6 +259,9 @@ class LedgerEngine @Inject constructor(
         loaded to null
     }
 
+    suspend fun getRecordedCategory(id: Long): Category? =
+        db.categoryDao().getById(id)?.toDomain()
+
     suspend fun getTransactionWithTags(id: Long): Pair<Transaction, List<Tag>>? {
         val row = db.transactionDao().getWithTagsById(id) ?: return null
         return row.transaction.toDomain() to row.tags.map { it.toDomain() }

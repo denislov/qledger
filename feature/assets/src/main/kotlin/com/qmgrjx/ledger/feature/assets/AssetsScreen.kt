@@ -68,6 +68,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -107,6 +108,7 @@ fun AssetsScreen(
     onFabVisibilityChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: AssetsViewModel = hiltViewModel(),
+    dockPadding: Dp = 0.dp,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val accountWriteError by viewModel.accountWriteError.collectAsStateWithLifecycle()
@@ -210,7 +212,7 @@ fun AssetsScreen(
                 start = QmgrjxTokens.PageHorizontalPadding,
                 end = QmgrjxTokens.PageHorizontalPadding,
                 top = 4.dp,
-                bottom = QmgrjxTokens.FabListBottomPadding,
+                bottom = QmgrjxTokens.FabListBottomPadding + dockPadding,
             ),
             verticalArrangement = Arrangement.spacedBy(QmgrjxTokens.CardSpacing),
         ) {

@@ -60,6 +60,8 @@ data class TransactionEditorState(
     val errorMessage: String? = null,
     val savedSuccessfully: Boolean = false,
     val reconciliation: Transaction? = null,
+    val original: Transaction? = null,
+    val recordedCategory: Category? = null,
 ) {
     val activeAccount: Account?
         get() = availableAccounts.firstOrNull { it.id == selectedAccountId }
@@ -98,7 +100,7 @@ class TransactionEditorViewModel @Inject constructor(
     val uiState: StateFlow<TransactionEditorState> = combine(
         draft,
         engine.observeLedgers(),
-        engine.observeAccounts(),
+        engine.observeAllAccounts(),
         engine.observeCategories(),
         combine(
             engine.observeTags(),
@@ -106,25 +108,34 @@ class TransactionEditorViewModel @Inject constructor(
             prefsRepo.preferences,
         ) { tags, rates, prefs -> Triple(tags, rates, prefs) },
     ) { state, ledgers, accounts, categories, (tags, fxRates, prefs) ->
-        val activeLedger = ledgers.firstOrNull { it.id == state.ledgerId } ?: ledgers.firstOrNull()
-        val scopedAccounts = if (activeLedger?.isIsolatedAssets == true) {
-            accounts.filter { it.scopeLedgerId == activeLedger.id }
-        } else {
-            accounts.filter { it.scopeLedgerId == null }
+        val activeLedger = ledgers.find { it.id == state.ledgerId }
+            ?: ledgers.firstOrNull()?.takeIf { state.original == null }
+        val scope = activeLedger?.takeIf { it.isIsolatedAssets }?.id
+        val scopedAccounts = accounts.filter { account ->
+            val recorded = account.id == state.original?.accountId || account.id == state.original?.targetAccountId
+            recorded || (!account.isArchived && account.scopeLedgerId == scope)
         }
 
-        val resolvedAccountId = state.selectedAccountId
-            ?.takeIf { id -> scopedAccounts.any { it.id == id } }
-            ?: scopedAccounts.firstOrNull()?.id
-
-        val resolvedTargetId = state.selectedTargetAccountId
-            ?.takeIf { id -> id != resolvedAccountId && scopedAccounts.any { it.id == id } }
-            ?: scopedAccounts.firstOrNull { it.id != resolvedAccountId }?.id
+        // Defaults are for new entries. Never silently substitute another payer on a saved bill.
+        val resolvedAccountId = if (state.original != null) {
+            state.selectedAccountId
+        } else {
+            scopedAccounts.find { it.id == state.selectedAccountId }?.id ?: scopedAccounts.firstOrNull()?.id
+        }
+        val resolvedTargetId = if (state.original?.targetAccountId != null) {
+            state.selectedTargetAccountId
+        } else {
+            state.selectedTargetAccountId
+                ?.takeIf { id -> id != resolvedAccountId && scopedAccounts.any { it.id == id } }
+                ?: scopedAccounts.firstOrNull { it.id != resolvedAccountId }?.id
+        }
 
         val flow = if (state.type == TransactionType.INCOME) FlowType.INCOME else FlowType.EXPENSE
         val matchingCategories = categories.filter { it.flowType == flow }
         val resolvedCategoryId = if (state.type == TransactionType.TRANSFER) {
             null
+        } else if (state.original != null && state.selectedCategoryId == state.original.categoryId) {
+            state.selectedCategoryId
         } else {
             state.selectedCategoryId
                 ?.takeIf { id -> matchingCategories.any { it.id == id } }
@@ -184,10 +195,15 @@ class TransactionEditorViewModel @Inject constructor(
                     selectedAccountId = initialAccountId,
                 )
             } else {
-                val existing = engine.getTransactionWithTags(transactionId) ?: return@launch
+                val existing = engine.getTransactionWithTags(transactionId) ?: run {
+                    draft.update { it.copy(errorMessage = "这笔账单已不存在") }
+                    return@launch
+                }
                 val (tx, tags) = existing
                 draft.value = TransactionEditorState(
                     editingId = tx.id,
+                    original = tx,
+                    recordedCategory = tx.categoryId?.let { engine.getRecordedCategory(it) },
                     ledgerId = tx.ledgerId,
                     type = when (tx.type) {
                         TransactionType.INCOME -> TransactionType.INCOME

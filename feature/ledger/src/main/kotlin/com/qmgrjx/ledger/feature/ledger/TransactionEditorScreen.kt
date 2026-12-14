@@ -58,6 +58,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -104,7 +106,7 @@ fun TransactionEditorScreen(
 
     var showCurrencyMenu by remember { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
-    var showMoreExpanded by remember { mutableStateOf(false) }
+    var showMoreExpanded by rememberSaveable(transactionId) { mutableStateOf((transactionId ?: 0L) > 0L) }
     var showAddTagDialog by remember { mutableStateOf(false) }
     var newTagInput by remember { mutableStateOf("") }
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -113,6 +115,8 @@ fun TransactionEditorScreen(
     var refundNoteInput by remember { mutableStateOf("") }
 
     val isEditing = state.editingId > 0L
+    var formOpen by rememberSaveable(transactionId) { mutableStateOf(false) }
+    val showDetail = (transactionId ?: 0L) > 0L && !formOpen
 
     LaunchedEffect(transactionId, initialAccountId) {
         viewModel.load(transactionId, initialAccountId)
@@ -176,7 +180,7 @@ fun TransactionEditorScreen(
                 },
                 title = {
                     Text(
-                        text = if (isEditing) "修改这笔" else "记一笔",
+                        text = if (showDetail) "账单详情" else if (isEditing) "修改这笔" else "记一笔",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -195,7 +199,19 @@ fun TransactionEditorScreen(
                 },
             )
         },
-        bottomBar = {
+        bottomBar = bar@{
+            if (showDetail) {
+                Button(
+                    onClick = { formOpen = true },
+                    enabled = isEditing,
+                    modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp).height(52.dp),
+                ) {
+                    Icon(Icons.Rounded.Edit, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("编辑账单")
+                }
+                return@bar
+            }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -220,6 +236,10 @@ fun TransactionEditorScreen(
             }
         },
     ) { innerPadding ->
+        if (showDetail) {
+            TransactionReceipt(state, Modifier.padding(innerPadding))
+            return@Scaffold
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -486,7 +506,7 @@ fun TransactionEditorScreen(
                 }
             }
 
-            // 4. Everything optional, folded away by default.
+            // 4. Show the saved merchant and note without requiring another tap.
             MoreSection(
                 expanded = showMoreExpanded,
                 onToggle = { showMoreExpanded = !showMoreExpanded },

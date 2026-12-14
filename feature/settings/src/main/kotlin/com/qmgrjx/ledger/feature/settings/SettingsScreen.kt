@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -77,6 +78,7 @@ fun SettingsScreen(
     onOpenSubPage: (SettingsSubPage) -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: SettingsViewModel = hiltViewModel(),
+    dockPadding: Dp = 0.dp,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val financeColors = LocalFinanceColors.current
@@ -118,7 +120,7 @@ fun SettingsScreen(
                 start = QmgrjxTokens.PageHorizontalPadding,
                 end = QmgrjxTokens.PageHorizontalPadding,
                 top = 4.dp,
-                bottom = QmgrjxTokens.PlainListBottomPadding,
+                bottom = QmgrjxTokens.PlainListBottomPadding + dockPadding,
             ),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {

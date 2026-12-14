@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -96,6 +97,7 @@ fun LedgerScreen(
     onFabVisibilityChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: LedgerViewModel = hiltViewModel(),
+    dockPadding: Dp = 0.dp,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
@@ -218,7 +220,7 @@ fun LedgerScreen(
                 start = QmgrjxTokens.PageHorizontalPadding,
                 end = QmgrjxTokens.PageHorizontalPadding,
                 top = 4.dp,
-                bottom = QmgrjxTokens.FabListBottomPadding,
+                bottom = QmgrjxTokens.FabListBottomPadding + dockPadding,
             ),
             verticalArrangement = Arrangement.spacedBy(QmgrjxTokens.CardSpacing),
         ) {

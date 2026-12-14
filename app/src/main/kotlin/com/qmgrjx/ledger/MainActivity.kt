@@ -1,5 +1,8 @@
 package com.qmgrjx.ledger
 
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
@@ -569,6 +572,7 @@ private fun QmgrjxRoot(
         }
     }
 
+    val backdrop = rememberGraphicsLayer()
     Scaffold(
         // Edge-to-edge is handled per screen: every top-level tab draws a standard TopAppBar
         // (which consumes the status-bar inset), so the shell adds no top inset of its own.
@@ -577,6 +581,7 @@ private fun QmgrjxRoot(
             currentTab?.let { tab ->
                 QmgrjxBottomBar(
                     selectedTab = tab,
+                    backdrop = backdrop,
                     onSelectTab = { target -> navController.switchTab(target) },
                 )
             }
@@ -597,13 +602,12 @@ private fun QmgrjxRoot(
         NavHost(
             navController = navController,
             startDestination = QmgrjxTab.LEDGER.route,
-            // Every top-level tab draws a standard TopAppBar that consumes the status-bar inset;
-            // only the bottom bar padding belongs to the shell.
             modifier = if (showBottomChrome) {
-                Modifier.padding(bottom = innerPadding.calculateBottomPadding())
-            } else {
-                Modifier
-            },
+                Modifier.drawWithContent {
+                    backdrop.record { this@drawWithContent.drawContent() }
+                    drawLayer(backdrop)
+                }
+            } else Modifier,
             // Tabs cross-fade: they are siblings, and a sideways slide would imply a stack
             // that the system back button does not walk. Detail pages slide in from the
             // trailing edge and slide back out, matching the back arrow.
@@ -612,6 +616,7 @@ private fun QmgrjxRoot(
         ) {
             composable(QmgrjxTab.LEDGER.route) {
                 LedgerScreen(
+                    dockPadding = innerPadding.calculateBottomPadding(),
                     onEditTransaction = { txId ->
                         navController.navigate("editor?txId=$txId")
                     },
@@ -621,6 +626,7 @@ private fun QmgrjxRoot(
             }
             composable(QmgrjxTab.ASSETS.route) {
                 AssetsScreen(
+                    dockPadding = innerPadding.calculateBottomPadding(),
                     onOpenInvestments = { navController.navigate(ROUTE_INVESTMENT) },
                     onOpenAccount = { accountId -> navController.navigate("account/$accountId") },
                     onEditAccount = { accountId, scopeId -> navController.navigate(accountEditorRoute(accountId, scopeId)) },
@@ -647,11 +653,13 @@ private fun QmgrjxRoot(
             }
             composable(QmgrjxTab.ANALYTICS.route) {
                 AnalyticsScreen(
+                    dockPadding = innerPadding.calculateBottomPadding(),
                     onFabVisibilityChange = { fabVisible = it },
                 )
             }
             composable(QmgrjxTab.SETTINGS.route) {
                 SettingsScreen(
+                    dockPadding = innerPadding.calculateBottomPadding(),
                     onOpenAutomation = { row ->
                         // `entry=`: the user pressed the row that names this job, so the screen must
                         // not open with three other jobs on top of it.

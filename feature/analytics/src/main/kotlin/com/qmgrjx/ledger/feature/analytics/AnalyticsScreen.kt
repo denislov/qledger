@@ -78,6 +78,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -111,6 +112,7 @@ fun AnalyticsScreen(
     onFabVisibilityChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: AnalyticsViewModel = hiltViewModel(),
+    dockPadding: Dp = 0.dp,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val financeColors = LocalFinanceColors.current
@@ -265,7 +267,7 @@ fun AnalyticsScreen(
                 start = QmgrjxTokens.PageHorizontalPadding,
                 end = QmgrjxTokens.PageHorizontalPadding,
                 top = 6.dp,
-                bottom = QmgrjxTokens.FabListBottomPadding,
+                bottom = QmgrjxTokens.FabListBottomPadding + dockPadding,
             ),
             verticalArrangement = Arrangement.spacedBy(QmgrjxTokens.CardSpacing),
         ) {
